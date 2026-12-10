@@ -66,5 +66,16 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Bridge One records where you check in and check out for attendance.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Bridge One takes a selfie when your company asks for one at check in or check out.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Bridge One can attach a picture you choose.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>
