@@ -11,31 +11,40 @@ import 'package:http/testing.dart';
 
 /// A fake ERP: the mobile login refuses this phone number.
 ApiClient fakeErp() => ApiClient(
-      baseUrl: 'http://erp.test',
-      client: MockClient((request) async {
-        if (request.url.path == '/api/auth/mobile/login') {
-          return http.Response(jsonEncode({'error': 'Invalid phone number or password.'}), 401);
-        }
-        if (request.url.path == '/api/ess/field-day') {
-          // Checked in at 9:05 (Dhaka), not out yet.
-          return http.Response(
-            jsonEncode({
-              'data': {
-                'employee': {'id': 'e1', 'code': '30243', 'name': 'SR-Bogura-Md. Abdul Momin', 'designation': 'SR'},
-                'checkIn': '2026-12-10T03:05:00.000Z',
-                'checkOut': null,
-                'punches': [
-                  {'id': 'p1', 'kind': 'CHECK_IN', 'at': '2026-12-10T03:05:00.000Z', 'latitude': 23.79, 'longitude': 90.40, 'distanceM': 120, 'outOfArea': false},
-                ],
-                'rules': {'inTime': '09:00', 'outTime': '18:00', 'checkInPlace': 'FIXED_POINT', 'radiusM': 200, 'outsideAction': 'FLAG', 'maxAccuracyM': 50, 'selfieOnCheckIn': false, 'selfieOnCheckOut': true},
-              },
-            }),
-            200,
-          );
-        }
-        return http.Response('{}', 404);
-      }),
-    );
+  baseUrl: 'http://erp.test',
+  client: MockClient((request) async {
+    if (request.url.path == '/api/auth/mobile/login') {
+      return http.Response(jsonEncode({'error': 'Invalid phone number or password.'}), 401);
+    }
+    if (request.url.path == '/api/ess/field-day') {
+      // Checked in at 9:05 (Dhaka), not out yet.
+      return http.Response(
+        jsonEncode({
+          'data': {
+            'employee': {'id': 'e1', 'code': '30243', 'name': 'SR-Bogura-Md. Abdul Momin', 'designation': 'SR'},
+            'checkIn': '2026-12-10T03:05:00.000Z',
+            'checkOut': null,
+            'punches': [
+              {'id': 'p1', 'kind': 'CHECK_IN', 'at': '2026-12-10T03:05:00.000Z', 'latitude': 23.79, 'longitude': 90.40, 'distanceM': 120, 'outOfArea': false},
+            ],
+            'rules': {
+              'inTime': '09:00',
+              'outTime': '18:00',
+              'checkInPlace': 'FIXED_POINT',
+              'radiusM': 200,
+              'outsideAction': 'FLAG',
+              'maxAccuracyM': 50,
+              'selfieOnCheckIn': false,
+              'selfieOnCheckOut': true,
+            },
+          },
+        }),
+        200,
+      );
+    }
+    return http.Response('{}', 404);
+  }),
+);
 
 void main() {
   testWidgets('login asks for phone and password', (tester) async {
@@ -48,28 +57,53 @@ void main() {
 
   testWidgets('a refused login shows the ERP message', (tester) async {
     await tester.pumpWidget(MaterialApp(home: LoginScreen(auth: AuthService(fakeErp()))));
-    await tester.enterText(find.byType(TextFormField).at(0), '01700000000');
-    await tester.enterText(find.byType(TextFormField).at(1), 'wrong');
+    // Neither field takes system-keyboard input. The phone number opens the in-app number pad.
+    await tester.tap(find.byType(TextFormField).at(0));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.text('Bridge One secure keyboard'), findsOneWidget);
+    for (final d in '017000000001234'.split('')) {
+      await tester.tap(find.text(d));
+    }
+    await tester.pump();
+    // Capped at 13 digits.
+    expect(tester.widget<TextFormField>(find.byType(TextFormField).at(0)).controller!.text, '0170000000012');
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.bySemanticsLabel('Delete'));
+    }
+    // "Next" moves to the password, which opens the full secure keyboard.
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(find.byType(TextFormField).at(0)).controller!.text, '01700000000');
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.text('?123'), findsOneWidget);
+    for (final key in 'wrong'.split('')) {
+      await tester.tap(find.text(key));
+    }
+    await tester.pump();
+    expect(tester.widget<TextFormField>(find.byType(TextFormField).at(1)).controller!.text, 'wrong');
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(find.text('Invalid phone number or password.'), findsOneWidget);
+    // A refused password is cleared, as in banking apps.
+    expect(tester.widget<TextFormField>(find.byType(TextFormField).at(1)).controller!.text, isEmpty);
   });
 
   AuthService signedIn() => AuthService(fakeErp())
-      ..user = AppUser(
-        id: 'u1',
-        name: 'SR-Bogura-Md. Abdul Momin',
-        phone: '01700000000',
-        role: 'USER',
-        initials: 'SA',
-        employeeCode: '30243',
-        employeeName: 'SR-Bogura-Md. Abdul Momin',
-        designation: 'SR',
-        office: 'HO-Sales and Marketing',
-        officeAddress: '10th Floor, MG SAM Center, 12 Bir Uttam A. K. Khandakar Road',
-        company: 'Mariners Group',
-      )
-      ..expiresAt = DateTime.now().add(const Duration(hours: 12));
+    ..user = AppUser(
+      id: 'u1',
+      name: 'SR-Bogura-Md. Abdul Momin',
+      phone: '01700000000',
+      role: 'USER',
+      initials: 'SA',
+      employeeCode: '30243',
+      employeeName: 'SR-Bogura-Md. Abdul Momin',
+      designation: 'SR',
+      office: 'HO-Sales and Marketing',
+      officeAddress: '10th Floor, MG SAM Center, 12 Bir Uttam A. K. Khandakar Road',
+      company: 'Mariners Group',
+    )
+    ..expiresAt = DateTime.now().add(const Duration(hours: 12));
 
   void phone(WidgetTester tester, {double navBar = 0}) {
     tester.view.physicalSize = const Size(1080, 2340);
