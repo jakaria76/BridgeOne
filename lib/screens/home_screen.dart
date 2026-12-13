@@ -5,10 +5,15 @@ import 'package:curved_labeled_navigation_bar/curved_navigation_bar.dart';
 import 'package:curved_labeled_navigation_bar/curved_navigation_bar_item.dart';
 import 'package:flutter/material.dart';
 
+import '../attendance/attendance_calendar_screen.dart';
+import '../attendance/attendance_details_screen.dart';
 import '../attendance/attendance_view.dart';
 import '../auth/auth_service.dart';
 import '../core/config.dart';
 import '../core/theme.dart';
+import '../hr/directory_screen.dart';
+import '../hr/leave_screen.dart';
+import '../hr/movement_screen.dart';
 import 'coming_soon_screen.dart';
 
 /// The tabs in the bottom bar.
@@ -26,7 +31,28 @@ const _about = {
   'Company': 'Switch between the companies you work for.',
   'Settings': 'Language, notifications and app preferences.',
   'Notifications': 'Alerts about your orders, approvals and routes.',
+  'Visit Tracker': 'Your outlet visits and where they were made.',
+  'Notice Board': 'Notices from HR and management.',
+  'Location & Device': 'The places and devices you may check in from.',
+  'HR & Payroll': 'Payslips, salary and deductions.',
+  'Holidays & Policy': "The year's holidays and the HR policies that apply to you.",
 };
+
+/// HR in the sidebar, in order. Those with an action here are built; the rest say what is coming.
+const _hrOptions = [
+  ('Attendance', Icons.event_available_outlined),
+  ('Attendance Calendar', Icons.calendar_month_outlined),
+  ('Remote Attendance', Icons.share_location_outlined),
+  ('Leave Application', Icons.beach_access_outlined),
+  ('Movement Application', Icons.directions_walk_rounded),
+  ('Employee Directory', Icons.contacts_outlined),
+  ('Visit Tracker', Icons.storefront_outlined),
+  ('Notice Board', Icons.campaign_outlined),
+  ('Location & Device', Icons.devices_outlined),
+  ('HR & Payroll', Icons.payments_outlined),
+  ('My Profile', Icons.person_outline),
+  ('Holidays & Policy', Icons.policy_outlined),
+];
 
 /// Home after sign-in: a sidebar, the selected tab, and a curved bottom bar with a centre button.
 class HomeScreen extends StatefulWidget {
@@ -45,13 +71,25 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openDrawer() => _scaffold.currentState?.openDrawer();
   void _soon(String title, IconData icon) => ComingSoonScreen.open(context, title: title, icon: icon, about: _about[title]!);
 
+  /// An option of HR in the sidebar.
+  void _openHr(String title, IconData icon) => switch (title) {
+        'Attendance' => AttendanceDetailsScreen.open(context, widget.auth),
+        'Attendance Calendar' => AttendanceCalendarScreen.open(context, widget.auth),
+        'Remote Attendance' => CheckInScreen.open(context, widget.auth),
+        'Leave Application' => LeaveApplicationScreen.open(context, widget.auth),
+        'Movement Application' => MovementApplicationScreen.open(context, widget.auth),
+        'Employee Directory' => DirectoryScreen.open(context, widget.auth),
+        'My Profile' => _go(_Tab.profile),
+        _ => _soon(title, icon),
+      };
+
   Widget _body() => switch (_tab) {
         _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, onMenu: _openDrawer, onProfile: () => _go(_Tab.profile), onTab: _go, onSoon: _soon),
         _Tab.attendance => SafeArea(
             key: const ValueKey(_Tab.attendance),
             bottom: false,
             child: AttendanceView(
-              api: widget.auth.api,
+              auth: widget.auth,
               header: _TabHeader(onMenu: _openDrawer, child: const Text('Attendance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink))),
             ),
           ),
@@ -71,7 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
       transitionBuilder: (_, animation, _, child) => FadeTransition(opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut), child: child),
     );
     if (!mounted) return;
-    if (action == 'check-in') await CheckInScreen.open(context, widget.auth.api);
+    if (action == 'check-in') await CheckInScreen.open(context, widget.auth);
   }
 
   @override
@@ -82,6 +120,7 @@ class _HomeScreenState extends State<HomeScreen> {
         auth: widget.auth,
         onTab: _go,
         onSoon: _soon,
+        onHr: _openHr,
         onSignOut: () => _confirmSignOut(context, widget.auth),
       ),
       body: AnimatedSwitcher(
@@ -246,10 +285,11 @@ class _QuickActions extends StatelessWidget {
 // ── Sidebar ─────────────────────────────────────────────────────────────────
 
 class _SideMenu extends StatelessWidget {
-  const _SideMenu({required this.auth, required this.onTab, required this.onSoon, required this.onSignOut});
+  const _SideMenu({required this.auth, required this.onTab, required this.onSoon, required this.onHr, required this.onSignOut});
   final AuthService auth;
   final ValueChanged<_Tab> onTab;
   final void Function(String title, IconData icon) onSoon;
+  final void Function(String title, IconData icon) onHr;
   final VoidCallback onSignOut;
 
   @override
@@ -336,7 +376,12 @@ class _SideMenu extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
               children: [
                 const _Section('Modules'),
-                _MenuTile(icon: Icons.badge_outlined, color: AppColors.violet, title: 'HR', onTap: then(() => onSoon('HR', Icons.badge_outlined))),
+                _MenuGroup(
+                  icon: Icons.badge_outlined,
+                  color: AppColors.violet,
+                  title: 'HR',
+                  options: [for (final (title, icon) in _hrOptions) (title, icon, then(() => onHr(title, icon)))],
+                ),
                 _MenuTile(icon: Icons.local_shipping_outlined, color: AppColors.accent, title: 'Route to Market', onTap: then(() => onTab(_Tab.rtm))),
                 _MenuTile(icon: Icons.task_alt_rounded, color: AppColors.teal, title: 'Approvals', onTap: then(() => onSoon('Approvals', Icons.task_alt_rounded))),
                 const _Section('Account'),
@@ -428,6 +473,98 @@ class _MenuTile extends StatelessWidget {
                 const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A module in the sidebar that opens in place to show its options.
+class _MenuGroup extends StatefulWidget {
+  const _MenuGroup({required this.icon, required this.color, required this.title, required this.options});
+  final IconData icon;
+  final Color color;
+  final String title;
+  final List<(String title, IconData icon, VoidCallback onTap)> options;
+
+  @override
+  State<_MenuGroup> createState() => _MenuGroupState();
+}
+
+class _MenuGroupState extends State<_MenuGroup> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Container(
+        decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+        clipBehavior: Clip.antiAlias,
+        child: Material(
+          color: Colors.transparent,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                expanded: _open,
+                child: InkWell(
+                  onTap: () => setState(() => _open = !_open),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 50),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(color: widget.color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(11)),
+                          child: Icon(widget.icon, color: widget.color, size: 21),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(widget.title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink))),
+                        AnimatedRotation(
+                          turns: _open ? 0.5 : 0,
+                          duration: const Duration(milliseconds: 200),
+                          child: const Icon(Icons.expand_more_rounded, color: AppColors.inkMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.topCenter,
+                child: !_open
+                    ? const SizedBox(width: double.infinity)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (title, icon, onTap) in widget.options) ...[
+                            const Divider(height: 1, indent: 12, endIndent: 12),
+                            InkWell(
+                              onTap: onTap,
+                              child: Container(
+                                constraints: const BoxConstraints(minHeight: 48),
+                                padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
+                                child: Row(
+                                  children: [
+                                    Icon(icon, size: 20, color: AppColors.inkMuted),
+                                    const SizedBox(width: 14),
+                                    Expanded(child: Text(title, style: const TextStyle(fontSize: 15, color: AppColors.inkSoft))),
+                                    const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted, size: 22),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+              ),
+            ],
           ),
         ),
       ),
@@ -766,7 +903,7 @@ class _Profile extends StatelessWidget {
             delay: const Duration(milliseconds: 110),
             child: _Card(children: [
               if (auth.expiresAt != null) _InfoRow(icon: Icons.schedule, label: 'Signed in until', value: '${_shortDate(auth.expiresAt!)}, ${_time(auth.expiresAt!)}'),
-              const _InfoRow(icon: Icons.dns_outlined, label: 'ERP', value: AppConfig.erpUrl),
+              _InfoRow(icon: Icons.dns_outlined, label: 'Database', value: auth.db.host),
               const _InfoRow(icon: Icons.info_outline, label: 'Version', value: 'Bridge One Mobile ${AppConfig.version}'),
             ]),
           ),

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
-import '../core/api_client.dart';
 import '../core/config.dart';
 import '../core/secure_screen.dart';
 import '../core/theme.dart';
@@ -97,7 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _check() async {
     setState(() => _online = null);
-    final ok = await widget.auth.api.reachable();
+    final ok = await widget.auth.db.reachable();
     if (mounted) setState(() => _online = ok);
   }
 
@@ -111,11 +110,11 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       await widget.auth.signIn(_phone.text, _password.text);
       HapticFeedback.lightImpact();
-    } on ApiException catch (e) {
+    } on AuthException catch (e) {
       HapticFeedback.mediumImpact();
       _password.clear(); // as banking apps do: a refused password is typed again
       setState(() => _error = e.message);
-      if (e.status == null) _check();
+      _check();
     } catch (e) {
       setState(() => _error = 'Sign-in failed on this phone: $e');
     } finally {
@@ -203,7 +202,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   style: TextStyle(color: AppColors.inkMuted, fontSize: 13.5),
                                 ),
                                 const Spacer(flex: 3),
-                                _ServerStatus(online: _online, host: widget.auth.api.host, onTap: _check),
+                                _ServerStatus(online: _online, configured: widget.auth.db.configured, onTap: _check),
                                 const SizedBox(height: 6),
                                 const Text(
                                   'Bridge One Mobile ${AppConfig.version}',
@@ -404,19 +403,20 @@ class _Banner extends StatelessWidget {
   );
 }
 
-/// Whether the ERP can be reached right now; tap to check again.
+/// Whether the database can be reached right now; tap to check again.
 class _ServerStatus extends StatelessWidget {
-  const _ServerStatus({required this.online, required this.host, required this.onTap});
+  const _ServerStatus({required this.online, required this.configured, required this.onTap});
   final bool? online;
-  final String host;
+  final bool configured;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (online) {
-      null => ('Checking the ERP…', AppColors.inkMuted),
-      true => ('ERP connected', AppColors.success),
-      false => ('ERP not reachable · tap to retry', AppColors.danger),
+      _ when !configured => ('No database link in this build (env/db.env.json)', AppColors.danger),
+      null => ('Checking the database…', AppColors.inkMuted),
+      true => ('Database connected', AppColors.success),
+      false => ('Database not reachable · tap to retry', AppColors.danger),
     };
     return Center(
       child: InkWell(
@@ -438,7 +438,7 @@ class _ServerStatus extends StatelessWidget {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    '$label  ·  $host',
+                    label,
                     maxLines: 2,
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: AppColors.inkMuted, fontSize: 12.5),

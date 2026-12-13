@@ -1,5 +1,4 @@
-import 'dart:convert';
-
+import 'package:bridge_one/attendance/attendance_calendar_screen.dart';
 import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/screens/home_screen.dart';
@@ -9,54 +8,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-/// A fake ERP: the mobile login refuses this phone number.
-ApiClient fakeErp() => ApiClient(
-  baseUrl: 'http://erp.test',
-  client: MockClient((request) async {
-    if (request.url.path == '/api/auth/mobile/login') {
-      return http.Response(jsonEncode({'error': 'Invalid phone number or password.'}), 401);
-    }
-    if (request.url.path == '/api/ess/field-day') {
-      // Checked in at 9:05 (Dhaka), not out yet.
-      return http.Response(
-        jsonEncode({
-          'data': {
-            'employee': {'id': 'e1', 'code': '30243', 'name': 'SR-Bogura-Md. Abdul Momin', 'designation': 'SR'},
-            'checkIn': '2026-12-10T03:05:00.000Z',
-            'checkOut': null,
-            'punches': [
-              {'id': 'p1', 'kind': 'CHECK_IN', 'at': '2026-12-10T03:05:00.000Z', 'latitude': 23.79, 'longitude': 90.40, 'distanceM': 120, 'outOfArea': false},
-            ],
-            'rules': {
-              'inTime': '09:00',
-              'outTime': '18:00',
-              'checkInPlace': 'FIXED_POINT',
-              'radiusM': 200,
-              'outsideAction': 'FLAG',
-              'maxAccuracyM': 50,
-              'selfieOnCheckIn': false,
-              'selfieOnCheckOut': true,
-            },
-          },
-        }),
-        200,
-      );
-    }
-    return http.Response('{}', 404);
-  }),
-);
+import 'fake_db.dart';
+
+/// The ERP API: nothing answers (sign-in and attendance use the database).
+ApiClient fakeErp() => ApiClient(baseUrl: 'http://erp.test', client: MockClient((_) async => http.Response('{}', 404)));
 
 void main() {
   testWidgets('login asks for phone and password', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: LoginScreen(auth: AuthService(fakeErp()))));
+    await tester.pumpWidget(MaterialApp(home: LoginScreen(auth: AuthService(FakeDb(), fakeErp()))));
     await tester.tap(find.byType(FilledButton));
     await tester.pump();
     expect(find.text('Enter your phone number.'), findsOneWidget);
     expect(find.text('Enter your password.'), findsOneWidget);
   });
 
-  testWidgets('a refused login shows the ERP message', (tester) async {
-    await tester.pumpWidget(MaterialApp(home: LoginScreen(auth: AuthService(fakeErp()))));
+  testWidgets('a refused login shows the sign-in message', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: LoginScreen(auth: AuthService(FakeDb(), fakeErp()))));
     // Neither field takes system-keyboard input. The phone number opens the in-app number pad.
     await tester.tap(find.byType(TextFormField).at(0));
     await tester.pumpAndSettle();
@@ -89,7 +56,32 @@ void main() {
     expect(tester.widget<TextFormField>(find.byType(TextFormField).at(1)).controller!.text, isEmpty);
   });
 
-  AuthService signedIn() => AuthService(fakeErp())
+  /// The ERP database for a signed-in SR: checked in at 9:05 today, not out yet.
+  FakeDb fieldDb() {
+    final checkInAt = DateTime.now().copyWith(hour: 9, minute: 5);
+    return FakeDb((sql, params) {
+      if (sql.contains('FROM employees e JOIN offices')) {
+        return [
+          {'id': 'e1', 'officeId': 'o1', 'designation': 'SR', 'isActive': true, 'terminationDate': null, 'businessUnitId': 'b1'},
+        ];
+      }
+      if (sql.contains('FROM rtm_visits')) {
+        return [
+          {'id': 'p1', 'kind': 'CHECK_IN', 'visitedAt': checkInAt, 'latitude': 23.79, 'longitude': 90.40, 'distanceM': 120, 'outOfArea': false},
+        ];
+      }
+      if (sql.contains('FROM rtm_attendance_configs')) {
+        return [
+          // A unit default and a more specific SR row: the SR row applies.
+          {'officeId': null, 'designation': null, 'inTime': '10:00', 'outTime': '19:00', 'checkInPlace': 'ANYWHERE', 'latitude': null, 'longitude': null, 'radiusM': null, 'outsideAction': 'FLAG', 'maxAccuracyM': null, 'selfieOnCheckIn': false, 'selfieOnCheckOut': false},
+          {'officeId': null, 'designation': ' sr ', 'inTime': '09:00', 'outTime': '18:00', 'checkInPlace': 'FIXED_POINT', 'latitude': 23.79, 'longitude': 90.40, 'radiusM': 200, 'outsideAction': 'FLAG', 'maxAccuracyM': 50, 'selfieOnCheckIn': false, 'selfieOnCheckOut': true},
+        ];
+      }
+      return const [];
+    });
+  }
+
+  AuthService signedIn() => AuthService(fieldDb(), fakeErp())
     ..user = AppUser(
       id: 'u1',
       name: 'SR-Bogura-Md. Abdul Momin',
@@ -151,6 +143,77 @@ void main() {
     expect(find.text('Enroll No'), findsOneWidget);
   });
 
+  testWidgets('HR in the sidebar opens to its options; Attendance shows the month', (tester) async {
+    phone(tester, navBar: 48);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: signedIn())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Menu'));
+    await tester.pumpAndSettle();
+    final drawer = find.byType(Drawer);
+    expect(find.descendant(of: drawer, matching: find.text('Leave Application')), findsNothing);
+    await tester.tap(find.descendant(of: drawer, matching: find.text('HR')));
+    await tester.pumpAndSettle();
+    final menu = find.descendant(of: drawer, matching: find.byType(Scrollable)).first;
+    for (final option in [
+      'Attendance',
+      'Attendance Calendar',
+      'Remote Attendance',
+      'Leave Application',
+      'Movement Application',
+      'Employee Directory',
+      'Visit Tracker',
+      'Notice Board',
+      'Location & Device',
+      'HR & Payroll',
+      'My Profile',
+      'Holidays & Policy',
+    ]) {
+      final item = find.descendant(of: drawer, matching: find.text(option));
+      await tester.scrollUntilVisible(item, 60, scrollable: menu);
+      expect(item, findsOneWidget, reason: option);
+    }
+    // Back to the top, then Attendance.
+    await tester.drag(menu, const Offset(0, 2000));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: drawer, matching: find.text('Attendance')));
+    await tester.pumpAndSettle();
+    expect(find.text('Attendance details'), findsOneWidget);
+    expect(find.text('Attendance calendar'), findsOneWidget);
+    expect(find.text('Working'), findsOneWidget);
+    expect(find.text('SUN'), findsOneWidget);
+    expect(find.text('IN-OUT TIME DETAILS'), findsOneWidget);
+    // Today's check-in at 9:05 (In Time 9:00, no grace) is Late.
+    expect(find.text('9:05 AM'), findsOneWidget);
+    expect(find.text('5 min late'), findsOneWidget);
+  });
+
+  testWidgets('Attendance Calendar: Monday first, arrows change the month, (i) explains the colours', (tester) async {
+    phone(tester);
+    await tester.pumpWidget(MaterialApp(home: AttendanceCalendarScreen(auth: signedIn(), now: DateTime.utc(2026, 12, 13, 4))));
+    await tester.pumpAndSettle();
+    expect(find.text('Attendance calendar'), findsOneWidget);
+    expect(find.text('December 2026'), findsOneWidget);
+    // 1 Dec 2026 is a Tuesday: Monday 7 sits under "M", Tuesday 1 one column right of it.
+    final m = tester.getCenter(find.text('M'));
+    expect(tester.getCenter(find.text('7')).dx, moreOrLessEquals(m.dx, epsilon: 1));
+    expect(tester.getCenter(find.text('1')).dx, greaterThan(m.dx + 20));
+    // The legend below the calendar.
+    expect(find.text('Movement'), findsOneWidget);
+    expect(find.text('Off day'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text('January 2027'), findsOneWidget);
+    await tester.tap(find.byTooltip('Previous month'));
+    await tester.pumpAndSettle();
+    expect(find.text('December 2026'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('What the colours mean'));
+    await tester.pumpAndSettle();
+    expect(find.text('What the colours mean'), findsOneWidget);
+    expect(find.text('Movement'), findsNWidgets(2));
+  });
+
   testWidgets('the bottom bar sits above a 3-button navigation bar', (tester) async {
     phone(tester, navBar: 48);
     await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: signedIn())));
@@ -172,7 +235,7 @@ void main() {
     expect(find.text('Check In'), findsNothing);
   });
 
-  testWidgets('attendance shows today from the ERP and the next punch', (tester) async {
+  testWidgets('attendance shows today from the database and the next punch', (tester) async {
     phone(tester, navBar: 48);
     await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: signedIn())));
     await tester.pumpAndSettle();

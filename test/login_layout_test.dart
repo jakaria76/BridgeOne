@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'fake_db.dart';
+
 /// The login page with either secure keyboard up, on small to large screens, with no
 /// system bar, a gesture bar or a 3-button bar: nothing overflows, the header stays on
 /// screen, and the focused field and Sign in button stay above the keyboard.
@@ -32,7 +34,7 @@ void main() {
           await tester.pumpWidget(
             MaterialApp(
               theme: buildTheme(),
-              home: LoginScreen(auth: AuthService(api)),
+              home: LoginScreen(auth: AuthService(FakeDb(), api)),
             ),
           );
           await tester.pumpAndSettle();
