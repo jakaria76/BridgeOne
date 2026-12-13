@@ -7,6 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../core/api_client.dart';
 import '../core/config.dart';
 import '../core/database.dart';
+import '../core/device.dart';
+import '../core/device_rules.dart';
 import '../core/password.dart';
 
 /// A sign-in that did not succeed, with the message to show.
@@ -80,7 +82,7 @@ class AppUser {
 /// writes the same audit-log entries. The login's end time and the user are kept in the
 /// phone's secure storage (Android Keystore / iOS Keychain).
 class AuthService extends ChangeNotifier with WidgetsBindingObserver {
-  AuthService(this.db, this.api) {
+  AuthService(this.db, this.api, {DeviceReader? readDevice}) : _readDevice = readDevice ?? readThisDevice {
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -90,10 +92,30 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   /// to the database.
   final ApiClient api;
 
+  final DeviceReader _readDevice;
+
+  /// This phone (ID and name), read once; null until read or when it cannot be.
+  ThisDevice? device;
+
+  /// This phone, read once and kept.
+  Future<ThisDevice?> thisDevice() async {
+    try {
+      return device ??= await _readDevice();
+    } catch (e) {
+      debugPrint('Could not read this phone: $e');
+      return null;
+    }
+  }
+
   static const sessionHours = 12;
   static const _storage = FlutterSecureStorage();
   static const _expiresKey = 'db_session_expires';
   static const _userKey = 'db_user';
+  static const _stampKey = 'db_password_stamp';
+
+  /// The fingerprint of the password this phone signed in with; a different one in the
+  /// database means the password was changed elsewhere, which signs this phone out.
+  String? _passwordStamp;
   static const _legacyKeys = ['erp_token', 'erp_token_expires', 'erp_user'];
 
   AppUser? user;
@@ -117,6 +139,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         expiresAt = ends.toLocal();
         user = AppUser.fromJson(jsonDecode(saved) as Map<String, dynamic>);
+        _passwordStamp = await _storage.read(key: _stampKey);
         _scheduleEnd();
         unawaited(_refreshUser());
       }
@@ -151,12 +174,21 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
         await _audit('LOGIN_FAILED', 403, id, name);
         throw AuthException('$blocked Contact your administrator.');
       }
+      // An employee whose phone is registered signs in only on it (HR › Location & Device).
+      final handset = await thisDevice();
+      if (handset == null) throw AuthException("Could not read this phone's ID. Restart the app and try again.");
+      final elsewhere = await DeviceRules.signInProblem(db.query, id!, handset.id);
+      if (elsewhere != null) {
+        await _audit('LOGIN_FAILED', 403, id, name);
+        throw AuthException(elsewhere);
+      }
 
       await db.query('UPDATE users SET "lastLoginAt" = now(), "updatedAt" = now() WHERE id = @id', {'id': id});
       await _audit('LOGIN', 200, id, name);
 
-      user = await _loadUser(id!);
+      user = await _loadUser(id);
       if (user == null) throw AuthException('Invalid phone number or password.');
+      _passwordStamp = passwordStamp(row['passwordHash'] as String);
     } on DbException catch (e) {
       throw AuthException(e.message);
     }
@@ -167,6 +199,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await _storage.write(key: _expiresKey, value: expiresAt!.toUtc().toIso8601String());
       await _storage.write(key: _userKey, value: jsonEncode(user!.toJson()));
+      await _storage.write(key: _stampKey, value: _passwordStamp);
     } catch (e) {
       debugPrint('Could not save the login on this phone: $e');
     }
@@ -181,8 +214,12 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   /// Back from the background: the timer does not run while the app sleeps, so check the time.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && signedIn && expiresAt != null && !expiresAt!.isAfter(DateTime.now())) {
+    if (state != AppLifecycleState.resumed || !signedIn) return;
+    if (expiresAt != null && !expiresAt!.isAfter(DateTime.now())) {
       _end('Your 12-hour login has ended. Please sign in again.');
+    } else {
+      // The password, the account or the registered phone may have changed meanwhile.
+      unawaited(_refreshUser());
     }
   }
 
@@ -254,6 +291,21 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Reads the user again (after their profile was edited).
+  Future<void> refreshUser() => _refreshUser();
+
+  /// The password was changed on this phone to [hash]: this phone stays signed in.
+  Future<void> passwordChanged(String hash) => _keepStamp(passwordStamp(hash));
+
+  Future<void> _keepStamp(String stamp) async {
+    _passwordStamp = stamp;
+    try {
+      await _storage.write(key: _stampKey, value: stamp);
+    } catch (e) {
+      debugPrint('Could not save the password stamp: $e');
+    }
+  }
+
   /// The user's name, office and so on may have changed in the ERP; offline keeps the saved copy.
   /// An account that was deactivated, suspended or deleted is signed out.
   Future<void> _refreshUser() async {
@@ -264,6 +316,23 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
       if (fresh == null) {
         await _end('This account can no longer sign in. Contact your administrator.');
         return;
+      }
+      // Another phone registered (or this one revoked and another approved) ends this session.
+      final handset = await thisDevice();
+      final elsewhere = handset == null ? null : await DeviceRules.signInProblem(db.query, id, handset.id);
+      if (elsewhere != null) {
+        await _end(elsewhere);
+        return;
+      }
+      // A password changed on another phone or the ERP website ends this session.
+      final hash = (await db.one('SELECT "passwordHash" FROM users WHERE id = @id', {'id': id}))?['passwordHash'] as String?;
+      if (hash != null) {
+        final stamp = passwordStamp(hash);
+        if (_passwordStamp != null && _passwordStamp != stamp) {
+          await _end('Your password was changed. Sign in with the new password.');
+          return;
+        }
+        if (_passwordStamp == null) await _keepStamp(stamp);
       }
       user = fresh;
       await _storage.write(key: _userKey, value: jsonEncode(fresh.toJson()));
@@ -291,10 +360,12 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _forget() async {
     _timer?.cancel();
     user = null;
+    _passwordStamp = null;
     expiresAt = null;
     try {
       await _storage.delete(key: _expiresKey);
       await _storage.delete(key: _userKey);
+      await _storage.delete(key: _stampKey);
       for (final key in _legacyKeys) {
         await _storage.delete(key: key);
       }

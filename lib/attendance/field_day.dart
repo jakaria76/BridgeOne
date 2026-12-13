@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../core/database.dart';
+import '../core/device_rules.dart';
 
 /// The SR Attendance Config rules that apply to the signed-in employee (set in the ERP).
 class CheckInRules {
@@ -87,12 +88,16 @@ class AttendanceException implements Exception {
 ///
 /// The employee is always the one linked to the signed-in login (`employees.userId`).
 class FieldDayApi {
-  FieldDayApi(this.db, {required this.userId, required this.userName});
+  FieldDayApi(this.db, {required this.userId, required this.userName, required this.deviceId});
   final Database db;
   final String userId;
 
   /// Written as `createdBy`, as the ERP writes the login's name.
   final String userName;
+
+  /// This phone's ID: attendance is given only from the employee's approved phone
+  /// (HR › Location & Device). Null when it could not be read.
+  final String? deviceId;
 
   static const selfieUnavailable = 'Your attendance rules ask for a selfie, which this app cannot save yet. Check in from the ERP, or ask your administrator.';
 
@@ -133,10 +138,19 @@ class FieldDayApi {
           if (checkIn && checkedIn) throw AttendanceException('You have already checked in today.');
           if (!checkIn && !checkedIn) throw AttendanceException('Check in first.');
 
+          // Only from the employee's approved phone.
+          final phone = await DeviceRules.punchProblem(q, employeeId, deviceId);
+          if (phone != null) throw AttendanceException(phone);
+
           final config = await configFor(q, self);
           final accuracyM = accuracy.round();
           int? distanceM;
           var outOfArea = false;
+          // Places the employee registered (and had approved): inside one counts as in the area,
+          // whatever the config's own place is.
+          final places = await DeviceRules.placesAround(q, employeeId, latitude, longitude);
+          final atPlace = places.where((p) => p.distanceM <= p.radiusM).firstOrNull;
+          if (atPlace != null) distanceM = atPlace.distanceM;
           if (config != null) {
             // GPS accuracy: a rough position cannot prove where the SR is.
             final maxAccuracy = config['maxAccuracyM'] as int?;
@@ -146,7 +160,7 @@ class FieldDayApi {
             // Check-in place: blocked or marked outside the radius (check-out keeps its distance only).
             final place = config['checkInPlace'] as String;
             final radius = config['radiusM'] as int?;
-            if (place != 'ANYWHERE' && radius != null) {
+            if (atPlace == null && place != 'ANYWHERE' && radius != null) {
               distanceM = await _distanceFromPlace(q, config, employeeId, latitude, longitude);
               final where = place == 'FIXED_POINT' ? 'the check-in point' : 'the nearest outlet of your area';
               final block = config['outsideAction'] == 'BLOCK';
@@ -160,9 +174,24 @@ class FieldDayApi {
                 }
               }
             }
+            // No place in the config, but registered places: outside all of them is outside the area.
+            if (atPlace == null && places.isNotEmpty && (place == 'ANYWHERE' || radius == null)) {
+              final nearest = places.first;
+              distanceM = nearest.distanceM;
+              if (checkIn) {
+                if (config['outsideAction'] == 'BLOCK') {
+                  throw AttendanceException('You are ${_thousands(nearest.distanceM)} m from ${nearest.name}, your nearest registered place; check in within ${nearest.radiusM} m.');
+                }
+                outOfArea = true;
+              }
+            }
             // The ERP keeps selfies in its file storage, which the app cannot reach.
             final needsSelfie = checkIn ? config['selfieOnCheckIn'] == true : config['selfieOnCheckOut'] == true;
             if (needsSelfie) throw AttendanceException(selfieUnavailable);
+          } else if (atPlace == null && places.isNotEmpty) {
+            // No config: outside every registered place is marked, not refused.
+            distanceM = places.first.distanceM;
+            outOfArea = checkIn;
           }
 
           await q('''

@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:geocoding/geocoding.dart' show Geocoding, Placemark;
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../auth/auth_service.dart';
+import '../core/place.dart';
 import '../core/theme.dart';
 import 'field_day.dart';
 
@@ -43,7 +43,7 @@ class AttendanceView extends StatefulWidget {
 }
 
 class _AttendanceViewState extends State<AttendanceView> {
-  late final _fieldDay = FieldDayApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name);
+  FieldDayApi _fieldDay([String? deviceId]) => FieldDayApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, deviceId: deviceId);
   final _map = MapController();
 
   FieldDay? _day;
@@ -82,7 +82,7 @@ class _AttendanceViewState extends State<AttendanceView> {
 
   Future<void> _load() async {
     try {
-      final day = await _fieldDay.today();
+      final day = await _fieldDay().today();
       if (!mounted) return;
       setState(() {
         _day = day;
@@ -151,7 +151,7 @@ class _AttendanceViewState extends State<AttendanceView> {
     final last = _addressAt;
     if (last == null || Geolocator.distanceBetween(last.latitude, last.longitude, p.latitude, p.longitude) > 30) {
       _addressAt = p;
-      _placeOf(p.latitude, p.longitude).then((a) {
+      placeOf(p.latitude, p.longitude).then((a) {
         if (mounted && a != null) setState(() => _address = a);
       });
     }
@@ -162,33 +162,12 @@ class _AttendanceViewState extends State<AttendanceView> {
     if (p != null && _mapReady) _map.move(LatLng(p.latitude, p.longitude), 17);
   }
 
-  /// A short street address for a position, from the phone's own geocoder.
-  static Future<String?> _placeOf(double lat, double lng) async {
-    try {
-      final marks = await Geocoding().placemarkFromCoordinates(lat, lng);
-      return marks.isEmpty ? null : _describe(marks.first);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  static String? _describe(Placemark m) {
-    final parts = <String>[];
-    for (final part in [m.name, m.street, m.subLocality, m.locality]) {
-      final p = part?.trim() ?? '';
-      // Skip plus codes ("7MJ9+QX") and repeats.
-      if (p.isEmpty || p.contains('+') || parts.any((x) => x.contains(p) || p.contains(x))) continue;
-      parts.add(p);
-      if (parts.length == 3) break;
-    }
-    return parts.isEmpty ? null : parts.join(', ');
-  }
 
   void _placesFor(List<Punch> punches) {
     for (final p in punches) {
       if (_places.containsKey(p.id) || p.latitude == null || p.longitude == null) continue;
       _places[p.id] = '';
-      _placeOf(p.latitude!, p.longitude!).then((a) {
+      placeOf(p.latitude!, p.longitude!).then((a) {
         if (mounted && a != null) setState(() => _places[p.id] = a);
       });
     }
@@ -225,7 +204,7 @@ class _AttendanceViewState extends State<AttendanceView> {
       // A fresh, precise fix for the punch itself.
       final p = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)));
       if (p.isMocked) throw AttendanceException('Your phone is using a fake (mock) location. Turn it off and try again.');
-      final next = await _fieldDay.punch(checkIn: checkIn, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy);
+      final next = await _fieldDay((await widget.auth.thisDevice())?.id).punch(checkIn: checkIn, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() => _day = next);

@@ -5,6 +5,7 @@ import 'package:curved_labeled_navigation_bar/curved_navigation_bar.dart';
 import 'package:curved_labeled_navigation_bar/curved_navigation_bar_item.dart';
 import 'package:flutter/material.dart';
 
+import '../approvals/approval_screen.dart';
 import '../attendance/attendance_calendar_screen.dart';
 import '../attendance/attendance_details_screen.dart';
 import '../attendance/attendance_view.dart';
@@ -12,8 +13,20 @@ import '../auth/auth_service.dart';
 import '../core/config.dart';
 import '../core/theme.dart';
 import '../hr/directory_screen.dart';
+import '../hr/holiday_screen.dart';
+import '../hr/daily_attendance_screen.dart';
+import '../rtm/outlet_screen.dart';
+import '../rtm/collection_screen.dart';
+import '../rtm/delivery_screen.dart';
+import '../rtm/retail_order_screen.dart';
+import '../hr/hr_payroll_screen.dart';
 import '../hr/leave_screen.dart';
 import '../hr/movement_screen.dart';
+import '../hr/notice_screen.dart';
+import '../hr/registration_screen.dart';
+import '../hr/visit_screen.dart';
+import '../profile/profile_screen.dart';
+import '../profile/profile_photo.dart';
 import 'coming_soon_screen.dart';
 
 /// The tabs in the bottom bar.
@@ -27,20 +40,18 @@ const _about = {
   'Route to Market': "Today's route, outlets, visits, orders, deliveries and collections.",
   'HR': 'Leave, payslips and your HR records.',
   'Approvals': 'Approve or reject requests waiting for you.',
-  'Change password': 'Change the password you sign in with.',
   'Company': 'Switch between the companies you work for.',
   'Settings': 'Language, notifications and app preferences.',
   'Notifications': 'Alerts about your orders, approvals and routes.',
-  'Visit Tracker': 'Your outlet visits and where they were made.',
-  'Notice Board': 'Notices from HR and management.',
-  'Location & Device': 'The places and devices you may check in from.',
-  'HR & Payroll': 'Payslips, salary and deductions.',
-  'Holidays & Policy': "The year's holidays and the HR policies that apply to you.",
 };
+
+/// Route to Market in the sidebar, in order.
+const _rtmOptions = [('RTM Dashboard', Icons.dashboard_outlined), ('Retail Order', Icons.shopping_cart_outlined), ('Retail Collection', Icons.payments_outlined), ('Retail Delivery', Icons.local_shipping_outlined), ('Outlet Setup', Icons.storefront_outlined)];
 
 /// HR in the sidebar, in order. Those with an action here are built; the rest say what is coming.
 const _hrOptions = [
   ('Attendance', Icons.event_available_outlined),
+  ('Daily Attendance', Icons.fact_check_outlined),
   ('Attendance Calendar', Icons.calendar_month_outlined),
   ('Remote Attendance', Icons.share_location_outlined),
   ('Leave Application', Icons.beach_access_outlined),
@@ -67,35 +78,63 @@ class _HomeScreenState extends State<HomeScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   _Tab _tab = _Tab.home;
 
+  @override
+  void initState() {
+    super.initState();
+    // The photo set on the ERP website or another phone.
+    unawaited(ProfilePhotos.sync(widget.auth.db, widget.auth.user!.id));
+  }
+
   void _go(_Tab tab) => setState(() => _tab = tab);
   void _openDrawer() => _scaffold.currentState?.openDrawer();
   void _soon(String title, IconData icon) => ComingSoonScreen.open(context, title: title, icon: icon, about: _about[title]!);
 
   /// An option of HR in the sidebar.
   void _openHr(String title, IconData icon) => switch (title) {
-        'Attendance' => AttendanceDetailsScreen.open(context, widget.auth),
-        'Attendance Calendar' => AttendanceCalendarScreen.open(context, widget.auth),
-        'Remote Attendance' => CheckInScreen.open(context, widget.auth),
-        'Leave Application' => LeaveApplicationScreen.open(context, widget.auth),
-        'Movement Application' => MovementApplicationScreen.open(context, widget.auth),
-        'Employee Directory' => DirectoryScreen.open(context, widget.auth),
-        'My Profile' => _go(_Tab.profile),
-        _ => _soon(title, icon),
-      };
+    'Attendance' => AttendanceDetailsScreen.open(context, widget.auth),
+    'Daily Attendance' => DailyAttendanceScreen.open(context, widget.auth),
+    'Attendance Calendar' => AttendanceCalendarScreen.open(context, widget.auth),
+    'Remote Attendance' => CheckInScreen.open(context, widget.auth),
+    'Leave Application' => LeaveApplicationScreen.open(context, widget.auth),
+    'Movement Application' => MovementApplicationScreen.open(context, widget.auth),
+    'Employee Directory' => DirectoryScreen.open(context, widget.auth),
+    'Visit Tracker' => VisitTrackerScreen.open(context, widget.auth),
+    'Notice Board' => NoticeBoardScreen.open(context, widget.auth),
+    'Location & Device' => RegistrationScreen.open(context, widget.auth),
+    'HR & Payroll' => HrPayrollScreen.open(context, widget.auth),
+    'Holidays & Policy' => HolidayPolicyScreen.open(context, widget.auth),
+    'My Profile' => ProfileScreen.open(context, widget.auth, onSignOut: () => _confirmSignOut(context, widget.auth)),
+    _ => _soon(title, icon),
+  };
 
   Widget _body() => switch (_tab) {
-        _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, onMenu: _openDrawer, onProfile: () => _go(_Tab.profile), onTab: _go, onSoon: _soon),
-        _Tab.attendance => SafeArea(
-            key: const ValueKey(_Tab.attendance),
-            bottom: false,
-            child: AttendanceView(
-              auth: widget.auth,
-              header: _TabHeader(onMenu: _openDrawer, child: const Text('Attendance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink))),
-            ),
+    _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, onMenu: _openDrawer, onProfile: () => _go(_Tab.profile), onTab: _go, onSoon: _soon),
+    _Tab.attendance => SafeArea(
+      key: const ValueKey(_Tab.attendance),
+      bottom: false,
+      child: AttendanceView(
+        auth: widget.auth,
+        header: _TabHeader(
+          onMenu: _openDrawer,
+          child: const Text(
+            'Attendance',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink),
           ),
-        _Tab.rtm => _SoonTab(key: const ValueKey(_Tab.rtm), title: 'Route to Market', icon: Icons.local_shipping_outlined, onMenu: _openDrawer),
-        _Tab.profile => _Profile(key: const ValueKey(_Tab.profile), auth: widget.auth, onMenu: _openDrawer, onSignOut: () => _confirmSignOut(context, widget.auth)),
-      };
+        ),
+      ),
+    ),
+    _Tab.rtm => _SoonTab(key: const ValueKey(_Tab.rtm), title: 'Route to Market', icon: Icons.local_shipping_outlined, onMenu: _openDrawer),
+    _Tab.profile => ProfileView(
+      key: const ValueKey(_Tab.profile),
+      auth: widget.auth,
+      onSignOut: () => _confirmSignOut(context, widget.auth),
+      leading: IconButton(
+        tooltip: 'Menu',
+        onPressed: _openDrawer,
+        icon: const Icon(Icons.menu_rounded, color: AppColors.ink),
+      ),
+    ),
+  };
 
   /// The + button: the screen dims and quick actions rise above a close (×) button.
   Future<void> _create() async {
@@ -106,7 +145,10 @@ class _HomeScreenState extends State<HomeScreen> {
       barrierColor: const Color(0x990F172A),
       transitionDuration: const Duration(milliseconds: 280),
       pageBuilder: (dialog, _, _) => const _QuickActions(),
-      transitionBuilder: (_, animation, _, child) => FadeTransition(opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut), child: child),
+      transitionBuilder: (_, animation, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: child,
+      ),
     );
     if (!mounted) return;
     if (action == 'check-in') await CheckInScreen.open(context, widget.auth);
@@ -116,19 +158,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       key: _scaffold,
-      drawer: _SideMenu(
-        auth: widget.auth,
-        onTab: _go,
-        onSoon: _soon,
-        onHr: _openHr,
-        onSignOut: () => _confirmSignOut(context, widget.auth),
-      ),
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 260),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: _body(),
-      ),
+      drawer: _SideMenu(auth: widget.auth, onTab: _go, onSoon: _soon, onHr: _openHr, onSignOut: () => _confirmSignOut(context, widget.auth)),
+      body: AnimatedSwitcher(duration: const Duration(milliseconds: 260), switchInCurve: Curves.easeOutCubic, switchOutCurve: Curves.easeInCubic, child: _body()),
       bottomNavigationBar: _CurvedBar(tab: _tab, onTab: _go, onCreate: _create),
     );
   }
@@ -167,7 +198,10 @@ class _CurvedBar extends StatelessWidget {
     final index = _slots.indexWhere((s) => s.tab == tab);
     final inset = MediaQuery.viewPaddingOf(context).bottom;
     return DecoratedBox(
-      decoration: const BoxDecoration(color: AppColors.surface, boxShadow: [BoxShadow(color: Color(0x140F172A), blurRadius: 20, offset: Offset(0, -4))]),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        boxShadow: [BoxShadow(color: Color(0x140F172A), blurRadius: 20, offset: Offset(0, -4))],
+      ),
       child: Padding(
         padding: EdgeInsets.only(bottom: inset),
         child: CurvedNavigationBar(
@@ -196,18 +230,10 @@ class _CurvedBar extends StatelessWidget {
                   label: s.label,
                   selected: i == index,
                   button: true,
-                  child: Icon(
-                    i == index ? s.selectedIcon : s.icon,
-                    size: s.tab == null ? 28 : 24,
-                    color: i == index ? Colors.white : (s.tab == null ? AppColors.accent : AppColors.inkMuted),
-                  ),
+                  child: Icon(i == index ? s.selectedIcon : s.icon, size: s.tab == null ? 28 : 24, color: i == index ? Colors.white : (s.tab == null ? AppColors.accent : AppColors.inkMuted)),
                 ),
                 label: s.label,
-                labelStyle: TextStyle(
-                  fontSize: 12,
-                  fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
-                  color: i == index ? AppColors.accent : AppColors.inkMuted,
-                ),
+                labelStyle: TextStyle(fontSize: 12, fontWeight: i == index ? FontWeight.w700 : FontWeight.w500, color: i == index ? AppColors.accent : AppColors.inkMuted),
               ),
           ],
         ),
@@ -237,7 +263,13 @@ class _QuickActions extends StatelessWidget {
                 tween: Tween(begin: 0, end: 1),
                 duration: const Duration(milliseconds: 380),
                 curve: Curves.easeOutBack,
-                builder: (_, t, child) => Opacity(opacity: t.clamp(0, 1), child: Transform.translate(offset: Offset(0, 40 * (1 - t)), child: Transform.scale(scale: 0.7 + 0.3 * t, child: child))),
+                builder: (_, t, child) => Opacity(
+                  opacity: t.clamp(0, 1),
+                  child: Transform.translate(
+                    offset: Offset(0, 40 * (1 - t)),
+                    child: Transform.scale(scale: 0.7 + 0.3 * t, child: child),
+                  ),
+                ),
                 child: Semantics(
                   button: true,
                   label: 'Check In',
@@ -257,7 +289,10 @@ class _QuickActions extends StatelessWidget {
                           child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 34),
                         ),
                         const SizedBox(height: 10),
-                        const Text('Check In', style: TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600, decoration: TextDecoration.none)),
+                        const Text(
+                          'Check In',
+                          style: TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600, decoration: TextDecoration.none),
+                        ),
                       ],
                     ),
                   ),
@@ -271,7 +306,11 @@ class _QuickActions extends StatelessWidget {
                 child: InkWell(
                   customBorder: const CircleBorder(),
                   onTap: () => Navigator.pop(context),
-                  child: const SizedBox(width: 56, height: 56, child: Icon(Icons.close_rounded, color: Colors.white, size: 28, semanticLabel: 'Close')),
+                  child: const SizedBox(
+                    width: 56,
+                    height: 56,
+                    child: Icon(Icons.close_rounded, color: Colors.white, size: 28, semanticLabel: 'Close'),
+                  ),
                 ),
               ),
             ],
@@ -301,9 +340,9 @@ class _SideMenu extends StatelessWidget {
 
     // Close the sidebar first, then act.
     VoidCallback then(VoidCallback action) => () {
-          Navigator.pop(context);
-          action();
-        };
+      Navigator.pop(context);
+      action();
+    };
 
     return Drawer(
       width: width,
@@ -323,23 +362,24 @@ class _SideMenu extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(16)),
-                      child: Text(user.initials, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+                    ProfileAvatar(
+                      userId: user.id,
+                      initials: user.initials,
+                      size: 56,
+                      background: const LinearGradient(colors: [AppColors.accent, AppColors.accentStrong]),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(user.employeeName ?? user.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: AppColors.ink, height: 1.25)),
-                          if (subtitle.isNotEmpty) ...[
-                            const SizedBox(height: 3),
-                            Text(subtitle, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted)),
-                          ],
+                          Text(
+                            user.employeeName ?? user.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: AppColors.ink, height: 1.25),
+                          ),
+                          if (subtitle.isNotEmpty) ...[const SizedBox(height: 3), Text(subtitle, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted))],
                         ],
                       ),
                     ),
@@ -349,7 +389,11 @@ class _SideMenu extends StatelessWidget {
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(color: AppColors.canvas, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+                    decoration: BoxDecoration(
+                      color: AppColors.canvas,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.line),
+                    ),
                     child: Row(
                       children: [
                         const Icon(Icons.apartment_rounded, color: AppColors.accent, size: 22),
@@ -359,7 +403,12 @@ class _SideMenu extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text('Company', style: TextStyle(fontSize: 12, color: AppColors.inkMuted)),
-                              Text(company, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                              Text(
+                                company,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink),
+                              ),
                             ],
                           ),
                         ),
@@ -376,17 +425,32 @@ class _SideMenu extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
               children: [
                 const _Section('Modules'),
+                _MenuGroup(icon: Icons.badge_outlined, color: AppColors.violet, title: 'HR', options: [for (final (title, icon) in _hrOptions) (title, icon, then(() => onHr(title, icon)))]),
                 _MenuGroup(
-                  icon: Icons.badge_outlined,
-                  color: AppColors.violet,
-                  title: 'HR',
-                  options: [for (final (title, icon) in _hrOptions) (title, icon, then(() => onHr(title, icon)))],
+                  icon: Icons.local_shipping_outlined,
+                  color: const Color(0xFFDB2777),
+                  title: 'Route to Market',
+                  options: [
+                    for (final (title, icon) in _rtmOptions)
+                      (
+                        title,
+                        icon,
+                        then(
+                          () => switch (title) {
+                            'Outlet Setup' => OutletListScreen.open(context, auth),
+                            'Retail Order' => RetailOrderScreen.open(context, auth),
+                            'Retail Collection' => RetailCollectionScreen.open(context, auth),
+                            'Retail Delivery' => RetailDeliveryScreen.open(context, auth),
+                            _ => onSoon(title, icon),
+                          },
+                        ),
+                      ),
+                  ],
                 ),
-                _MenuTile(icon: Icons.local_shipping_outlined, color: AppColors.accent, title: 'Route to Market', onTap: then(() => onTab(_Tab.rtm))),
-                _MenuTile(icon: Icons.task_alt_rounded, color: AppColors.teal, title: 'Approvals', onTap: then(() => onSoon('Approvals', Icons.task_alt_rounded))),
+                _MenuGroup(icon: Icons.task_alt_rounded, color: AppColors.teal, title: 'Approvals', options: [('Multi-layer approvals', Icons.layers_outlined, then(() => MultiLayerApprovalScreen.open(context, auth)))]),
                 const _Section('Account'),
                 _MenuTile(icon: Icons.person_outline, title: 'My profile', onTap: then(() => onTab(_Tab.profile))),
-                _MenuTile(icon: Icons.lock_outline, title: 'Change password', onTap: then(() => onSoon('Change password', Icons.lock_outline))),
+                _MenuTile(icon: Icons.lock_outline, title: 'Change password', onTap: then(() => ChangePasswordScreen.open(context, auth))),
                 _MenuTile(icon: Icons.account_tree_outlined, title: 'Company', trailing: company, onTap: then(() => onSoon('Company', Icons.account_tree_outlined))),
                 const _Section('App'),
                 _MenuTile(icon: Icons.settings_outlined, title: 'Settings', onTap: then(() => onSoon('Settings', Icons.settings_outlined))),
@@ -404,7 +468,11 @@ class _SideMenu extends StatelessWidget {
                 children: [
                   TextButton.icon(
                     onPressed: then(onSignOut),
-                    style: TextButton.styleFrom(foregroundColor: AppColors.danger, minimumSize: const Size(44, 44), textStyle: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      minimumSize: const Size(44, 44),
+                      textStyle: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
+                    ),
                     icon: const Icon(Icons.logout_rounded, size: 22),
                     label: const Text('Sign out'),
                   ),
@@ -426,18 +494,20 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
-        child: Text(text.toUpperCase(), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted)),
-      );
+    padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
+    child: Text(
+      text.toUpperCase(),
+      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted),
+    ),
+  );
 }
 
-/// A row in the sidebar or the create sheet. With [color] the icon sits on a tinted tile.
+/// A row in the sidebar or the create sheet.
 class _MenuTile extends StatelessWidget {
-  const _MenuTile({required this.icon, required this.title, required this.onTap, this.color, this.trailing});
+  const _MenuTile({required this.icon, required this.title, required this.onTap, this.trailing});
   final IconData icon;
   final String title;
   final VoidCallback onTap;
-  final Color? color;
   final String? trailing;
 
   @override
@@ -453,22 +523,30 @@ class _MenuTile extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minHeight: 50),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.line),
+            ),
             child: Row(
               children: [
-                if (color != null)
-                  Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(color: color!.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(11)),
-                    child: Icon(icon, color: color, size: 21),
-                  )
-                else
-                  SizedBox(width: 36, child: Icon(icon, color: AppColors.inkSoft, size: 22)),
+                SizedBox(width: 36, child: Icon(icon, color: AppColors.inkSoft, size: 22)),
                 const SizedBox(width: 12),
-                Expanded(child: Text(title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500, color: AppColors.ink))),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500, color: AppColors.ink),
+                  ),
+                ),
                 if (trailing != null)
-                  Flexible(child: Text(trailing!, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted))),
+                  Flexible(
+                    child: Text(
+                      trailing!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: const TextStyle(fontSize: 13, color: AppColors.inkMuted),
+                    ),
+                  ),
                 const SizedBox(width: 4),
                 const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted),
               ],
@@ -500,7 +578,11 @@ class _MenuGroupState extends State<_MenuGroup> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Container(
-        decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.line),
+        ),
         clipBehavior: Clip.antiAlias,
         child: Material(
           color: Colors.transparent,
@@ -523,7 +605,12 @@ class _MenuGroupState extends State<_MenuGroup> {
                           child: Icon(widget.icon, color: widget.color, size: 21),
                         ),
                         const SizedBox(width: 12),
-                        Expanded(child: Text(widget.title, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink))),
+                        Expanded(
+                          child: Text(
+                            widget.title,
+                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink),
+                          ),
+                        ),
                         AnimatedRotation(
                           turns: _open ? 0.5 : 0,
                           duration: const Duration(milliseconds: 200),
@@ -554,7 +641,9 @@ class _MenuGroupState extends State<_MenuGroup> {
                                   children: [
                                     Icon(icon, size: 20, color: AppColors.inkMuted),
                                     const SizedBox(width: 14),
-                                    Expanded(child: Text(title, style: const TextStyle(fontSize: 15, color: AppColors.inkSoft))),
+                                    Expanded(
+                                      child: Text(title, style: const TextStyle(fontSize: 15, color: AppColors.inkSoft)),
+                                    ),
                                     const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted, size: 22),
                                   ],
                                 ),
@@ -580,17 +669,21 @@ class _TabHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-        children: [
-          IconButton(
-            tooltip: 'Menu',
-            onPressed: onMenu,
-            style: IconButton.styleFrom(minimumSize: const Size(44, 44), backgroundColor: AppColors.surface, side: const BorderSide(color: AppColors.line)),
-            icon: const Icon(Icons.menu_rounded, color: AppColors.ink),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: child),
-        ],
-      );
+    children: [
+      IconButton(
+        tooltip: 'Menu',
+        onPressed: onMenu,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(44, 44),
+          backgroundColor: AppColors.surface,
+          side: const BorderSide(color: AppColors.line),
+        ),
+        icon: const Icon(Icons.menu_rounded, color: AppColors.ink),
+      ),
+      const SizedBox(width: 12),
+      Expanded(child: child),
+    ],
+  );
 }
 
 // ── Home ─────────────────────────────────────────────────────────────────────
@@ -655,14 +748,30 @@ class _HomeState extends State<_Home> {
               onMenu: widget.onMenu,
               child: Row(
                 children: [
-                  Expanded(child: Text(company, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink))),
+                  Expanded(
+                    child: Text(
+                      company,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink),
+                    ),
+                  ),
                   Semantics(
                     button: true,
                     label: 'Profile',
                     child: InkWell(
                       customBorder: const CircleBorder(),
                       onTap: widget.onProfile,
-                      child: Padding(padding: const EdgeInsets.all(2), child: _Avatar(initials: user.initials, size: 42)),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: ProfileAvatar(
+                          userId: user.id,
+                          initials: user.initials,
+                          size: 42,
+                          background: const LinearGradient(colors: [AppColors.accentSoft, AppColors.accentSoft]),
+                          foreground: AppColors.accentStrong,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -677,14 +786,25 @@ class _HomeState extends State<_Home> {
           const SizedBox(height: 4),
           FadeIn(
             delay: const Duration(milliseconds: 90),
-            child: Text(user.employeeName ?? user.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: -0.5, height: 1.2, color: AppColors.ink)),
+            child: Text(
+              user.employeeName ?? user.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: -0.5, height: 1.2, color: AppColors.ink),
+            ),
           ),
           const SizedBox(height: 18),
-          FadeIn(delay: const Duration(milliseconds: 130), child: _TodayCard(user: user, now: _now)),
+          FadeIn(
+            delay: const Duration(milliseconds: 130),
+            child: _TodayCard(user: user, now: _now),
+          ),
           const SizedBox(height: 30),
           const FadeIn(
             delay: Duration(milliseconds: 170),
-            child: Text('Your work', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink)),
+            child: Text(
+              'Your work',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink),
+            ),
           ),
           const SizedBox(height: 14),
           GridView.count(
@@ -695,7 +815,11 @@ class _HomeState extends State<_Home> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             children: [
-              for (final (i, f) in _features.indexed) FadeIn(delay: Duration(milliseconds: 210 + i * 50), child: _FeatureTile(feature: f, onTap: () => _open(f))),
+              for (final (i, f) in _features.indexed)
+                FadeIn(
+                  delay: Duration(milliseconds: 210 + i * 50),
+                  child: _FeatureTile(feature: f, onTap: () => _open(f)),
+                ),
             ],
           ),
         ],
@@ -731,7 +855,10 @@ class _TodayCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_longDate(now), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                    Text(
+                      _longDate(now),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink),
+                    ),
                     const SizedBox(height: 2),
                     Text(_time(now), style: const TextStyle(color: AppColors.inkMuted)),
                   ],
@@ -764,17 +891,24 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(color: AppColors.control, borderRadius: BorderRadius.circular(20)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: AppColors.inkMuted),
-            const SizedBox(width: 6),
-            Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.inkSoft, fontWeight: FontWeight.w500))),
-          ],
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    decoration: BoxDecoration(color: AppColors.control, borderRadius: BorderRadius.circular(20)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: AppColors.inkMuted),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: AppColors.inkSoft, fontWeight: FontWeight.w500),
+          ),
         ),
-      );
+      ],
+    ),
+  );
 }
 
 class _FeatureTile extends StatelessWidget {
@@ -804,9 +938,19 @@ class _FeatureTile extends StatelessWidget {
                   child: Icon(feature.icon, color: feature.color, size: 24),
                 ),
                 const Spacer(),
-                Text(feature.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                Text(
+                  feature.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink),
+                ),
                 const SizedBox(height: 2),
-                Text(feature.about, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+                Text(
+                  feature.about,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, color: AppColors.inkMuted),
+                ),
               ],
             ),
           ),
@@ -814,21 +958,6 @@ class _FeatureTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _Avatar extends StatelessWidget {
-  const _Avatar({required this.initials, required this.size});
-  final String initials;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: const BoxDecoration(color: AppColors.accentSoft, shape: BoxShape.circle),
-        child: Text(initials, style: TextStyle(color: AppColors.accentStrong, fontWeight: FontWeight.w700, fontSize: size * 0.36)),
-      );
 }
 
 // ── Tabs not built yet ───────────────────────────────────────────────────────
@@ -841,139 +970,25 @@ class _SoonTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-              child: _TabHeader(onMenu: onMenu, child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink))),
+    bottom: false,
+    child: Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+          child: _TabHeader(
+            onMenu: onMenu,
+            child: Text(
+              title,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink),
             ),
-            Expanded(child: ComingSoonBody(title: title, icon: icon, about: _about[title]!)),
-          ],
+          ),
         ),
-      );
-}
-
-// ── Profile ──────────────────────────────────────────────────────────────────
-
-class _Profile extends StatelessWidget {
-  const _Profile({super.key, required this.auth, required this.onMenu, required this.onSignOut});
-  final AuthService auth;
-  final VoidCallback onMenu;
-  final VoidCallback onSignOut;
-
-  @override
-  Widget build(BuildContext context) {
-    final user = auth.user!;
-    final rows = <(IconData, String, String?)>[
-      (Icons.badge_outlined, 'Enroll No', user.employeeCode),
-      (Icons.work_outline, 'Designation', user.designation),
-      (Icons.phone_outlined, 'Phone', user.phone),
-      (Icons.apartment_outlined, 'Office', user.office),
-      (Icons.location_on_outlined, 'Address', user.officeAddress),
-      (Icons.business_outlined, 'Business Unit', user.businessUnit),
-    ].where((r) => r.$3 != null && r.$3!.isNotEmpty).toList();
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
-        children: [
-          _TabHeader(onMenu: onMenu, child: const Text('Profile', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink))),
-          const SizedBox(height: 20),
-          FadeIn(
-            child: Column(
-              children: [
-                _Avatar(initials: user.initials, size: 76),
-                const SizedBox(height: 14),
-                Text(user.employeeName ?? user.name, textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.ink)),
-                if (user.company != null) ...[
-                  const SizedBox(height: 4),
-                  Text(user.company!, style: const TextStyle(color: AppColors.inkMuted)),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          FadeIn(
-            delay: const Duration(milliseconds: 60),
-            child: _Card(children: [for (final (icon, label, value) in rows) _InfoRow(icon: icon, label: label, value: value!)]),
-          ),
-          const SizedBox(height: 16),
-          FadeIn(
-            delay: const Duration(milliseconds: 110),
-            child: _Card(children: [
-              if (auth.expiresAt != null) _InfoRow(icon: Icons.schedule, label: 'Signed in until', value: '${_shortDate(auth.expiresAt!)}, ${_time(auth.expiresAt!)}'),
-              _InfoRow(icon: Icons.dns_outlined, label: 'Database', value: auth.db.host),
-              const _InfoRow(icon: Icons.info_outline, label: 'Version', value: 'Bridge One Mobile ${AppConfig.version}'),
-            ]),
-          ),
-          const SizedBox(height: 24),
-          FadeIn(
-            delay: const Duration(milliseconds: 160),
-            child: OutlinedButton.icon(
-              onPressed: onSignOut,
-              icon: const Icon(Icons.logout),
-              label: const Text('Sign out'),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size.fromHeight(52),
-                foregroundColor: AppColors.danger,
-                side: BorderSide(color: AppColors.danger.withValues(alpha: 0.35)),
-                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.children});
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
-        child: Column(
-          children: [
-            for (final (i, c) in children.indexed) ...[
-              if (i > 0) const Divider(indent: 56),
-              c,
-            ],
-          ],
+        Expanded(
+          child: ComingSoonBody(title: title, icon: icon, about: _about[title]!),
         ),
-      );
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({required this.icon, required this.label, required this.value});
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, size: 22, color: AppColors.inkMuted),
-            const SizedBox(width: 18),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
-                  const SizedBox(height: 2),
-                  Text(value, style: const TextStyle(fontSize: 15.5, color: AppColors.ink, height: 1.3)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 }
 
 Future<void> _confirmSignOut(BuildContext context, AuthService auth) async {
@@ -984,7 +999,11 @@ Future<void> _confirmSignOut(BuildContext context, AuthService auth) async {
       content: const Text('You will need your phone number and password to sign in again.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-        FilledButton(style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size(96, 44)), onPressed: () => Navigator.pop(dialog, true), child: const Text('Sign out')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: AppColors.danger, minimumSize: const Size(96, 44)),
+          onPressed: () => Navigator.pop(dialog, true),
+          child: const Text('Sign out'),
+        ),
       ],
     ),
   );
@@ -999,11 +1018,6 @@ const _days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday
 String _longDate(DateTime t) {
   final l = t.toLocal();
   return '${_days[l.weekday - 1]}, ${l.day} ${_months[l.month - 1]}';
-}
-
-String _shortDate(DateTime t) {
-  final l = t.toLocal();
-  return '${l.day} ${_months[l.month - 1].substring(0, 3)}';
 }
 
 String _time(DateTime t) {

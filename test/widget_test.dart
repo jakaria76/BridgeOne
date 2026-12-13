@@ -70,6 +70,11 @@ void main() {
           {'id': 'p1', 'kind': 'CHECK_IN', 'visitedAt': checkInAt, 'latitude': 23.79, 'longitude': 90.40, 'distanceM': 120, 'outOfArea': false},
         ];
       }
+      if (sql.contains('(SELECT count(*)::int FROM user_office_access')) {
+        return [
+          {'name': 'SR-Bogura-Md. Abdul Momin', 'phone': '01700000000', 'role': 'STAFF', 'isMaster': false, 'allOffices': false, 'createdAt': DateTime.utc(2025, 3, 1), 'employeeId': 'e1', 'employeeCode': '30243', 'isSR': true, 'company': 'Mariners Group', 'joiningDate': DateTime.utc(2025, 3, 12), 'branches': 1},
+        ];
+      }
       if (sql.contains('FROM rtm_attendance_configs')) {
         return [
           // A unit default and a more specific SR row: the SR row applies.
@@ -116,7 +121,8 @@ void main() {
     expect(find.text('Retail Order'), findsOneWidget);
     await tester.tap(find.text('Profile'));
     await tester.pumpAndSettle();
-    expect(find.text('Enroll No'), findsOneWidget);
+    expect(find.text('My profile'), findsOneWidget);
+    expect(find.text('SR-Bogura-Md. Abdul Momin'), findsWidgets);
     await tester.scrollUntilVisible(find.text('Sign out'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('Sign out'), findsOneWidget);
   });
@@ -140,7 +146,7 @@ void main() {
     expect(tester.getRect(find.text('Sign out')).bottom, lessThan(screen - 48));
     await tester.tap(find.text('My profile'));
     await tester.pumpAndSettle();
-    expect(find.text('Enroll No'), findsOneWidget);
+    expect(find.text('DETAILS'), findsOneWidget);
   });
 
   testWidgets('HR in the sidebar opens to its options; Attendance shows the month', (tester) async {

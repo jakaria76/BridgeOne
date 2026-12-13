@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
@@ -48,6 +49,29 @@ bool _verify(String phc, String password) {
     diff |= actual[i] ^ expected[i];
   }
   return diff == 0;
+}
+
+/// An ERP password hash for [password], as the ERP's `argon2.hash` writes it: argon2id,
+/// 64 MiB, 3 passes, 4 lanes, a 16-byte random salt and a 32-byte hash, in PHC form.
+Future<String> hashPassword(String password) {
+  final random = Random.secure();
+  final salt = Uint8List.fromList([for (var i = 0; i < 16; i++) random.nextInt(256)]);
+  return Isolate.run(() => _hash(password, salt));
+}
+
+String _hash(String password, Uint8List salt) {
+  final gen = Argon2BytesGenerator()
+    ..init(Argon2Parameters(Argon2Parameters.ARGON2_id, salt, version: Argon2Parameters.ARGON2_VERSION_13, iterations: 3, memory: 65536, lanes: 4, desiredKeyLength: 32));
+  final hash = gen.process(Uint8List.fromList(utf8.encode(password)));
+  String b64(Uint8List b) => base64.encode(b).replaceAll('=', '');
+  return '\$argon2id\$v=19\$m=65536,t=3,p=4\$${b64(salt)}\$${b64(hash)}';
+}
+
+/// A short fingerprint of a password hash, kept on the phone to notice a password changed
+/// elsewhere without keeping the hash itself.
+String passwordStamp(String phc) {
+  final digest = SHA256Digest().process(Uint8List.fromList(utf8.encode(phc)));
+  return base64.encode(digest).substring(0, 22);
 }
 
 /// PHC strings use base64 without padding.
