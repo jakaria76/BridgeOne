@@ -5,8 +5,19 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/api_client.dart';
+import '../core/config.dart';
+import '../core/database.dart';
+import '../core/password.dart';
 
-/// The signed-in ERP user (from /api/auth/me).
+/// A sign-in that did not succeed, with the message to show.
+class AuthException implements Exception {
+  AuthException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// The signed-in ERP user (read from the database).
 class AppUser {
   AppUser({required this.id, required this.name, required this.phone, required this.role, required this.initials, this.employeeCode, this.employeeName, this.designation, this.office, this.officeAddress, this.businessUnit, this.company});
 
@@ -62,19 +73,28 @@ class AppUser {
 
 /// Login state, as on Facebook: sign in once and the app opens signed in, even offline,
 /// until the login's 12 hours are up; then it signs out and asks for the phone and
-/// password again. The token, its end time and the user are kept in the phone's secure
-/// storage (Android Keystore / iOS Keychain).
+/// password again.
+///
+/// The app checks the phone and password straight against the ERP database, with the
+/// ERP's own rules (argon2 password, inactive / suspended / no ERP access refused) and
+/// writes the same audit-log entries. The login's end time and the user are kept in the
+/// phone's secure storage (Android Keystore / iOS Keychain).
 class AuthService extends ChangeNotifier with WidgetsBindingObserver {
-  AuthService(this.api) {
-    api.onUnauthorized = () => _end('Your login has ended. Please sign in again.');
+  AuthService(this.db, this.api) {
     WidgetsBinding.instance.addObserver(this);
   }
 
+  final Database db;
+
+  /// The ERP API, still used by attendance; it has no login token now that sign-in goes
+  /// to the database.
   final ApiClient api;
+
+  static const sessionHours = 12;
   static const _storage = FlutterSecureStorage();
-  static const _tokenKey = 'erp_token';
-  static const _expiresKey = 'erp_token_expires';
-  static const _userKey = 'erp_user';
+  static const _expiresKey = 'db_session_expires';
+  static const _userKey = 'db_user';
+  static const _legacyKeys = ['erp_token', 'erp_token_expires', 'erp_user'];
 
   AppUser? user;
   DateTime? expiresAt;
@@ -87,17 +107,15 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   /// On app start: a saved login that has not run out opens the app straight away.
   Future<void> restore() async {
     try {
-      final token = await _storage.read(key: _tokenKey);
       final ends = DateTime.tryParse(await _storage.read(key: _expiresKey) ?? '');
       final saved = await _storage.read(key: _userKey);
-      if (token == null || ends == null || saved == null) {
+      if (ends == null || saved == null) {
         await _forget();
       } else if (!ends.isAfter(DateTime.now())) {
         await _forget();
         notice = 'Your 12-hour login has ended. Please sign in again.';
       } else {
-        api.token = token;
-        expiresAt = ends;
+        expiresAt = ends.toLocal();
         user = AppUser.fromJson(jsonDecode(saved) as Map<String, dynamic>);
         _scheduleEnd();
         unawaited(_refreshUser());
@@ -111,17 +129,42 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  /// Checks [phone] and [password] in the database; throws [AuthException] with the message to show.
   Future<void> signIn(String phone, String password) async {
-    final result = await api.post('/api/auth/mobile/login', body: {'phone': phone.trim(), 'password': password}) as Map<String, dynamic>;
-    final token = result['token'] as String;
-    api.token = token;
-    expiresAt = DateTime.parse(result['expiresAt'] as String).toLocal();
-    user = AppUser.fromJson(await api.get('/api/auth/me') as Map<String, dynamic>);
+    phone = phone.trim();
+    try {
+      final row = await db.one(
+        'SELECT id, name, "passwordHash", "isActive", "isMaster", "erpAccess", status::text AS status FROM users WHERE phone = @phone',
+        {'phone': phone},
+      );
+      final id = row?['id'] as String?;
+      final name = row?['name'] as String?;
+
+      // Same answer for an unknown phone and a wrong password, as the ERP.
+      if (row == null || row['isActive'] != true || !await verifyPassword(row['passwordHash'] as String, password)) {
+        await _audit('LOGIN_FAILED', 401, id, name);
+        throw AuthException('Invalid phone number or password.');
+      }
+      // Checked after the password, so it does not reveal which accounts exist. The master account is never locked out.
+      final blocked = row['isMaster'] == true ? null : _blockOf(row);
+      if (blocked != null) {
+        await _audit('LOGIN_FAILED', 403, id, name);
+        throw AuthException('$blocked Contact your administrator.');
+      }
+
+      await db.query('UPDATE users SET "lastLoginAt" = now(), "updatedAt" = now() WHERE id = @id', {'id': id});
+      await _audit('LOGIN', 200, id, name);
+
+      user = await _loadUser(id!);
+      if (user == null) throw AuthException('Invalid phone number or password.');
+    } on DbException catch (e) {
+      throw AuthException(e.message);
+    }
+    expiresAt = DateTime.now().add(const Duration(hours: sessionHours));
     notice = null;
     _scheduleEnd();
     // Remembered for next time; if the phone's secure storage fails, this session still works.
     try {
-      await _storage.write(key: _tokenKey, value: token);
       await _storage.write(key: _expiresKey, value: expiresAt!.toUtc().toIso8601String());
       await _storage.write(key: _userKey, value: jsonEncode(user!.toJson()));
     } catch (e) {
@@ -131,11 +174,6 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
-    try {
-      await api.post('/api/auth/mobile/logout');
-    } on ApiException {
-      // Offline: the session still ends on this phone; the ERP lets it run out.
-    }
     await _forget();
     notifyListeners();
   }
@@ -155,14 +193,83 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// The user's name, role and so on may have changed in the ERP; offline keeps the saved copy.
-  Future<void> _refreshUser() async {
+  /// The ERP's rule for accounts that may not sign in (`accountBlock`), or null.
+  static String? _blockOf(Map<String, dynamic> u) {
+    if (u['isActive'] != true || u['status'] == 'INACTIVE') return 'This account is inactive.';
+    if (u['status'] == 'SUSPENDED') return 'This account is suspended.';
+    if (u['erpAccess'] != true) return 'ERP access is not enabled for this account.';
+    return null;
+  }
+
+  /// The user with their employee record, or null when the account is gone or may no longer sign in.
+  Future<AppUser?> _loadUser(String id) async {
+    final r = await db.one('''
+      SELECT u.id, u.name, u.phone, u.role::text AS role, u."isActive", u."isMaster", u."erpAccess", u.status::text AS status,
+             e."employeeCode", e.name AS "employeeName", e.designation,
+             o.name AS office, o.address AS "officeAddress", b.name AS "businessUnit", c.name AS company
+        FROM users u
+        LEFT JOIN employees e ON e."userId" = u.id
+        LEFT JOIN offices o ON o.id = e."officeId"
+        LEFT JOIN business_units b ON b.id = o."businessUnitId"
+        LEFT JOIN companies c ON c.id = b."companyId"
+       WHERE u.id = @id
+       LIMIT 1''', {'id': id});
+    if (r == null || (r['isMaster'] != true && _blockOf(r) != null)) return null;
+    final name = r['name'] as String;
+    final letters = name.split(' ').where((w) => w.isNotEmpty).map((w) => w[0]).join();
+    return AppUser.fromJson({
+      'id': r['id'],
+      'name': name,
+      'phone': r['phone'],
+      'role': r['role'],
+      'initials': (letters.length > 2 ? letters.substring(0, 2) : letters).toUpperCase(),
+      if (r['employeeCode'] != null)
+        'employee': {
+          'code': r['employeeCode'],
+          'name': r['employeeName'],
+          'designation': r['designation'],
+          'office': r['office'],
+          'officeAddress': r['officeAddress'],
+          'businessUnit': r['businessUnit'],
+          'company': r['company'],
+        },
+    });
+  }
+
+  /// A row in the ERP's audit log (Configuration → System Logs), as the ERP's own login writes.
+  /// Never fails the sign-in.
+  Future<void> _audit(String action, int status, String? userId, String? userName) async {
     try {
-      user = AppUser.fromJson(await api.get('/api/auth/me') as Map<String, dynamic>);
-      await _storage.write(key: _userKey, value: jsonEncode(user!.toJson()));
+      await db.query('''
+        INSERT INTO audit_logs (id, feature, "actionType", "userId", "userName", method, path, status, "userAgent")
+        VALUES (gen_random_uuid(), 'Authentication', @action, @userId, @userName, 'POST', '/mobile-app/login', @status, @agent)''', {
+        'action': action,
+        'userId': userId,
+        'userName': userName ?? 'Unknown user',
+        'status': status,
+        'agent': 'Bridge One Mobile ${AppConfig.version}',
+      });
+    } catch (e) {
+      debugPrint('Could not write the audit log: $e');
+    }
+  }
+
+  /// The user's name, office and so on may have changed in the ERP; offline keeps the saved copy.
+  /// An account that was deactivated, suspended or deleted is signed out.
+  Future<void> _refreshUser() async {
+    final id = user?.id;
+    if (id == null) return;
+    try {
+      final fresh = await _loadUser(id);
+      if (fresh == null) {
+        await _end('This account can no longer sign in. Contact your administrator.');
+        return;
+      }
+      user = fresh;
+      await _storage.write(key: _userKey, value: jsonEncode(fresh.toJson()));
       notifyListeners();
-    } on ApiException {
-      // Offline, or ended (handled by onUnauthorized).
+    } on DbException {
+      // Offline: keep the saved copy.
     } catch (e) {
       debugPrint('Could not refresh the user: $e');
     }
@@ -183,15 +290,17 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _forget() async {
     _timer?.cancel();
-    api.token = null;
     user = null;
     expiresAt = null;
     try {
-      await _storage.delete(key: _tokenKey);
       await _storage.delete(key: _expiresKey);
       await _storage.delete(key: _userKey);
+      for (final key in _legacyKeys) {
+        await _storage.delete(key: key);
+      }
     } catch (e) {
       debugPrint('Could not clear the saved login: $e');
     }
   }
 }
+

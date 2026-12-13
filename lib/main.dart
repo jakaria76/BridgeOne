@@ -1,20 +1,38 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'auth/auth_service.dart';
 import 'core/api_client.dart';
+import 'core/config.dart';
+import 'core/database.dart';
 import 'core/theme.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Draw edge to edge on every Android version; screens pad for the phone's own system bars
   // (gesture bar or 3-button bar), so nothing hides behind them.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(appOverlayStyle);
-  final auth = AuthService(ApiClient())..restore();
+  final auth = AuthService(Database(url: await _databaseUrl()), ApiClient())..restore();
   runApp(BridgeOneApp(auth: auth));
+}
+
+/// The database link: a --dart-define DATABASE_URL if the build has one, otherwise
+/// env/db.env.json bundled as an asset (so Android Studio, VS Code and `flutter run`
+/// all work without extra arguments). Empty when neither is there.
+Future<String> _databaseUrl() async {
+  if (AppConfig.databaseUrl.isNotEmpty) return AppConfig.databaseUrl;
+  try {
+    final json = jsonDecode(await rootBundle.loadString('env/db.env.json')) as Map<String, dynamic>;
+    return (json['DATABASE_URL'] as String?)?.trim() ?? '';
+  } catch (e) {
+    debugPrint('No database link in env/db.env.json: $e');
+    return '';
+  }
 }
 
 class BridgeOneApp extends StatelessWidget {

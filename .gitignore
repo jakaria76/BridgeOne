@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Database link, bundled into the app as an asset (secret: never commit)
+env/*.json

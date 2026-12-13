@@ -5,24 +5,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geocoding/geocoding.dart' show Geocoding, Placemark;
 import 'package:geolocator/geolocator.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../core/api_client.dart';
+import '../auth/auth_service.dart';
 import '../core/theme.dart';
 import 'field_day.dart';
 
 /// Attendance opened as its own page (from the + button).
 class CheckInScreen extends StatelessWidget {
-  const CheckInScreen({super.key, required this.api});
-  final ApiClient api;
+  const CheckInScreen({super.key, required this.auth});
+  final AuthService auth;
 
-  static Future<void> open(BuildContext context, ApiClient api) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CheckInScreen(api: api)));
+  static Future<void> open(BuildContext context, AuthService auth) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => CheckInScreen(auth: auth)));
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Attendance')),
-        body: SafeArea(top: false, child: AttendanceView(api: api)),
+        body: SafeArea(top: false, child: AttendanceView(auth: auth)),
       );
 }
 
@@ -30,11 +29,11 @@ class CheckInScreen extends StatelessWidget {
 enum _Gps { waiting, ok, serviceOff, denied, deniedForever, noFix, unavailable }
 
 /// Today's attendance: where you are on the map, Check In / Check Out, and today's punches.
-/// Punches go to the ERP's My Field Day, which applies the SR Attendance Config
+/// Punches are written to the ERP database with the rules of the ERP's My Field Day and its SR Attendance Config
 /// (GPS accuracy, check-in place and radius, selfie).
 class AttendanceView extends StatefulWidget {
-  const AttendanceView({super.key, required this.api, this.header});
-  final ApiClient api;
+  const AttendanceView({super.key, required this.auth, this.header});
+  final AuthService auth;
 
   /// Shown above everything (the tab's menu row); null on its own page.
   final Widget? header;
@@ -44,7 +43,7 @@ class AttendanceView extends StatefulWidget {
 }
 
 class _AttendanceViewState extends State<AttendanceView> {
-  late final _fieldDay = FieldDayApi(widget.api);
+  late final _fieldDay = FieldDayApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name);
   final _map = MapController();
 
   FieldDay? _day;
@@ -90,7 +89,7 @@ class _AttendanceViewState extends State<AttendanceView> {
         _dayError = null;
       });
       _placesFor(day.punches);
-    } on ApiException catch (e) {
+    } on AttendanceException catch (e) {
       if (mounted) setState(() => _dayError = e.message);
     }
   }
@@ -221,23 +220,19 @@ class _AttendanceViewState extends State<AttendanceView> {
       _punchError = null;
     });
     try {
+      // Selfies live in the ERP's file storage, which the app cannot reach: say so before the camera opens.
+      if (day.needsSelfie) throw AttendanceException(FieldDayApi.selfieUnavailable);
       // A fresh, precise fix for the punch itself.
       final p = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)));
-      if (p.isMocked) throw ApiException('Your phone is using a fake (mock) location. Turn it off and try again.');
-      List<int>? selfie;
-      if (day.needsSelfie) {
-        final shot = await ImagePicker().pickImage(source: ImageSource.camera, preferredCameraDevice: CameraDevice.front, maxWidth: 1080, imageQuality: 75);
-        if (shot == null) return; // cancelled
-        selfie = await shot.readAsBytes();
-      }
-      final next = await _fieldDay.punch(checkIn: checkIn, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, selfie: selfie);
+      if (p.isMocked) throw AttendanceException('Your phone is using a fake (mock) location. Turn it off and try again.');
+      final next = await _fieldDay.punch(checkIn: checkIn, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() => _day = next);
       _onPosition(p);
       _placesFor(next.punches);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Checked in' : 'Checked out'} at ${_time(DateTime.now())}.')));
-    } on ApiException catch (e) {
+    } on AttendanceException catch (e) {
       _fail(e.message);
     } on TimeoutException {
       _fail('Could not get your location in time. Move to open sky and try again.');
