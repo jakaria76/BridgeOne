@@ -13,6 +13,7 @@ import 'profile/profile_photo.dart';
 import 'rtm/create_order_screen.dart' show ItemImages;
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/splash_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,12 +46,21 @@ String _databaseUrl(Map<String, dynamic> env) {
   return (env['DATABASE_URL'] as String?)?.trim() ?? '';
 }
 
-class BridgeOneApp extends StatelessWidget {
+class BridgeOneApp extends StatefulWidget {
   const BridgeOneApp({super.key, required this.auth});
   final AuthService auth;
 
   @override
+  State<BridgeOneApp> createState() => _BridgeOneAppState();
+}
+
+class _BridgeOneAppState extends State<BridgeOneApp> {
+  /// The splash's logo animation has run.
+  bool _splashDone = false;
+
+  @override
   Widget build(BuildContext context) {
+    final auth = widget.auth;
     return MaterialApp(
       title: 'Bridge One',
       debugShowCheckedModeBanner: false,
@@ -59,8 +69,13 @@ class BridgeOneApp extends StatelessWidget {
       home: ListenableBuilder(
         listenable: auth,
         builder: (context, _) {
-          if (auth.restoring) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-          return auth.signedIn ? HomeScreen(auth: auth) : LoginScreen(auth: auth);
+          // The splash stays until its animation ends and the saved sign-in is checked.
+          final Widget page = !_splashDone || auth.restoring
+              ? SplashScreen(key: const ValueKey('splash'), onFinished: () => setState(() => _splashDone = true))
+              : auth.signedIn
+              ? HomeScreen(key: const ValueKey('home'), auth: auth)
+              : LoginScreen(key: const ValueKey('login'), auth: auth);
+          return AnimatedSwitcher(duration: const Duration(milliseconds: 450), child: page);
         },
       ),
     );

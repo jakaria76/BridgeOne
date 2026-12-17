@@ -7,6 +7,8 @@ import '../core/place.dart';
 import '../core/theme.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate, leaveStatusColor;
 import 'registration_api.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 Color _statusColor(String s) => switch (s) {
       'Revoked' || 'Removed' => AppColors.inkMuted,
@@ -171,8 +173,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         SafeArea(
           top: false,
           child: data == null && _loading
-              ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
+              ? const Center(child: LogoLoader())
+              : LogoRefresh(
                   onRefresh: _load,
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
@@ -356,7 +358,7 @@ class _DeviceCard extends StatelessWidget {
         ),
         if (onWithdraw != null)
           busy
-              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: LogoLoader()))
               : TextButton(onPressed: onWithdraw, style: TextButton.styleFrom(foregroundColor: AppColors.danger), child: const Text('Withdraw')),
       ]),
     );
@@ -395,7 +397,7 @@ class _PlaceCard extends StatelessWidget {
         ),
         if (onRemove != null)
           busy
-              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: LogoLoader()))
               : IconButton(tooltip: 'Remove ${p.name}', onPressed: onRemove, icon: const Icon(Icons.delete_outline_rounded, color: AppColors.inkMuted)),
       ]),
     );
@@ -492,7 +494,7 @@ class _AddPlaceScreenState extends State<AddPlaceScreen> {
               key: const ValueKey('place-register'),
               onPressed: _sending || pin == null ? null : _submit,
               style: FilledButton.styleFrom(minimumSize: const Size(96, 40), shape: const StadiumBorder()),
-              child: _sending ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Register'),
+              child: _sending ? const SizedBox(width: 18, height: 18, child: LogoLoader(color: Colors.white)) : const Text('Register'),
             ),
           ),
         ],
@@ -575,7 +577,7 @@ class _AddPlaceScreenState extends State<AddPlaceScreen> {
           ),
         Expanded(
           child: pin == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: LogoLoader())
               : Stack(children: [
                   FlutterMap(
                     mapController: _map,
@@ -703,9 +705,9 @@ class _RegistrationApprovalsScreenState extends State<RegistrationApprovalsScree
         body: _error != null
             ? ListView(padding: const EdgeInsets.all(16), children: [HrProblem(text: _error!, onRetry: _load)])
             : pending == null || phones == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: LogoLoader())
                 : TabBarView(children: [
-                    RefreshIndicator(
+                    LogoRefresh(
                       onRefresh: _load,
                       child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),
@@ -725,7 +727,7 @@ class _RegistrationApprovalsScreenState extends State<RegistrationApprovalsScree
                         ],
                       ),
                     ),
-                    RefreshIndicator(
+                    LogoRefresh(
                       onRefresh: _load,
                       child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),
@@ -789,7 +791,7 @@ class _RequestCard extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 6),
-        Row(mainAxisAlignment: MainAxisAlignment.end, children: busy ? const [Padding(padding: EdgeInsets.all(10), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))] : actions),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: busy ? const [Padding(padding: EdgeInsets.all(10), child: SizedBox(width: 20, height: 20, child: LogoLoader()))] : actions),
       ]),
     );
   }

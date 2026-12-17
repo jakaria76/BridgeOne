@@ -12,6 +12,8 @@ import 'order_api.dart' show paymentMethods;
 import 'outlet_api.dart';
 import 'outlet_screen.dart' show OptionSheet;
 import 'retail_order_api.dart' show SalesAreas;
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// Reads an outlet code: the camera (QR or barcode), or typed.
 typedef CodeScanner = Future<String?> Function(BuildContext context);
@@ -289,8 +291,8 @@ class _RetailCollectionScreenState extends State<RetailCollectionScreen> {
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               Expanded(
                 child: areas == null && _error == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : RefreshIndicator(
+                    ? const Center(child: LogoLoader())
+                    : LogoRefresh(
                         onRefresh: () async {
                           if (_viewed != null) await _view();
                         },
@@ -806,7 +808,7 @@ class _CollectSheetState extends State<CollectSheet> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               onPressed: _busy ? null : _save,
-              child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Text('Collect', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              child: _busy ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : const Text('Collect', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             ),
           ],
         ),
@@ -907,7 +909,7 @@ class _CollectionsSheetState extends State<CollectionsSheet> {
                 ),
               if (rows == null && _error == null)
                 const Center(
-                  child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()),
+                  child: Padding(padding: EdgeInsets.all(16), child: LogoLoader()),
                 ),
               if (rows != null)
                 Flexible(
@@ -924,7 +926,7 @@ class _CollectionsSheetState extends State<CollectionsSheet> {
                           subtitle: Text([leaveDate(c.date), paymentMethods[c.method] ?? c.method, ?c.reference, ?c.sr, if (c.status == 'CANCELLED') 'Cancelled'].join(' · ')),
                           trailing: c.canCancel
                               ? (_busy == c.id
-                                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                                    ? const SizedBox(width: 22, height: 22, child: LogoLoader())
                                     : IconButton(
                                         tooltip: 'Cancel ${c.number}',
                                         onPressed: _busy == null ? () => _cancel(c) : null,

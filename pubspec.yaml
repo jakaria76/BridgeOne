@@ -78,6 +78,7 @@ flutter:
   # env/db.env.json: the database link (git ignores it; copy db.env.example.json to make one).
   assets:
     - env/
+    - assets/brand/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

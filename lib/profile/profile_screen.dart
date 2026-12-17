@@ -11,6 +11,8 @@ import '../hr/registration_screen.dart';
 import 'profile_api.dart';
 import 'profile_forms.dart';
 import 'profile_photo.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 export 'profile_forms.dart' show ChangePasswordScreen, EditProfileScreen;
 
@@ -146,7 +148,7 @@ class _ProfileViewState extends State<ProfileView> {
             ]),
           ),
           Expanded(
-            child: RefreshIndicator(
+            child: LogoRefresh(
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -160,7 +162,7 @@ class _ProfileViewState extends State<ProfileView> {
                     line: [p?.title ?? (user?.designation ?? ''), if ((p?.employeeCode ?? user?.employeeCode) != null) 'ID ${p?.employeeCode ?? user?.employeeCode}'].where((s) => s.isNotEmpty).join(' · '),
                     chip: p == null ? null : (p.branches == null ? 'ALL BRANCHES' : '${p.branches} ${p.branches == 1 ? 'BRANCH' : 'BRANCHES'}'),
                   ),
-                  if (p == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
+                  if (p == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: LogoLoader())),
                   if (p != null) ...[
                     const _Label('DETAILS'),
                     _Group(children: [
@@ -411,7 +413,7 @@ class _SessionsSheetState extends State<_SessionsSheet> {
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: _busy ? null : _signOutWeb,
-                icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.logout_rounded),
+                icon: _busy ? const SizedBox(width: 18, height: 18, child: LogoLoader()) : const Icon(Icons.logout_rounded),
                 label: const Text('Sign out of the ERP website'),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),

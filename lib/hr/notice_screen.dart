@@ -4,6 +4,8 @@ import '../auth/auth_service.dart';
 import '../core/theme.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate;
 import 'notice_api.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 const _short = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -66,8 +68,8 @@ class _NoticeBoardScreenState extends State<NoticeBoardScreen> {
       body: SafeArea(
         top: false,
         child: data == null && _loading
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
+            ? const Center(child: LogoLoader())
+            : LogoRefresh(
                 onRefresh: _load,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),

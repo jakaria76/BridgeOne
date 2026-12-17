@@ -8,6 +8,7 @@ import '../core/soft_background.dart';
 import '../core/theme.dart';
 import 'profile_api.dart';
 import 'profile_photo.dart';
+import '../widgets/animated_logo.dart';
 
 /// The pill button at the top right ("Save", "Edit").
 class PillButton extends StatelessWidget {
@@ -28,7 +29,7 @@ class PillButton extends StatelessWidget {
           minimumSize: const Size(0, 40),
           textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
         ),
-        child: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(label),
+        child: busy ? const SizedBox(width: 18, height: 18, child: LogoLoader()) : Text(label),
       );
 }
 
@@ -256,7 +257,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
             disabledForegroundColor: AppColors.inkMuted,
             textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
           ),
-          child: _saving ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white)) : const Text('Update password'),
+          child: _saving ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : const Text('Update password'),
         ),
         const SizedBox(height: 18),
         const Text('Forgot your current password? Ask your administrator to reset it.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14.5, color: AppColors.inkSoft)),

@@ -5,6 +5,7 @@ import '../attendance/attendance_view.dart';
 import '../auth/auth_service.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
+import '../widgets/logo_refresh.dart';
 import 'daily_attendance_screen.dart';
 import 'leave_screen.dart';
 import 'movement_screen.dart';
@@ -42,7 +43,10 @@ class HrPayrollScreen extends StatelessWidget {
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: AppBar(
-        title: const Text('Attendance', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w500, color: AppColors.ink)),
+        title: const Text(
+          'Attendance',
+          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w500, color: AppColors.ink),
+        ),
         titleSpacing: 8,
         backgroundColor: Colors.white.withValues(alpha: 0.55),
         surfaceTintColor: Colors.transparent,
@@ -52,14 +56,18 @@ class HrPayrollScreen extends StatelessWidget {
       ),
       body: SoftBackground(
         child: SafeArea(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-            itemCount: hrPayrollOptions.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, i) {
-              final o = hrPayrollOptions[i];
-              return _OptionCard(option: o, onTap: () => o.open(context, auth));
-            },
+          child: LogoRefresh(
+            onRefresh: auth.refreshUser,
+            child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              itemCount: hrPayrollOptions.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
+              itemBuilder: (context, i) {
+                final o = hrPayrollOptions[i];
+                return _OptionCard(option: o, onTap: () => o.open(context, auth));
+              },
+            ),
           ),
         ),
       ),
@@ -93,24 +101,31 @@ class _OptionCard extends StatelessWidget {
             ),
             child: InkWell(
               onTap: onTap,
-              child: Row(children: [
-                Container(width: 3, height: 64, color: _indigo),
-                const SizedBox(width: 14),
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF7C83F2), Color(0xFF4F46E5)]),
-                    borderRadius: BorderRadius.circular(11),
-                    boxShadow: const [BoxShadow(color: Color(0x334F46E5), blurRadius: 8, offset: Offset(0, 3))],
+              child: Row(
+                children: [
+                  Container(width: 3, height: 64, color: _indigo),
+                  const SizedBox(width: 14),
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF7C83F2), Color(0xFF4F46E5)]),
+                      borderRadius: BorderRadius.circular(11),
+                      boxShadow: const [BoxShadow(color: Color(0x334F46E5), blurRadius: 8, offset: Offset(0, 3))],
+                    ),
+                    child: Icon(option.icon, color: Colors.white, size: 22),
                   ),
-                  child: Icon(option.icon, color: Colors.white, size: 22),
-                ),
-                const SizedBox(width: 14),
-                Expanded(child: Text(option.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink))),
-                const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft, size: 22),
-                const SizedBox(width: 12),
-              ]),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      option.title,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft, size: 22),
+                  const SizedBox(width: 12),
+                ],
+              ),
             ),
           ),
         ),

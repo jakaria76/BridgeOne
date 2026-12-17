@@ -12,6 +12,8 @@ import 'delivery_api.dart';
 import 'outlet_api.dart';
 import 'outlet_screen.dart' show OptionSheet;
 import 'retail_order_api.dart' show SalesAreas;
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 BoxDecoration _glass([double radius = 20]) => BoxDecoration(
   borderRadius: BorderRadius.circular(radius),
@@ -305,8 +307,8 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               Expanded(
                 child: areas == null && _error == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : RefreshIndicator(
+                    ? const Center(child: LogoLoader())
+                    : LogoRefresh(
                         onRefresh: _load,
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
@@ -933,7 +935,7 @@ class _DeliverSheetState extends State<DeliverSheet> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
               onPressed: _busy ? null : _save,
-              child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Text('Deliver', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+              child: _busy ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : const Text('Deliver', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
             ),
           ],
         ),
@@ -1043,7 +1045,7 @@ class _ClearOrderSheetState extends State<ClearOrderSheet> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 ),
                 onPressed: _busy ? null : (result == null ? _submit : () => Navigator.of(context).pop(result)),
-                child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : Text(result == null ? 'Deliver ${orders.length}' : 'Close', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                child: _busy ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : Text(result == null ? 'Deliver ${orders.length}' : 'Close', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               ),
             ],
           ),

@@ -18,6 +18,8 @@ import 'outlet_details_screen.dart';
 import 'outlet_geofence.dart';
 import 'outlet_screen.dart' show OptionSheet, PhotoPicker;
 import 'retail_order_api.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// Shares text with another app.
 typedef Sharer = Future<void> Function(String text);
@@ -452,8 +454,8 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
               if (_loading && rows != null) const LinearProgressIndicator(minHeight: 2),
               Expanded(
                 child: areas == null && _error == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : RefreshIndicator(
+                    ? const Center(child: LogoLoader())
+                    : LogoRefresh(
                         onRefresh: _load,
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
@@ -797,7 +799,7 @@ class RetailOutletCard extends StatelessWidget {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                         ),
                         onPressed: busy ? null : onEditOrder,
-                        child: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Edit Order', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
+                        child: busy ? const SizedBox(width: 18, height: 18, child: LogoLoader()) : const Text('Edit Order', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600)),
                       ),
                     ],
                   ],
@@ -854,7 +856,7 @@ class _ActionButton extends StatelessWidget {
                   width: 92,
                   height: 20,
                   child: Center(
-                    child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.2, color: Colors.white)),
+                    child: SizedBox(width: 20, height: 20, child: LogoLoader(color: Colors.white)),
                   ),
                 )
               : Text(
@@ -939,7 +941,7 @@ class _NoOrderSheetState extends State<NoOrderSheet> {
           const SizedBox(height: 12),
           if (reasons == null && _error == null)
             const Center(
-              child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()),
+              child: Padding(padding: EdgeInsets.all(16), child: LogoLoader()),
             ),
           if (reasons != null && reasons.isNotEmpty)
             Wrap(
@@ -991,7 +993,7 @@ class _NoOrderSheetState extends State<NoOrderSheet> {
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             ),
             onPressed: _busy || reasons == null ? null : _save,
-            child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Text('Save No Order', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            child: _busy ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : const Text('Save No Order', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
           ),
         ],
       ),

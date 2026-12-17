@@ -10,6 +10,8 @@ import '../auth/auth_service.dart';
 import '../core/place.dart';
 import '../core/theme.dart';
 import 'field_day.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// Attendance opened as its own page (from the + button).
 class CheckInScreen extends StatelessWidget {
@@ -243,9 +245,10 @@ class _AttendanceViewState extends State<AttendanceView> {
   @override
   Widget build(BuildContext context) {
     final day = _day;
-    return RefreshIndicator(
+    return LogoRefresh(
       onRefresh: _refresh,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
         children: [
           if (widget.header != null) ...[widget.header!, const SizedBox(height: 20)],
@@ -270,7 +273,7 @@ class _AttendanceViewState extends State<AttendanceView> {
           const Text("TODAY'S PUNCHES", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted)),
           const SizedBox(height: 10),
           if (day == null && _dayError == null)
-            const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+            const Padding(padding: EdgeInsets.all(24), child: Center(child: LogoLoader()))
           else if (day == null || day.punches.isEmpty)
             const _EmptyPunches()
           else
@@ -337,7 +340,7 @@ class _AttendanceViewState extends State<AttendanceView> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (_gps == _Gps.waiting) const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2.6)) else const Icon(Icons.location_off_outlined, size: 34, color: AppColors.inkMuted),
+                        if (_gps == _Gps.waiting) const SizedBox(width: 26, height: 26, child: LogoLoader()) else const Icon(Icons.location_off_outlined, size: 34, color: AppColors.inkMuted),
                         const SizedBox(height: 12),
                         Text(_gps == _Gps.waiting ? 'Finding your location…' : 'Location not available', style: const TextStyle(color: AppColors.inkMuted)),
                       ],
@@ -448,7 +451,7 @@ class _AttendanceViewState extends State<AttendanceView> {
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 180),
         child: _busy
-            ? const SizedBox(key: ValueKey('busy'), width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white))
+            ? const SizedBox(key: ValueKey('busy'), width: 24, height: 24, child: LogoLoader(color: Colors.white))
             : Row(key: ValueKey(label), mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 22), const SizedBox(width: 10), Text(label)]),
       ),
     );

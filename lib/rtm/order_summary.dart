@@ -9,6 +9,7 @@ import '../core/money.dart';
 import '../core/theme.dart';
 import 'create_order_screen.dart' show ItemImages;
 import 'order_api.dart';
+import '../widgets/animated_logo.dart';
 
 /// Shares a file (the order PDF).
 typedef FileSharer = Future<void> Function(Uint8List bytes, String name, String mime);
@@ -445,7 +446,7 @@ class _HoldToConfirmState extends State<HoldToConfirm> with SingleTickerProvider
               padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
               child: Row(
                 children: [
-                  widget.busy ? const SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white)) : const Icon(Icons.touch_app_rounded, size: 36, color: Colors.white),
+                  widget.busy ? const SizedBox(width: 30, height: 30, child: LogoLoader(color: Colors.white)) : const Icon(Icons.touch_app_rounded, size: 36, color: Colors.white),
                   const SizedBox(width: 18),
                   Expanded(
                     child: Column(

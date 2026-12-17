@@ -5,6 +5,8 @@ import '../core/soft_background.dart';
 import '../core/theme.dart';
 import 'holiday_api.dart';
 import 'leave_screen.dart' show HrProblem, leaveDate;
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -143,8 +145,8 @@ class _HolidayPolicyScreenState extends State<HolidayPolicyScreen> {
             ),
             Expanded(
               child: data == null && _error == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : RefreshIndicator(
+                  ? const Center(child: LogoLoader())
+                  : LogoRefresh(
                       onRefresh: _load,
                       child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),

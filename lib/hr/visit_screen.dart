@@ -8,6 +8,8 @@ import '../core/theme.dart';
 import 'leave_form_screen.dart' show HrLabel;
 import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate;
 import 'visit_api.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 DateTime _dhaka(DateTime at) => at.toUtc().add(const Duration(hours: 6));
 
@@ -111,7 +113,7 @@ class _VisitTrackerScreenState extends State<VisitTrackerScreen> {
           : null,
       body: SafeArea(
         top: false,
-        child: RefreshIndicator(
+        child: LogoRefresh(
           onRefresh: _load,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -132,7 +134,7 @@ class _VisitTrackerScreenState extends State<VisitTrackerScreen> {
               if (_error != null) HrProblem(text: _error!, onRetry: _load),
               if (data != null && !data.linked) const HrProblem(text: "This login isn't linked to an employee in the ERP, so there are no visits to show. Ask HR to link it."),
               if (data != null && data.linked && data.blocked != null && _year == _thisYear) HrProblem(text: data.blocked!),
-              if (data == null && _loading) const Padding(padding: EdgeInsets.only(top: 120), child: Center(child: CircularProgressIndicator())),
+              if (data == null && _loading) const Padding(padding: EdgeInsets.only(top: 120), child: Center(child: LogoLoader())),
               if (data != null && data.linked && data.visits.isEmpty)
                 HrEmpty(
                   icon: Icons.inbox_rounded,
@@ -401,7 +403,7 @@ class _CreateVisitScreenState extends State<CreateVisitScreen> {
               padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
               decoration: BoxDecoration(color: color.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.2))),
               child: Row(children: [
-                _locating ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Icon(icon, color: color, size: 20),
+                _locating ? const SizedBox(width: 20, height: 20, child: LogoLoader()) : Icon(icon, color: color, size: 20),
                 const SizedBox(width: 10),
                 Expanded(child: Text(text, style: TextStyle(color: color, height: 1.35))),
                 if (!_locating && here == null) TextButton(onPressed: _findMe, child: const Text('Retry')),
@@ -458,7 +460,7 @@ class _CreateVisitScreenState extends State<CreateVisitScreen> {
           child: FilledButton.icon(
             key: const ValueKey('visit-create'),
             onPressed: _sending ? null : _submit,
-            icon: _sending ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Icon(Icons.send_rounded, size: 20),
+            icon: _sending ? const SizedBox(width: 20, height: 20, child: LogoLoader(color: Colors.white)) : const Icon(Icons.send_rounded, size: 20),
             label: const Text('Create'),
           ),
         ),

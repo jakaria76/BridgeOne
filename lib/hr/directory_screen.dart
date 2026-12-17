@@ -5,6 +5,8 @@ import '../auth/auth_service.dart';
 import '../core/theme.dart';
 import 'directory_api.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem;
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// Opens a tel:, sms: or mailto: link; false when the phone has no app for it.
 typedef Launcher = Future<bool> Function(Uri uri);
@@ -139,8 +141,8 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
       body: SafeArea(
         top: false,
         child: all == null && _loading
-            ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
+            ? const Center(child: LogoLoader())
+            : LogoRefresh(
                 onRefresh: _load,
                 child: CustomScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),

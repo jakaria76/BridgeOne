@@ -7,6 +7,8 @@ import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem, leaveDate;
 import 'approval_api.dart';
 import 'approval_engine.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 BoxDecoration _glass([double radius = 20]) => BoxDecoration(
   borderRadius: BorderRadius.circular(radius),
@@ -129,8 +131,8 @@ class _MultiLayerApprovalScreenState extends State<MultiLayerApprovalScreen> {
               if (_loading) const LinearProgressIndicator(minHeight: 2),
               Expanded(
                 child: items == null && _error == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : RefreshIndicator(
+                    ? const Center(child: LogoLoader())
+                    : LogoRefresh(
                         onRefresh: _load,
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
@@ -395,7 +397,7 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
               if (trail == null)
                 const Padding(
                   padding: EdgeInsets.all(12),
-                  child: Center(child: CircularProgressIndicator()),
+                  child: Center(child: LogoLoader()),
                 )
               else if (trail.isEmpty)
                 const Text('No approval pipeline: anyone with Approve on this page decides it.', style: TextStyle(color: AppColors.inkMuted))
@@ -444,7 +446,7 @@ class _ApprovalSheetState extends State<ApprovalSheet> {
                         key: const Key('approval-approve'),
                         onPressed: _busy ? null : () => _decide(true),
                         style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), backgroundColor: AppColors.success),
-                        icon: _busy ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_rounded),
+                        icon: _busy ? const SizedBox.square(dimension: 18, child: LogoLoader(color: Colors.white)) : const Icon(Icons.check_rounded),
                         label: const Text('Approve'),
                       ),
                     ),

@@ -16,6 +16,7 @@ import 'outlet_api.dart';
 import 'outlet_screen.dart' show OptionSheet, PhotoPicker;
 import 'retail_order_api.dart';
 import 'retail_order_screen.dart' show NoOrderSheet, takePhoto;
+import '../widgets/animated_logo.dart';
 
 /// Where item pictures saved as paths ("/menu-images/x.jpg") are served: the ERP's site,
 /// from ERP_PUBLIC_URL in env/db.env.json. Without it such items show an icon.
@@ -337,7 +338,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
               Expanded(
                 child: form == null
                     ? (_error == null
-                          ? const Center(child: CircularProgressIndicator())
+                          ? const Center(child: LogoLoader())
                           : ListView(
                               padding: const EdgeInsets.all(16),
                               children: [HrProblem(text: _error!, onRetry: _load)],
@@ -894,7 +895,7 @@ class _HistorySheet extends StatelessWidget {
                 final rows = snap.data;
                 if (rows == null) {
                   return const Center(
-                    child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()),
+                    child: Padding(padding: EdgeInsets.all(16), child: LogoLoader()),
                   );
                 }
                 if (rows.isEmpty) {

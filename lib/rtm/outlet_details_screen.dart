@@ -13,6 +13,8 @@ import '../profile/profile_photo.dart' show ProfilePhotos;
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
 import 'outlet_screen.dart' show OutletMap, openInGoogleMaps;
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// Opens a link (a file or a phone number) in another app.
 typedef LinkOpener = Future<void> Function(Uri uri);
@@ -174,8 +176,8 @@ class _OutletDetailsScreenState extends State<OutletDetailsScreen> {
             ),
             Expanded(
               child: o == null
-                  ? Center(child: _error == null ? const CircularProgressIndicator() : Padding(padding: const EdgeInsets.all(16), child: HrProblem(text: _error!, onRetry: _load)))
-                  : RefreshIndicator(
+                  ? Center(child: _error == null ? const LogoLoader() : Padding(padding: const EdgeInsets.all(16), child: HrProblem(text: _error!, onRetry: _load)))
+                  : LogoRefresh(
                       onRefresh: _load,
                       child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),
@@ -202,7 +204,7 @@ class _OutletDetailsScreenState extends State<OutletDetailsScreen> {
                             _row('Longitude', o.longitude?.toStringAsFixed(7)),
                             _row('Map', null, trailing: _link('Open in Maps', o.latitude == null ? null : () => openInGoogleMaps(o.latitude!, o.longitude!))),
                             if (o.latitude != null && o.longitude != null) ...[
-                              _row('Distance', null, trailing: _measuring ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : _link(_distance ?? 'Check from here', _measure)),
+                              _row('Distance', null, trailing: _measuring ? const SizedBox(width: 18, height: 18, child: LogoLoader()) : _link(_distance ?? 'Check from here', _measure)),
                               Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: OutletMap(lat: o.latitude!, lng: o.longitude!, height: 170)),
                             ] else
                               const Padding(

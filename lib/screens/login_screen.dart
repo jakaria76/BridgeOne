@@ -6,6 +6,7 @@ import '../core/config.dart';
 import '../core/secure_screen.dart';
 import '../core/theme.dart';
 import '../widgets/secure_keyboard.dart';
+import '../widgets/animated_logo.dart';
 
 /// Sign in with the same phone number and password as the Bridge One ERP. Once signed in,
 /// the app stays signed in for 12 hours (see AuthService).
@@ -188,7 +189,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                             key: ValueKey('busy'),
                                             width: 22,
                                             height: 22,
-                                            child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+                                            child: LogoLoader(color: Colors.white),
                                           )
                                         : const Text('Sign in', key: ValueKey('idle')),
                                   ),

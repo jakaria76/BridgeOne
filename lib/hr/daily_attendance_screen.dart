@@ -6,6 +6,8 @@ import '../core/soft_background.dart';
 import '../core/theme.dart';
 import 'daily_attendance_api.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem;
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -165,8 +167,8 @@ class _DailyAttendanceScreenState extends State<DailyAttendanceScreen> {
             if (_loading && data != null) const LinearProgressIndicator(minHeight: 2),
             Expanded(
               child: data == null && _error == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : RefreshIndicator(
+                  ? const Center(child: LogoLoader())
+                  : LogoRefresh(
                       onRefresh: _load,
                       child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),
@@ -684,7 +686,7 @@ class _EditAttendanceScreenState extends State<EditAttendanceScreen> {
               child: FilledButton(
                 style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
                 onPressed: _ready ? _save : null,
-                child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Text('Save', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600)),
+                child: _busy ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : const Text('Save', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600)),
               ),
             ),
           ]),

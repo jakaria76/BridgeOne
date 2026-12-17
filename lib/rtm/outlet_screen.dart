@@ -16,6 +16,8 @@ import '../profile/profile_photo.dart' show ProfilePhotos;
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
 import 'outlet_details_screen.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// Opens the place in Google Maps (the app, or the browser).
 Future<void> openInGoogleMaps(double lat, double lng) async {
@@ -243,8 +245,8 @@ class _OutletListScreenState extends State<OutletListScreen> {
               const _Header('Outlet List'),
               Expanded(
                 child: rows == null && _error == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : RefreshIndicator(
+                    ? const Center(child: LogoLoader())
+                    : LogoRefresh(
                         onRefresh: _load,
                         child: ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
@@ -818,7 +820,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
                 child: form == null
                     ? Center(
                         child: _loadError == null
-                            ? const CircularProgressIndicator()
+                            ? const LogoLoader()
                             : Padding(
                                 padding: const EdgeInsets.all(16),
                                 child: HrProblem(text: _loadError!, onRetry: _load),
@@ -872,7 +874,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
                                   child: IconButton(
                                     tooltip: 'Refresh location',
                                     onPressed: _locating || _saving ? null : _locate,
-                                    icon: _locating ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.refresh_rounded, color: AppColors.accent),
+                                    icon: _locating ? const SizedBox(width: 20, height: 20, child: LogoLoader()) : const Icon(Icons.refresh_rounded, color: AppColors.accent),
                                   ),
                                 ),
                               ],
@@ -1034,7 +1036,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
                       ),
                       onPressed: _saving ? null : _save,
                       child: _saving
-                          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                          ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white))
                           : const Text(
                               'Save',
                               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
