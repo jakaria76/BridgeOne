@@ -6,7 +6,7 @@
 /// Every query filters on `@units` (the business units the login may use) and returns the oldest
 /// first. Status columns are compared normalised ("Pending", "PENDING", "Pending Approval" …).
 class ApprovalSource {
-  const ApprovalSource({required this.id, required this.module, required this.label, required this.href, required this.feature, required this.pending, required this.select, this.approveKeys, this.decidable = false, this.production = false});
+  const ApprovalSource({required this.id, required this.module, required this.label, required this.href, required this.feature, required this.pending, required this.select, this.approveKeys, this.decidable = false, this.production = false, this.pipelineOnly = false});
   final String id;
   final String module;
   final String label;
@@ -32,6 +32,9 @@ class ApprovalSource {
   /// Production orders keep their own stages (production_order_approvals).
   final bool production;
 
+  /// The ERP has no page for it: only the approvers its pipeline names (or the master) decide.
+  final bool pipelineOnly;
+
   List<String> get approvePages => approveKeys ?? [href];
 }
 
@@ -52,19 +55,19 @@ String _inventory(String type) => _simple('inventory_documents', 't.number', ext
 
 const approvalSources = <ApprovalSource>[
   // ── Purchase ──
-  ApprovalSource(id: 'purchase-requisition', module: 'Purchase', label: 'Purchase Requisition', href: '/purchase/requisitions', feature: 'Purchase Requisition', pending: ['PENDING'], select: r'PR'),
-  ApprovalSource(id: 'purchase-order', module: 'Purchase', label: 'Purchase Order', href: '/purchase/orders', feature: 'Purchase Order', pending: ['PENDING'], select: r'PO'),
+  ApprovalSource(id: 'purchase-requisition', module: 'Purchase', label: 'Purchase Requisition', href: '/purchase/requisitions', feature: 'Purchase Requisition', pending: ['PENDING'], select: r'PR', decidable: true),
+  ApprovalSource(id: 'purchase-order', module: 'Purchase', label: 'Purchase Order', href: '/purchase/orders', feature: 'Purchase Order', pending: ['PENDING'], select: r'PO', decidable: true),
   ApprovalSource(id: 'goods-receipt', module: 'Purchase', label: 'Goods Receipt', href: '/purchase/receive', feature: 'Goods Receipt', pending: ['DRAFT'], select: r'GR'),
   ApprovalSource(id: 'purchase-return', module: 'Purchase', label: 'Purchase Return', href: '/purchase/returns', feature: 'Purchase Return', pending: ['SUBMITTED'], select: r'PRET'),
   ApprovalSource(id: 'supplier-bill', module: 'Purchase', label: 'Supplier Bill', href: '/purchase/supplier-payments', feature: 'Payment Approval', pending: ['PENDING'], select: r'SB'),
   ApprovalSource(id: 'supplier-payment', module: 'Purchase', label: 'Supplier Payment', href: '/purchase/supplier-payments', feature: 'Payment Approval', pending: ['DRAFT'], select: r'SP'),
   // ── Sales ──
-  ApprovalSource(id: 'sales-order', module: 'Sales', label: 'Sales Order', href: '/sales/orders', feature: 'Sales Order', pending: ['PENDING_APPROVAL'], select: r'SO'),
+  ApprovalSource(id: 'sales-order', module: 'Sales', label: 'Sales Order', href: '/sales/orders', feature: 'Sales Order', pending: ['PENDING_APPROVAL'], select: r'SO', decidable: true),
   ApprovalSource(id: 'sales-return', module: 'Sales', label: 'Sales Return', href: '/sales/returns', feature: 'Sales Return', pending: ['DRAFT'], select: r'SR'),
   // ── Inventory ──
   ApprovalSource(id: 'stock-adjustment', module: 'Inventory', label: 'Stock Adjustment', href: '/inventory/stock-adjustment', feature: 'Stock Adjustment', pending: ['PENDING'], select: r'INV:STOCK_UPDATE'),
-  ApprovalSource(id: 'transfer-request', module: 'Inventory', label: 'Transfer Request', href: '/inventory/transfer-request', feature: 'Transfer Request', pending: ['PENDING'], select: r'INV:TRANSFER_REQUEST'),
-  ApprovalSource(id: 'store-requisition', module: 'Inventory', label: 'Store Requisition', href: '/inventory/store-requisition', feature: 'Store Requisition', pending: ['PENDING'], select: r'INV:STORE_REQUISITION'),
+  ApprovalSource(id: 'transfer-request', module: 'Inventory', label: 'Transfer Request', href: '/inventory/transfer-request', feature: 'Transfer Request', pending: ['PENDING'], select: r'INV:TRANSFER_REQUEST', decidable: true),
+  ApprovalSource(id: 'store-requisition', module: 'Inventory', label: 'Store Requisition', href: '/inventory/store-requisition', feature: 'Store Requisition', pending: ['PENDING'], select: r'INV:STORE_REQUISITION', decidable: true),
   ApprovalSource(id: 'item-conversion', module: 'Inventory', label: 'Item Stock Conversion', href: '/inventory/item-stock-conversion', feature: 'Inventory Item Conversion', pending: ['PENDING'], select: r'INV:CONVERSION'),
   // ── Asset Management ──
   ApprovalSource(id: 'asset-requisition', module: 'Asset Management', label: 'Asset Requisition', href: '/assets/requisitions', feature: 'Asset Requisition', pending: ['PENDING'], select: r'AREQ'),
@@ -77,11 +80,13 @@ const approvalSources = <ApprovalSource>[
   // ── Production ──
   ApprovalSource(id: 'production-order', module: 'Production', label: 'Production Order', href: '/production/orders', feature: 'Production Order', pending: ['PENDING_APPROVAL'], select: r'PROD', production: true),
   // ── Accounts ──
-  ApprovalSource(id: 'journal-voucher', module: 'Accounts', label: 'Journal Voucher', href: '/accounts/journal', feature: 'Journal Voucher', pending: ['PENDING'], select: r'JV'),
+  ApprovalSource(id: 'journal-voucher', module: 'Accounts', label: 'Journal Voucher', href: '/accounts/journal', feature: 'Journal Voucher', pending: ['PENDING'], select: r'JV', decidable: true),
   ApprovalSource(id: 'expense', module: 'Accounts', label: 'Expense', href: '/accounts/expenses', feature: 'Expense', pending: ['PENDING'], select: r'EXP'),
   ApprovalSource(id: 'fund-transfer', module: 'Accounts', label: 'Fund Transfer', href: '/accounts/fund-transfers', feature: 'Fund Transfer', pending: ['SUBMITTED', 'PENDING_APPROVAL', 'PENDING'], select: r'FT'),
   ApprovalSource(id: 'budget', module: 'Accounts', label: 'Budget', href: '/accounts/budget', feature: null, pending: ['SUBMITTED', 'PENDING'], select: r'BUD'),
   // ── HR & Payroll ──
+  ApprovalSource(id: 'attendance-location', module: 'HR & Payroll', label: 'Attendance Register Location', href: '', feature: 'Attendance Register Location', pending: ['PENDING'], select: r'PLACE', decidable: true, pipelineOnly: true),
+  ApprovalSource(id: 'attendance-device', module: 'HR & Payroll', label: 'Attendance Register Device', href: '', feature: 'Attendance Register Device', pending: ['PENDING'], select: r'PHONE', decidable: true, pipelineOnly: true),
   ApprovalSource(
     id: 'employee-leave',
     module: 'HR & Payroll',
@@ -154,6 +159,8 @@ String sourceSql(ApprovalSource s) {
     'BUD' =>
       '''SELECT t.id::text AS id, t."budgetCode" || ' — ' || t."budgetName" AS reference, t."createdAt", NULL::text AS unit, NULL::float8 AS amount FROM budgets t
           WHERE $_officeInUnits AND ${_isPending('t."approvalStatus"')}''',
+    'PLACE' => _employee('employee_attendance_locations', "|| ' · ' || t.name || ' (within ' || t.\"radiusM\" || ' m)'"),
+    'PHONE' => _employee('employee_devices', "|| ' · ' || t.\"deviceName\""),
     'LEAVE' => _employee('leave_applications', "|| ' · ' || t.\"leaveType\""),
     'MOVE' => _employee('movement_applications', ''),
     'ATT' => _employee('attendance_adjustments', "|| ' · ' || to_char(t.date, 'YYYY-MM-DD')"),

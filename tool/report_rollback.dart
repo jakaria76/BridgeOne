@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
+import 'package:bridge_one/sales/customer_sales_api.dart';
 import 'package:bridge_one/sales/delivery_api.dart';
 import 'package:bridge_one/sales/report_api.dart';
 import 'package:bridge_one/sales/return_api.dart';
@@ -17,7 +18,7 @@ Future<void> main(List<String> args) async {
     final user = await db.one('SELECT id::text AS id FROM users WHERE phone = @p', {'p': args.first});
     final userId = user!['id'] as String;
     // Read-only first: every report on the live data.
-    {
+    if (!args.contains('analytics')) {
       final api = SalesReportApi(db, userId: userId);
       final scope = await api.scope();
       for (final def in salesReports.where((d) => d.key != 'target')) {
@@ -51,7 +52,7 @@ Future<void> main(List<String> args) async {
         await q('''UPDATE sales_returns SET status = 'SUBMITTED' WHERE id = @id::uuid''', {'id': ret.id});
         stdout.writeln('sample: 1000 (40 days ago, paid 300) + 500 today, return 200 today; customer ${customer.code}');
         final query = ReportQuery(from: api.today.subtract(const Duration(days: 60)), to: api.today, customerId: customer.id);
-        for (final def in salesReports.where((d) => d.key != 'target')) {
+        for (final def in {...salesReports.where((d) => d.key != 'target' && !args.contains('analytics')), ...analyticsReports.where((d) => d.key != customerSalesKey)}) {
           try {
             final r = await api.run(scope, def, def.key == 'commission' ? ReportQuery(from: query.from, to: query.to) : (def.filters.contains(ReportFilter.customer) ? query : ReportQuery(from: query.from, to: query.to)));
             final totals = {for (final c in r.columns.where((c) => c.total)) c.label: r.rows.fold<double>(0, (s, row) => s + ((row[c.key] as num?)?.toDouble() ?? 0))};
@@ -64,6 +65,16 @@ Future<void> main(List<String> args) async {
           } on SalesException catch (e) {
             stdout.writeln('${def.label}: ERROR ${e.message}');
           }
+        }
+        final sales = CustomerSalesApi(db, userId: userId, query: q);
+        for (final from in [query.from!, api.today.subtract(const Duration(days: 5))]) {
+          final groups = await sales.report(scope, await sales.tree(scope), CustomerSalesQuery(from: from, to: api.today, customerId: customer.id, netWeight: true));
+          final ledger = await sales.ledger(scope, customerId: customer.id, from: from, to: api.today);
+          stdout.writeln('Customer Sales (Details) from $from: ${groups.single.path} ${groups.single.rows.single.figures}');
+          for (final e in ledger.entries) {
+            stdout.writeln('   ${e.date} ${e.number} | ${e.contra} | ${e.narration} ${e.debit}/${e.credit} = ${e.balance}');
+          }
+          stdout.writeln('   opening ${ledger.opening}, closing ${ledger.closing}');
         }
         try {
           await api.run(scope, salesReports.firstWhere((d) => d.key == 'customer-ledger'), const ReportQuery());

@@ -265,9 +265,11 @@ class PurchaseReturnApi {
 
   /// Returns goods. With [receiptId] they go back from that receipt (its warehouse, supplier and
   /// cost); without, [warehouseId] and [supplierId] say where from and to whom. A return that
-  /// empties the receipt takes back its whole remaining amount, charges included.
+  /// empties the receipt takes back its whole remaining amount, charges included. [id] is the
+  /// id the return gets (a new one when null).
   Future<({String id, String number, String status})> create(
     SalesScope scope, {
+    String? id,
     String? receiptId,
     String? warehouseId,
     String? supplierId,
@@ -376,11 +378,12 @@ class PurchaseReturnApi {
       final pipeline = (await loadPipelines(t, [feature]))[feature];
       final needsApproval = pipeline != null && pipeline.plan(amount: total, businessUnitId: scope.unit.id).isNotEmpty;
       final by = await _userName(t);
-      final id = (await t(
+      final newId = (await t(
         '''INSERT INTO purchase_returns (id, "businessUnitId", "officeId", "warehouseId", "supplierId", "receiptId", "orderId", number, "returnDate", reason, status, "totalQty", "totalAmount", "createdBy", "updatedAt")
-           VALUES (gen_random_uuid(), @unit::uuid, @office::uuid, @wh::uuid, @supplier::uuid, @receipt::uuid, @order::uuid, @number, @date::date, @reason, @status::"PurchaseReturnStatus", @qty, @total, @by, now())
+           VALUES (COALESCE(@newId::uuid, gen_random_uuid()), @unit::uuid, @office::uuid, @wh::uuid, @supplier::uuid, @receipt::uuid, @order::uuid, @number, @date::date, @reason, @status::"PurchaseReturnStatus", @qty, @total, @by, now())
            RETURNING id::text AS id''',
         {
+          'newId': id,
           'unit': scope.unit.id,
           'office': officeId,
           'wh': wh['id'],
@@ -401,10 +404,10 @@ class PurchaseReturnApi {
         await t(
           '''INSERT INTO purchase_return_lines (id, "returnId", "lineNo", "itemId", "itemCode", "itemName", uom, qty, "unitPrice", amount, reason)
              VALUES (gen_random_uuid(), @r::uuid, @no, @item::uuid, @code, @name, @uom, @qty, @rate, @amount, @reason)''',
-          {...l, 'r': id},
+          {...l, 'r': newId},
         );
       }
-      if (needsApproval) return (id: id, number: number, status: 'SUBMITTED');
+      if (needsApproval) return (id: newId, number: number, status: 'SUBMITTED');
       // Returned goods leave the warehouse.
       final byItem = <String, double>{};
       for (final l in out) {
@@ -414,11 +417,11 @@ class PurchaseReturnApi {
         await t(
           '''INSERT INTO stock_entries (id, "businessUnitId", "warehouseId", "itemId", qty, source, "sourceId", "postingDate", remarks, "createdBy")
              VALUES (gen_random_uuid(), @unit::uuid, @wh::uuid, @item::uuid, @qty, 'PURCHASE_RETURN', @r::uuid, @date::date, @remarks, @by)''',
-          {'unit': scope.unit.id, 'wh': wh['id'], 'item': e.key, 'qty': -round3(e.value), 'r': id, 'date': salesDay(day), 'remarks': 'Purchase return $number', 'by': by.length > 100 ? by.substring(0, 100) : by},
+          {'unit': scope.unit.id, 'wh': wh['id'], 'item': e.key, 'qty': -round3(e.value), 'r': newId, 'date': salesDay(day), 'remarks': 'Purchase return $number', 'by': by.length > 100 ? by.substring(0, 100) : by},
         );
       }
       if (total > 0) await t('UPDATE suppliers SET balance = balance - @a, "updatedAt" = now() WHERE id = @id::uuid', {'a': total, 'id': supplier});
-      return (id: id, number: number, status: 'COMPLETED');
+      return (id: newId, number: number, status: 'COMPLETED');
     });
   });
 

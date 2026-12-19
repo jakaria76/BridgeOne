@@ -538,8 +538,9 @@ class SalesSteps extends StatelessWidget {
 }
 
 class SalesPrimaryButton extends StatelessWidget {
-  const SalesPrimaryButton({super.key, required this.label, required this.onPressed, this.busy = false});
+  const SalesPrimaryButton({super.key, required this.label, required this.onPressed, this.busy = false, this.icon});
   final String label;
+  final IconData? icon;
   final VoidCallback? onPressed;
   final bool busy;
 
@@ -558,7 +559,10 @@ class SalesPrimaryButton extends StatelessWidget {
                 child: Center(
                   child: busy
                       ? const SizedBox(width: 26, height: 26, child: LogoLoader(color: Colors.white))
-                      : Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white)),
+                      : Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (icon != null) ...[Icon(icon, size: 20, color: Colors.white), const SizedBox(width: 8)],
+                          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white))),
+                        ]),
                 ),
               ),
             ),
@@ -578,12 +582,21 @@ InputDecoration salesFieldDecoration(String label, {bool required = false, IconD
 
 /// A field that opens a picker.
 class SalesTapField extends StatelessWidget {
-  const SalesTapField({super.key, required this.label, this.value, this.placeholder, required this.icon, required this.onTap, this.required = false});
+  const SalesTapField({super.key, required this.label, this.value, this.placeholder, required this.icon, required this.onTap, this.required = false, this.greyed = false, this.showPlaceholder = false, this.compact = false});
   final String label;
   final String? value, placeholder;
   final IconData icon;
   final VoidCallback? onTap;
   final bool required;
+
+  /// Drawn on grey: it cannot be used yet.
+  final bool greyed;
+
+  /// The placeholder shows under the label while empty, not only the label.
+  final bool showPlaceholder;
+
+  /// Two in a row inside a card: less space at the sides, and a label of one line.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => InkWell(
@@ -591,7 +604,11 @@ class SalesTapField extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         child: InputDecorator(
           isEmpty: value == null,
-          decoration: salesFieldDecoration(label, required: required).copyWith(suffixIcon: Icon(icon, color: onTap == null ? AppColors.inkMuted : AppColors.inkSoft), hintText: placeholder),
+          decoration: salesFieldDecoration(label, required: required).copyWith(suffixIcon: Icon(icon, color: onTap == null ? AppColors.inkMuted : AppColors.inkSoft), hintText: placeholder, floatingLabelBehavior: showPlaceholder ? FloatingLabelBehavior.always : null, fillColor: greyed ? const Color(0xFFE2E7F1) : null,
+            label: compact ? FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text.rich(TextSpan(text: label, children: [if (required) const TextSpan(text: ' *', style: TextStyle(color: AppColors.danger))]))) : null,
+            contentPadding: compact ? const EdgeInsets.fromLTRB(12, 16, 0, 16) : null,
+            suffixIconConstraints: compact ? const BoxConstraints(minWidth: 38, minHeight: 48) : null,
+          ),
           child: Text(value ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15.5, color: AppColors.ink)),
         ),
       );

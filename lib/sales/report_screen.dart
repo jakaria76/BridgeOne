@@ -241,7 +241,7 @@ class _ReportScreenState extends State<ReportScreen> {
         isScrollControlled: true,
         backgroundColor: Colors.white,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-        builder: (_) => _PickSheet(title: title, options: [(id: '', name: all), ...options]),
+        builder: (_) => SalesPickSheet(title: title, options: [(id: '', name: all), ...options]),
       );
 
   Future<void> _pickCustomer() async {
@@ -252,7 +252,7 @@ class _ReportScreenState extends State<ReportScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => _CustomerSheet(load: (s) => _api.customers(scope, s), required: widget.def.required.contains(ReportFilter.customer)),
+      builder: (_) => SalesCustomerSheet(load: (s) => _api.customers(scope, s), required: widget.def.required.contains(ReportFilter.customer)),
     );
     if (picked != null && mounted) setState(() => _customer = picked.id.isEmpty ? null : picked);
   }
@@ -443,16 +443,17 @@ class _ReportScreenState extends State<ReportScreen> {
   }
 }
 
-class _PickSheet extends StatefulWidget {
-  const _PickSheet({required this.title, required this.options});
+/// A searchable list of choices; pops the picked id (an empty one for "All").
+class SalesPickSheet extends StatefulWidget {
+  const SalesPickSheet({super.key, required this.title, required this.options});
   final String title;
   final List<({String id, String name})> options;
 
   @override
-  State<_PickSheet> createState() => _PickSheetState();
+  State<SalesPickSheet> createState() => _PickSheetState();
 }
 
-class _PickSheetState extends State<_PickSheet> {
+class _PickSheetState extends State<SalesPickSheet> {
   var _term = '';
 
   @override
@@ -485,16 +486,17 @@ class _PickSheetState extends State<_PickSheet> {
   }
 }
 
-class _CustomerSheet extends StatefulWidget {
-  const _CustomerSheet({required this.load, required this.required});
+/// Picks a customer (an empty id = all) for a report.
+class SalesCustomerSheet extends StatefulWidget {
+  const SalesCustomerSheet({super.key, required this.load, required this.required});
   final Future<List<({String id, String label})>> Function(String search) load;
   final bool required;
 
   @override
-  State<_CustomerSheet> createState() => _CustomerSheetState();
+  State<SalesCustomerSheet> createState() => _CustomerSheetState();
 }
 
-class _CustomerSheetState extends State<_CustomerSheet> {
+class _CustomerSheetState extends State<SalesCustomerSheet> {
   List<({String id, String label})>? _rows;
   var _seq = 0;
 

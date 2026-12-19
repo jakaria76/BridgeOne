@@ -1,14 +1,17 @@
 import 'dart:math' as math;
 
 import '../core/database.dart';
+import '../core/money.dart';
 import 'collection_api.dart';
 import 'sales_access.dart';
 import 'sales_pricing.dart';
 
 export 'sales_access.dart' show SalesException, SalesScope;
 
+part 'analytics_api.dart';
+
 /// A filter a report shows.
-enum ReportFilter { office, customerGroup, customer, salesPerson, territory, category, from, to, summary, utilization, viewBy }
+enum ReportFilter { office, customerGroup, customer, salesPerson, territory, category, from, to, summary, utilization, viewBy, zone, route, item }
 
 enum ColumnKind { text, date, amount, qty, number, percent }
 
@@ -46,8 +49,11 @@ class ReportDef {
 }
 
 class ReportQuery {
-  const ReportQuery({this.officeId, this.customerGroupId, this.customerId, this.salesPersonId, this.territoryId, this.categoryId, this.from, this.to, this.summary = false, this.utilization, this.viewBy = 'EMPLOYEE'});
+  const ReportQuery({this.officeId, this.customerGroupId, this.customerId, this.salesPersonId, this.territoryId, this.categoryId, this.from, this.to, this.summary = false, this.utilization, this.viewBy = 'EMPLOYEE', this.zoneId, this.routeId, this.itemId});
   final String? officeId, customerGroupId, customerId, salesPersonId, territoryId, categoryId;
+
+  /// Sales Analytics: National, Base Point and "Select Item".
+  final String? zoneId, routeId, itemId;
   final DateTime? from, to;
   final bool summary;
   final double? utilization;
@@ -241,6 +247,12 @@ class SalesReportApi {
       'order-booking' => ctx.orderBooking(),
       'credit-utilization' => ctx.creditUtilization(),
       'return-report' => ctx.returnReport(),
+      'credit-note' => ctx.creditNote(),
+      'customer-category-sales' => ctx.customerCategorySales(),
+      'season-closing' => ctx.seasonClosing(),
+      'customer-credit-invoice' => ctx.customerCreditInvoice(),
+      'group-recovery' => ctx.groupRecovery(),
+      'item-pending-delivery' => ctx.itemPendingDelivery(),
       _ => throw SalesException('This report is not available.'),
     };
     return ReportResult(title: def.label, columns: r.columns, rows: r.rows, note: r.note);
@@ -292,6 +304,9 @@ class _Ctx {
         'person': query.salesPersonId,
         'group': query.customerGroupId,
         'territories': territories,
+        'zone': query.zoneId,
+        'route': query.routeId,
+        'item': query.itemId,
         'from': query.from == null ? null : _day(query.from!),
         'to': query.to == null ? null : _day(query.to!),
         ...scope.areaParams,
@@ -301,6 +316,8 @@ class _Ctx {
   String get customerSql => [
         if (query.customerGroupId != null) 'c."customerGroupId" = @group::uuid',
         if (territories != null) 'c."territoryId"::text = ANY(@territories::text[])',
+        if (query.zoneId != null) 'c."zoneId" = @zone::uuid',
+        if (query.routeId != null) 'c."routeId" = @route::uuid',
         scope.areaSql('c'),
       ].join(' AND ');
 
@@ -454,7 +471,7 @@ class _Ctx {
 
   /// Customers in the chosen sales area (null when no area filter is set).
   Future<Set<String>?> areaCustomers() async {
-    if (query.customerGroupId == null && territories == null) return null;
+    if (query.customerGroupId == null && territories == null && query.zoneId == null && query.routeId == null) return null;
     return {
       for (final r in await q('SELECT c.id::text AS id FROM customers c WHERE c."businessUnitId" = @unit::uuid AND $customerSql', params)) r['id'] as String,
     };

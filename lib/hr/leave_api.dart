@@ -269,7 +269,7 @@ class LeaveApi {
     await notifyUsers(q, [userId], kind: 'leave', title: '${rule.name} application submitted', body: '${charge.days} day(s), $range. It is waiting for approval.', link: '/employee/leave/history');
     await notifyUsers(
       q,
-      await firstApprovers(q, leaveApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId),
+      await firstApprovers(q, leaveApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
       kind: 'leave',
       title: 'Leave application to approve: ${rule.name}',
       body: '${self['name']} (${self['employeeCode']}): ${rule.name}, ${charge.days} day(s), $range.',

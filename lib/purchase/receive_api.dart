@@ -124,6 +124,7 @@ class ReceiveLine {
 
 class ReceiveInput {
   const ReceiveInput({
+    this.id,
     required this.date,
     this.challanNumber = '',
     this.challanDate,
@@ -137,6 +138,10 @@ class ReceiveInput {
     this.other = 0,
     required this.lines,
   });
+
+  /// The id a new receipt gets (a new one when null): a caller that settles it first can tell
+  /// after a dropped connection whether the receipt was saved.
+  final String? id;
   final DateTime date;
   final DateTime? challanDate;
   final String challanNumber, shipmentDocument, gatePass, vatChallan, supplierInvoice, remarks;
@@ -414,6 +419,7 @@ class GoodsReceiptApi {
       final po = await PurchaseOrderApi(db, userId: userId, query: t, now: now).insertOrder(t, scope, order, autoApprove: true, deliveryDefault: 'FOB Destination');
       final lines = await t('SELECT id::text AS id, quantity::float8 AS q FROM purchase_order_lines WHERE "orderId" = @o::uuid ORDER BY "lineNo"', {'o': po.id});
       final g = await _receive(t, scope, po.id, ReceiveInput(
+        id: input.id,
         date: input.date,
         challanNumber: input.challanNumber,
         challanDate: input.challanDate,
@@ -563,10 +569,10 @@ class GoodsReceiptApi {
       id = (await t(
         '''INSERT INTO goods_receipts (id, "businessUnitId", "officeId", "warehouseId", "orderId", "supplierId", number, "challanNumber", "challanDate", "receiveDate", "gatePassNumber",
                   "supplierInvoiceNumber", "vatChallanNumber", status, "totalReceivedQty", "totalAcceptedQty", "totalRejectedQty", "totalAmount", remarks, "receivedBy", "updatedAt")
-           VALUES (gen_random_uuid(), @unit::uuid, @office::uuid, @wh::uuid, @order::uuid, @supplier::uuid, @number, @challan, @challanDate::date, @date::date, @gate,
+           VALUES (COALESCE(@newId::uuid, gen_random_uuid()), @unit::uuid, @office::uuid, @wh::uuid, @order::uuid, @supplier::uuid, @number, @challan, @challanDate::date, @date::date, @gate,
                   @invoice, @vat, @status::"GoodsReceiptStatus", @rq, @aq, @jq, @total, @remarks, @by, now())
            RETURNING id::text AS id''',
-        {...values, 'remarks': _text(body, 1000)},
+        {...values, 'newId': input.id, 'remarks': _text(body, 1000)},
       ))
           .single['id'] as String;
     } else {

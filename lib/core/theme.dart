@@ -37,7 +37,18 @@ const appOverlayStyle = SystemUiOverlayStyle(
 /// A soft, wide shadow for raised cards.
 const softShadow = [BoxShadow(color: Color(0x0F0F172A), blurRadius: 24, offset: Offset(0, 8)), BoxShadow(color: Color(0x080F172A), blurRadius: 4, offset: Offset(0, 1))];
 
-ThemeData buildTheme() {
+/// A page change that only fades, for Reduce motion.
+class _FadeTransitions extends PageTransitionsBuilder {
+  const _FadeTransitions();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 150);
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation, Widget child) => FadeTransition(opacity: animation, child: child);
+}
+
+ThemeData buildTheme({bool reduceMotion = false}) {
   final scheme = ColorScheme.fromSeed(seedColor: AppColors.accent, primary: AppColors.accent, surface: AppColors.surface, error: AppColors.danger);
   final base = ThemeData(useMaterial3: true, colorScheme: scheme);
   final text = base.textTheme.apply(bodyColor: AppColors.ink, displayColor: AppColors.ink);
@@ -50,10 +61,12 @@ ThemeData buildTheme() {
       titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
     ),
     // Smooth page changes on both platforms.
-    pageTransitionsTheme: const PageTransitionsTheme(builders: {
-      TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
-      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
-    }),
+    pageTransitionsTheme: reduceMotion
+        ? const PageTransitionsTheme(builders: {TargetPlatform.android: _FadeTransitions(), TargetPlatform.iOS: _FadeTransitions()})
+        : const PageTransitionsTheme(builders: {
+            TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+            TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          }),
     appBarTheme: const AppBarTheme(
       backgroundColor: AppColors.canvas,
       foregroundColor: AppColors.ink,
@@ -115,6 +128,12 @@ class _FadeInState extends State<FadeIn> with SingleTickerProviderStateMixin {
   late final _c = AnimationController(vsync: this, duration: _total)..forward();
   // The delay is the start of an interval, so no timer is involved.
   late final _curve = CurvedAnimation(parent: _c, curve: Interval(widget.delay.inMilliseconds / _total.inMilliseconds, 1, curve: Curves.easeOutCubic));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _c.value = 1;
+  }
 
   @override
   void dispose() {

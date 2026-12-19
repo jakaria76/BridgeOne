@@ -1,4 +1,8 @@
+import 'dart:typed_data';
+
+import '../core/cloudinary.dart';
 import '../core/database.dart';
+import '../rtm/outlet_api.dart' show OutletFile;
 import '../sales/sales_access.dart';
 
 export '../sales/sales_access.dart' show SalesException, SalesScope;
@@ -8,18 +12,24 @@ export '../sales/sales_access.dart' show SalesException, SalesScope;
 /// creating or editing an item of the active business unit (code unique in the unit; division
 /// and category chain of the unit; a generated EAN-13 barcode with Auto Barcode).
 class ItemApi {
-  ItemApi(this.db, {required this.userId, Query? query})
+  ItemApi(this.db, {required this.userId, Query? query, this.store})
       : _access = SalesAccess(db, userId: userId, query: query),
         _tx = query;
   final Database db;
   final String userId;
+
+  /// Where item photos go; null when uploads are not set up in this app.
+  final CloudinaryStore? store;
   final SalesAccess _access;
   final Query? _tx;
 
   static const page = '/configuration/entity-master-data/item-profile';
   static const listLimit = 2000;
+  static const maxPhotoBytes = 5 * 1024 * 1024;
 
   static const itemTypes = ['Raw Material', 'Packaging Material', 'Semi-Finished Goods', 'Finished Goods', 'Trading Goods', 'Consumables', 'Spare Parts', 'Asset', 'Service'];
+
+  static const taxItemTypes = ['Standard Rated', 'Zero Rated', 'Exempted'];
 
   /// Pre-selected on a new item, as in Managerium ("Finished/Trading Goods").
   static const defaultItemType = 'Finished Goods';
@@ -83,6 +93,12 @@ class ItemApi {
          UNION SELECT DISTINCT "vatPercent"::float8, "sdPercent"::float8, "aitPercent"::float8 FROM items WHERE "businessUnitId" = @unit::uuid''',
       p,
     );
+    final suppliers = await _access.q('SELECT id::text AS id, code, name, phone, "isActive" AS active FROM suppliers WHERE "businessUnitId" = @unit::uuid ORDER BY lower(name), code', p);
+    final used = await _access.q(
+      '''SELECT DISTINCT 'tag' AS kind, tag AS v FROM items WHERE "businessUnitId" = @unit::uuid AND tag <> ''
+         UNION SELECT DISTINCT 'setup', "salesSetup" FROM items WHERE "businessUnitId" = @unit::uuid AND "salesSetup" <> '' ORDER BY 2''',
+      p,
+    );
     final seen = <String>{};
     final units = [
       for (final u in uoms)
@@ -95,7 +111,60 @@ class ItemApi {
       categories: [for (final c in categories) (id: c['id'] as String, name: c['name'] as String, parentId: c['parent'] as String?, level: c['level'] as int)],
       uoms: units,
       taxSetups: taxList,
+      suppliers: [for (final s in suppliers) (id: s['id'] as String, code: s['code'] as String, name: s['name'] as String, phone: s['phone'] as String?, active: s['active'] == true)],
+      tags: [for (final u in used) if (u['kind'] == 'tag') u['v'] as String],
+      salesSetups: [for (final u in used) if (u['kind'] == 'setup') u['v'] as String],
     );
+  });
+
+  /// Adds a department (the ERP's division) to the unit and gives its id.
+  Future<String> addDivision(SalesScope scope, String name) => SalesAccess.guard(() async {
+    final clean = _newName(scope, name);
+    final p = {'unit': scope.unit.id, 'name': clean};
+    if (await _access.one('SELECT 1 AS x FROM item_divisions WHERE "businessUnitId" = @unit::uuid AND lower(name) = lower(@name)', p) != null) throw SalesException('"$clean" already exists.');
+    return (await _access.one('INSERT INTO item_divisions (id, "businessUnitId", name) VALUES (gen_random_uuid(), @unit::uuid, @name) RETURNING id::text AS id', p))!['id'] as String;
+  });
+
+  /// Adds a category, or a sub / minor category under [parentId], and gives its id.
+  Future<String> addCategory(SalesScope scope, String name, {String? parentId}) => SalesAccess.guard(() async {
+    final clean = _newName(scope, name);
+    var level = 1;
+    if (parentId != null) {
+      final parent = await _access.one('SELECT level FROM item_categories WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid', {'id': parentId, 'unit': scope.unit.id});
+      if (parent == null) throw SalesException('Select a valid parent category.');
+      if ((parent['level'] as int) >= 3) throw SalesException('Minor categories cannot have children.');
+      level = (parent['level'] as int) + 1;
+    }
+    final p = {'unit': scope.unit.id, 'name': clean, 'parent': parentId};
+    if (await _access.one('SELECT 1 AS x FROM item_categories WHERE "businessUnitId" = @unit::uuid AND "parentId" IS NOT DISTINCT FROM @parent::uuid AND lower(name) = lower(@name)', p) != null) {
+      throw SalesException('"$clean" already exists here.');
+    }
+    return (await _access.one(
+      'INSERT INTO item_categories (id, "businessUnitId", "parentId", level, name, "updatedAt") VALUES (gen_random_uuid(), @unit::uuid, @parent::uuid, @level, @name, now()) RETURNING id::text AS id',
+      {...p, 'level': level},
+    ))!['id'] as String;
+  });
+
+  String _newName(SalesScope scope, String name) {
+    if (!scope.may('create') && !scope.may('edit')) throw SalesException('You do not have permission to add this. Ask your administrator for it.');
+    final clean = name.trim();
+    if (clean.isEmpty) throw SalesException('Name is required.');
+    if (clean.length > 100) throw SalesException('Names must be 100 characters or fewer.');
+    return clean;
+  }
+
+  /// Uploads an item photo and gives its public address, for [ItemInput.photo].
+  Future<String> uploadPhoto(Uint8List bytes) => SalesAccess.guard(() async {
+    if (store == null) throw SalesException('Photo upload is not set up in this app. Save without the photo, or ask your administrator.');
+    if (!(OutletFile.sniff(bytes) ?? '').startsWith('image/')) throw SalesException('The photo must be a PNG, JPEG or WebP picture.');
+    if (bytes.length > maxPhotoBytes) throw SalesException('Photos must be 5 MB or smaller.');
+    final key = 'items/${(await _access.one('SELECT gen_random_uuid()::text AS id'))!['id']}';
+    try {
+      await store!.put(key, bytes);
+    } on CloudinaryException catch (e) {
+      throw SalesException(e.message);
+    }
+    return store!.fileUrl(key).toString();
   });
 
   /// The next code for a type with a known prefix (RM-, PM-, SFG-): this unit numbers them on one
@@ -115,6 +184,7 @@ class ItemApi {
       '''
       SELECT i.*, i."salesRate"::float8 AS rate, i.mrp::float8 AS mrp_, i."dealerPrice"::float8 AS dealer, i."tradingPrice"::float8 AS trading, i."purchasePrice"::float8 AS cost,
              i."vatPercent"::float8 AS vat, i."sdPercent"::float8 AS sd, i."aitPercent"::float8 AS ait, i."altUomFactor"::float8 AS factor, i."netWeight"::float8 AS weight,
+             i."maxDiscountPercent"::float8 AS discount, i."reorderQty"::float8 AS reorder, i."supplierId"::text AS supplier,
              i."divisionId"::text AS division, i."categoryId"::text AS category
         FROM items i WHERE i.id = @id::uuid AND i."businessUnitId" = @unit::uuid''',
       {'id': id, 'unit': scope.unit.id},
@@ -172,6 +242,13 @@ class ItemApi {
       sdPercent: num('sd'),
       aitPercent: num('ait'),
       tracking: text('tracking') == 'BATCH' ? 'BATCH' : 'NONE',
+      imageUrl: r['imageUrl'] as String?,
+      supplierId: r['supplier'] as String?,
+      tag: text('tag'),
+      maxDiscount: num('discount'),
+      reorderQty: num('reorder'),
+      salesSetup: text('salesSetup'),
+      taxItemType: text('taxItemType'),
     );
   });
 
@@ -196,12 +273,16 @@ class ItemApi {
     final weight = d.netWeight.trim();
     if (weight.isNotEmpty && !(qty3.hasMatch(weight) && double.parse(weight) > 0)) return 'Net weight: enter a number above 0 (up to 3 decimals).';
     if (weight.isNotEmpty && d.netWeightUnit.trim().isEmpty) return 'Choose the net weight unit.';
+    final reorder = d.reorderQty.trim();
+    if (reorder.isNotEmpty && !(qty3.hasMatch(reorder) && double.parse(reorder) > 0)) return 'Re-order/minimum qty: enter a number above 0 (up to 3 decimals).';
+    if (d.tag.trim().length > 100 || d.salesSetup.trim().length > 100) return 'Tag and sales setup must be 100 characters or fewer.';
+    if (d.taxItemType.isNotEmpty && !taxItemTypes.contains(d.taxItemType)) return 'Select a valid tax item type.';
     if (d.barcode.trim().length > 60) return 'Barcode must be 60 characters or fewer.';
     if (d.brand.trim().length > 100) return 'Brand must be 100 characters or fewer.';
     for (final (label, v) in [('Standard sales price', d.sellingPrice), ('MRP', d.retailPrice), ('Dealer price', d.dealerPrice), ('Trading price', d.tradingPrice), ('Cost price', d.purchasePrice)]) {
       if (v.trim().isNotEmpty && !amount.hasMatch(v.trim())) return '$label: enter an amount (up to 2 decimals).';
     }
-    for (final (label, v) in [('VAT', d.vatPercent), ('SD', d.sdPercent), ('AIT', d.aitPercent)]) {
+    for (final (label, v) in [('VAT', d.vatPercent), ('SD', d.sdPercent), ('AIT', d.aitPercent), ('Max discount', d.maxDiscount)]) {
       if (v.trim().isNotEmpty && !(pct.hasMatch(v.trim()) && double.parse(v.trim()) <= 100)) return '$label %: enter 0 to 100 (up to 2 decimals).';
     }
     return null;
@@ -214,16 +295,26 @@ class ItemApi {
     final invalid = validate(d);
     if (invalid != null) throw SalesException(invalid);
     final unit = scope.unit.id;
+    // Settled first: if the connection drops and the transaction runs again, an item that was
+    // already saved is found instead of its own code being "already used".
+    final newId = editing ? null : (await _access.one('SELECT gen_random_uuid()::text AS id'))!['id'] as String;
     Future<T> inTx<T>(Future<T> Function(Query t) fn) => _tx != null ? fn(_tx) : db.inTransaction(fn);
     return inTx((raw) async {
       Future<List<Map<String, dynamic>>> t(String sql, [Map<String, Object?> p = const {}]) => raw(sql, {for (final e in p.entries) if (RegExp('@${e.key}\\b').hasMatch(sql)) e.key: e.value});
+      if (newId != null) {
+        final saved = (await t('SELECT code FROM items WHERE id = @id::uuid', {'id': newId})).firstOrNull;
+        if (saved != null) return (id: newId, code: saved['code'] as String);
+      }
       String? existingCode;
       if (editing) {
         final e = (await t('SELECT code FROM items WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid', {'id': d.id, 'unit': unit})).firstOrNull;
         if (e == null) throw SalesException('Item not found.');
         existingCode = e['code'] as String;
       }
-      // The division and category chain must belong to the unit.
+      // The supplier, division and category chain must belong to the unit.
+      if (d.supplierId != null && (await t('SELECT 1 FROM suppliers WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid', {'id': d.supplierId, 'unit': unit})).isEmpty) {
+        throw SalesException('Select a supplier of this business unit.');
+      }
       if (d.divisionId != null && (await t('SELECT 1 FROM item_divisions WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid', {'id': d.divisionId, 'unit': unit})).isEmpty) {
         throw SalesException('Select a division of this business unit.');
       }
@@ -286,25 +377,29 @@ class ItemApi {
         'isDefault': d.isDefault,
         'isActive': d.isActive,
         'unit': unit,
-        'id': d.id,
+        'id': d.id ?? newId,
+        'image': d.photo?.url,
+        'supplier': d.supplierId,
+        'tag': orNull(d.tag),
+        'discount': orNull(d.maxDiscount),
+        'reorder': orNull(d.reorderQty),
+        'setup': orNull(d.salesSetup),
+        'taxItem': orNull(d.taxItemType),
       };
-      const set = '''code = @code, name = @name, "printedCode" = @printedCode, "printedName" = @printedName, "itemType" = @itemType, uom = @uom, "divisionId" = @division::uuid,
+      final set = '''${d.photo == null ? '' : '"imageUrl" = @image, '}code = @code, name = @name, "printedCode" = @printedCode, "printedName" = @printedName, "itemType" = @itemType, uom = @uom, "divisionId" = @division::uuid,
                "categoryId" = @category::uuid, "altUom" = @altUom, "altUomFactor" = @altUnit::numeric, "netWeight" = @netWeight::numeric, "netWeightUnit" = @netWeightUnit, tracking = @tracking,
                barcode = @barcode, brand = @brand, "salesRate" = @rate::numeric, mrp = @mrp::numeric, "dealerPrice" = @dealer::numeric, "tradingPrice" = @trading::numeric,
                "purchasePrice" = @cost::numeric, "vatPercent" = @vat::numeric, "sdPercent" = @sd::numeric, "aitPercent" = @ait::numeric, "autoBarcode" = @autoBarcode, "canBeSold" = @canBeSold,
                "canBePurchased" = @canBePurchased, "canBeProduced" = @canBeProduced, "canBeRented" = @canBeRented, "noDecimal" = @noDecimal, "allowEbt" = @allowEbt, "isDefault" = @isDefault,
+               "supplierId" = @supplier::uuid, tag = @tag, "maxDiscountPercent" = @discount::numeric, "reorderQty" = @reorder::numeric, "salesSetup" = @setup, "taxItemType" = @taxItem,
                "isActive" = @isActive, "updatedAt" = now()''';
       if (editing) {
         await t('UPDATE items SET $set WHERE id = @id::uuid', values);
         return (id: d.id!, code: code);
       }
-      final id = (await t(
-        '''INSERT INTO items (id, "businessUnitId", code, name, uom, "updatedAt") VALUES (gen_random_uuid(), @unit::uuid, @code, @name, @uom, now()) RETURNING id::text AS id''',
-        values,
-      ))
-          .single['id'] as String;
-      await t('UPDATE items SET $set WHERE id = @id::uuid', {...values, 'id': id});
-      return (id: id, code: code);
+      await t('INSERT INTO items (id, "businessUnitId", code, name, uom, "updatedAt") VALUES (@id::uuid, @unit::uuid, @code, @name, @uom, now())', values);
+      await t('UPDATE items SET $set WHERE id = @id::uuid', values);
+      return (id: newId!, code: code);
     });
   });
 }
@@ -345,12 +440,28 @@ class ItemRow {
   final double? purchasePrice, mrp;
 }
 
+typedef ItemSupplier = ({String id, String code, String name, String? phone, bool active});
+
 class ItemFormOptions {
-  const ItemFormOptions({required this.divisions, required this.categories, required this.uoms, required this.taxSetups});
+  const ItemFormOptions({required this.divisions, required this.categories, required this.uoms, required this.taxSetups, this.suppliers = const [], this.tags = const [], this.salesSetups = const []});
   final List<({String id, String name})> divisions;
   final List<({String id, String name, String? parentId, int level})> categories;
   final List<String> uoms;
   final List<({double vat, double sd, double ait})> taxSetups;
+  final List<ItemSupplier> suppliers;
+
+  /// Those the items already have.
+  final List<String> tags, salesSetups;
+
+  ItemFormOptions copyWith({List<({String id, String name})>? divisions, List<({String id, String name, String? parentId, int level})>? categories}) => ItemFormOptions(
+        divisions: divisions ?? this.divisions,
+        categories: categories ?? this.categories,
+        uoms: uoms,
+        taxSetups: taxSetups,
+        suppliers: suppliers,
+        tags: tags,
+        salesSetups: salesSetups,
+      );
 
   List<({String id, String name, String? parentId, int level})> under(int level, String? parentId) => [for (final c in categories) if (c.level == level && (level == 1 || c.parentId == parentId)) c];
 }
@@ -393,10 +504,23 @@ class ItemInput {
     this.sdPercent = '',
     this.aitPercent = '',
     this.tracking = 'NONE',
+    this.supplierId,
+    this.tag = '',
+    this.maxDiscount = '',
+    this.reorderQty = '',
+    this.salesSetup = '',
+    this.taxItemType = '',
+    this.imageUrl,
+    this.photo,
   });
   final String? id;
   final bool isActive, autoBarcode, canBeSold, canBePurchased, canBeProduced, canBeRented, noDecimal, allowEbt, isDefault;
   final String code, printedCode, name, printedName, itemType, uom, altUom, altUnit, netWeight, netWeightUnit, barcode, brand;
   final String sellingPrice, retailPrice, dealerPrice, tradingPrice, purchasePrice, vatPercent, sdPercent, aitPercent, tracking;
-  final String? divisionId, categoryId, subCategoryId, minorCategoryId;
+  final String tag, maxDiscount, reorderQty, salesSetup, taxItemType;
+  final String? supplierId, divisionId, categoryId, subCategoryId, minorCategoryId;
+
+  /// The stored photo, as read. [photo] is what to store: null leaves it as it is, a null url takes it away.
+  final String? imageUrl;
+  final ({String? url})? photo;
 }

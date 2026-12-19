@@ -218,7 +218,7 @@ class RegistrationApi {
             INSERT INTO employee_devices (id, "employeeId", "deviceId", "deviceName", platform, "createdById", "updatedAt")
             VALUES (gen_random_uuid(), @id, @device, @name, @platform, @user, now())''', {'id': employeeId, 'device': device.id, 'name': device.name, 'platform': device.platform, 'user': userId});
         });
-        await notifyUsers(q, await firstApprovers(q, deviceApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId),
+        await notifyUsers(q, await firstApprovers(q, deviceApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
             kind: 'attendance', title: 'Phone registration to approve', body: '${self['name']} (${self['employeeCode']}): ${device.name}. Approve it in the Bridge One app (HR › Location & Device).', link: '/employee/notifications');
       });
 
@@ -259,7 +259,7 @@ class RegistrationApi {
             'user': userId,
           });
         });
-        await notifyUsers(q, await firstApprovers(q, locationApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId),
+        await notifyUsers(q, await firstApprovers(q, locationApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
             kind: 'attendance', title: 'Attendance location to approve', body: '${self['name']} (${self['employeeCode']}): $name, within $radiusM m. Approve it in the Bridge One app (HR › Location & Device).', link: '/employee/notifications');
       });
 

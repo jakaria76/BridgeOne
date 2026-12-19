@@ -1,9 +1,15 @@
 import '../core/database.dart';
+import '../core/money.dart';
 import '../hr/approvals.dart' show notifyUsers;
+import '../sales/sales_access.dart' show SalesAccess, SalesException;
+import 'approval_details.dart';
 import 'approval_engine.dart';
 import 'approval_sources.dart';
 
-/// Private: documents waiting for this login's decision. Public: everything pending in the
+part 'approval_decisions.dart';
+
+/// Private: documents that have come to this login for its decision (a super approver, such as
+/// the CEO, gets one at their own stage, after the earlier approvers). Public: everything pending in the
 /// categories this login approves, whoever's turn it is.
 enum ApprovalView { private, public }
 
@@ -15,6 +21,7 @@ class ApprovalItem {
     required this.reference,
     required this.createdAt,
     required this.stage,
+    this.createdBy,
     this.amount,
     this.unit,
     this.stageFeature,
@@ -29,6 +36,9 @@ class ApprovalItem {
   final String id;
   final String reference;
   final DateTime createdAt;
+
+  /// Who made it, when the ERP keeps a name.
+  final String? createdBy;
   final double? amount;
   final String? unit;
   final WaitingStage stage;
@@ -63,8 +73,9 @@ class Grants {
 }
 
 /// Approvals › Multi-layer approvals, ported from the ERP's Multilayer Approval (summary and
-/// inbox services) and its engine. Every category is listed; Employee Leave, Employee Movement,
-/// Employee Attendance and Outlet Setup can be approved or rejected here, the rest in the ERP.
+/// inbox services) and its engine. Every category is listed; journal vouchers,
+/// purchase requisitions and orders, sales orders, transfer requests, store requisitions, Employee Leave, Employee Movement,
+/// Employee Attendance, attendance phones and places, and Outlet Setup can be approved or rejected here, the rest in the ERP.
 class ApprovalApi {
   ApprovalApi(this.db, {required this.userId, required this.userName});
   final Database db;
@@ -72,12 +83,14 @@ class ApprovalApi {
   final String userName;
 
   /// Documents read per category.
-  static const perSource = 100;
+  static const perSource = 1000;
 
   Future<T> _guard<T>(Future<T> Function() fn) async {
     try {
       return await fn();
     } on DbException catch (e) {
+      throw ApprovalException(e.message);
+    } on SalesException catch (e) {
       throw ApprovalException(e.message);
     }
   }
@@ -114,6 +127,28 @@ class ApprovalApi {
       if (o['effect'] == 'DENY') keys.remove(Grants.key(o['activityKey'] as String, o['action'] as String));
     }
     return Grants(keys: keys);
+  }
+
+  /// The approve permissions somebody other than a master account holds (the ERP's usersAllowed).
+  Future<Grants> _othersApprove(Query q) async {
+    final rows = await q('''
+      SELECT u.id::text AS id, 'GROUP' AS effect, g."fullAccess" AS full, e."activityKey" AS page
+        FROM users u JOIN user_permission_groups ug ON ug."userId" = u.id JOIN permission_groups g ON g.id = ug."groupId" AND g.status::text = 'ACTIVE'
+        LEFT JOIN permission_group_entries e ON e."groupId" = g.id AND e."canApprove"
+       WHERE NOT u."isMaster" AND u."isActive" AND u."erpAccess" AND u.status::text NOT IN ('INACTIVE', 'SUSPENDED') AND (g."fullAccess" OR e."activityKey" IS NOT NULL)
+      UNION ALL
+      SELECT u.id::text, o.effect::text, false, o."activityKey"
+        FROM users u JOIN user_permission_overrides o ON o."userId" = u.id AND o.action::text = 'approve'
+       WHERE NOT u."isMaster" AND u."isActive" AND u."erpAccess" AND u.status::text NOT IN ('INACTIVE', 'SUSPENDED')''');
+    if (rows.any((r) => r['full'] == true)) return const Grants(all: true);
+    final denied = {for (final r in rows) if (r['effect'] == 'DENY') (r['id'], Grants.key(r['page'] as String, 'approve'))};
+    return Grants(
+      keys: {
+        for (final r in rows)
+          if (r['effect'] != 'DENY' && r['page'] != null)
+            if (Grants.key(r['page'] as String, 'approve') case final key when !denied.contains((r['id'], key))) key,
+      },
+    );
   }
 
   /// The business units the login may switch to (the ERP's switchableBusinessUnits).
@@ -160,22 +195,33 @@ class ApprovalApi {
     };
     return [
       for (final s in approvalSources)
-        if (s.feature != null && configured.contains(s.feature) ? mine.contains(s.feature) : grants.allows(s.href, 'approve')) s,
+        if (s.feature != null && configured.contains(s.feature) ? mine.contains(s.feature) : !s.pipelineOnly && grants.allows(s.href, 'approve')) s,
     ];
   }
 
-  /// The pending documents of [view], oldest first.
-  Future<List<ApprovalItem>> list(ApprovalView view) => _guard(() async {
+  /// The categories this login approves in, pending or not: the cards of the page, as in the ERP.
+  Future<List<ApprovalSource>> categories() => _guard(() async {
+    final q = db.query;
+    final isMaster = (await _user(q))['isMaster'] == true;
+    return _approvable(q, isMaster, await _grants(q, isMaster));
+  });
+
+  /// The pending documents of [view] (of one category when [only] is given), oldest first.
+  Future<List<ApprovalItem>> list(ApprovalView view, {ApprovalSource? only}) => _guard(() async {
     final q = db.query;
     final user = await _user(q);
     final isMaster = user['isMaster'] == true;
     final grants = await _grants(q, isMaster);
-    final sources = view == ApprovalView.public
+    final all = view == ApprovalView.public
         ? await _approvable(q, isMaster, grants)
         : [
             for (final s in approvalSources)
-              if (isMaster || s.approvePages.any((p) => grants.allows(p, 'view') && grants.allows(p, 'approve'))) s,
+              if (isMaster || s.pipelineOnly || s.approvePages.any((p) => grants.allows(p, 'view') && grants.allows(p, 'approve'))) s,
           ];
+    final sources = [
+      for (final s in all)
+        if (only == null || s.id == only.id) s,
+    ];
     if (sources.isEmpty) return const [];
     final units = await _units(q, user);
     final params = <String, Object?>{'units': units};
@@ -220,6 +266,8 @@ class ApprovalApi {
         final approvers = [for (final v in (r['approvers'] as List?) ?? const []) v as String];
         production[r['orderId'] as String] = WaitingStage(
           approverIds: approvers.isEmpty ? null : waitingOn(approvalOrder: r['approvalOrder'] as String, approverUserIds: approvers, approvedUserIds: [for (final v in (r['approved'] as List?) ?? const []) v as String], superApproverUserId: r['super'] as String?),
+          turnIds: approvers.isEmpty ? null : waitingOn(approvalOrder: r['approvalOrder'] as String, approverUserIds: approvers, approvedUserIds: [for (final v in (r['approved'] as List?) ?? const []) v as String]),
+          approvalOrder: r['approvalOrder'] as String,
           stageName: r['stageName'] as String,
           stageNo: r['stageNo'] as int,
           stages: r['stages'] as int,
@@ -227,7 +275,22 @@ class ApprovalApi {
       }
     }
 
+    // Nobody decides their own application: a stage left with only its applicant is the super approver's turn.
+    const ownTables = {'employee-leave': 'leave_applications', 'employee-movement': 'movement_applications', 'attendance-device': 'employee_devices', 'attendance-location': 'employee_attendance_locations'};
+    final applicants = <String, String?>{};
+    for (final rows in await Future.wait([
+      for (final e in ownTables.entries)
+        if ([for (final d in docs) if (d['source'] == e.key) d['id'] as String] case final own when own.isNotEmpty)
+          q('SELECT t.id::text AS id, e."userId"::text AS applicant FROM ${e.value} t JOIN employees e ON e.id = t."employeeId" WHERE t.id::text = ANY(@ids::text[])', {'ids': own}),
+    ])) {
+      for (final r in rows) {
+        applicants[r['id'] as String] = r['applicant'] as String?;
+      }
+    }
+
     final items = <ApprovalItem>[];
+    final turns = <ApprovalItem, List<String>>{};
+    Grants? others;
     for (final d in docs) {
       final s = byId[d['source']]!;
       final id = d['id'] as String;
@@ -248,10 +311,22 @@ class ApprovalApi {
       }
       // Decided already (every stage done, the module not yet updated): not waiting.
       if (stage.approverIds != null && stage.approverIds!.isEmpty && stage.stageName == null && stage.stages > 0) continue;
-      final myTurn = stage.approverIds == null ? (isMaster || _mayApprove(s, grants)) : stage.approverIds!.contains(userId);
-      if (view == ApprovalView.private && !myTurn) continue;
-      items.add(
-        ApprovalItem(
+      // Stage by stage: it is the turn of the current stage's approvers only. The master account and
+      // the super approver (the CEO) wait for their own stage, unless nobody else can act.
+      var turn = stage.turnIds?.where((u) => u != applicants[id]).toList();
+      if (turn != null && turn.isEmpty) turn = stage.approverIds!.where((u) => u != applicants[id]).toList();
+      final myTurn = turn == null
+          ? isMaster || (!s.pipelineOnly && _mayApprove(s, grants))
+          : turn.isEmpty
+          ? isMaster && stage.stageName != null
+          : turn.contains(userId);
+      if (view == ApprovalView.private) {
+        if (!myTurn) continue;
+        // Open to every holder of Approve: Private of the master account only when nobody else
+        // holds it, as in the ERP's inbox. It can still be decided from Public.
+        if (turn == null && isMaster && !s.pipelineOnly && _mayApprove(s, others ??= await _othersApprove(q))) continue;
+      }
+      final item = ApprovalItem(
           source: s,
           id: id,
           reference: d['reference'] as String? ?? id,
@@ -264,11 +339,22 @@ class ApprovalApi {
           stageUnit: d['stageUnit'] as String?,
           stageAmount: d['stageAmount'] as double?,
           myTurn: myTurn,
-          canDecide: s.decidable && myTurn && (isMaster || _mayApprove(s, grants)),
-        ),
+          canDecide: s.decidable && myTurn && (isMaster || s.pipelineOnly || _mayApprove(s, grants)),
       );
+      items.add(item);
+      turns[item] = turn ?? const [];
     }
-    final names = await ApprovalEngine(q).userNames({for (final i in items) ...?i.stage.approverIds});
+    final names = await ApprovalEngine(q).userNames({for (final t in turns.values) ...t});
+    final ids = <String, List<String>>{};
+    for (final i in items) {
+      (ids[i.source.id] ??= []).add(i.id);
+    }
+    final makers = {
+      for (final rows in await Future.wait([
+        for (final e in ids.entries) q(creatorsSql(approvalSpecs[e.key]!), {'ids': e.value}),
+      ]))
+        for (final r in rows) r['id'] as String: ApprovalDecisions.makerName(r['by']),
+    };
     items.sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return [
       for (final i in items)
@@ -277,6 +363,7 @@ class ApprovalApi {
           id: i.id,
           reference: i.reference,
           createdAt: i.createdAt,
+          createdBy: makers[i.id],
           amount: i.amount,
           unit: i.unit,
           stage: i.stage,
@@ -286,7 +373,7 @@ class ApprovalApi {
           stageAmount: i.stageAmount,
           myTurn: i.myTurn,
           canDecide: i.canDecide,
-          waitingNames: [for (final id in i.stage.approverIds ?? const <String>[]) names[id] ?? 'an approver'],
+          waitingNames: [for (final id in turns[i]!) names[id] ?? 'an approver'],
         ),
     ];
   });
@@ -308,15 +395,21 @@ class ApprovalApi {
     final user = await _user(q);
     final isMaster = user['isMaster'] == true;
     final grants = await _grants(q, isMaster);
-    if (!_mayApprove(s, grants)) throw ApprovalException('You do not have Approve on ${s.label} in your ERP access.');
+    if (!s.pipelineOnly && !_mayApprove(s, grants)) throw ApprovalException('You do not have Approve on ${s.label} in your ERP access.');
     comment = comment.trim();
     if (!approve && comment.isEmpty) throw ApprovalException('Give a reason for the rejection.');
     final units = await _units(q, user);
     final actor = ApprovalActor(id: userId, isMaster: isMaster);
     return switch (s.id) {
+      'journal-voucher' => _decideVoucher(q, actor, units, item, approve, comment),
+      'purchase-requisition' || 'purchase-order' => _decidePurchase(q, actor, units, item, approve, comment),
+      'sales-order' => _decideOrder(q, actor, units, item, approve, comment),
+      'transfer-request' || 'store-requisition' => _decideRequest(q, actor, units, item, approve, comment),
       'employee-leave' => _decideApplication(q, actor, units, item, approve, comment, table: 'leave_applications', feature: 'Employee Leave', kind: 'leave', refuseOwn: true),
       'employee-movement' => _decideApplication(q, actor, units, item, approve, comment, table: 'movement_applications', feature: 'Employee Movement', kind: 'movement', refuseOwn: true),
       'employee-attendance' => _decideApplication(q, actor, units, item, approve, comment, table: 'attendance_adjustments', feature: 'Employee Attendance', kind: 'attendance', refuseOwn: false),
+      'attendance-device' => _decideRegistration(q, actor, units, item, approve, comment, table: 'employee_devices'),
+      'attendance-location' => _decideRegistration(q, actor, units, item, approve, comment, table: 'employee_attendance_locations'),
       'rtm-outlet' => _decideOutlet(q, actor, units, item, approve, comment),
       _ => throw ApprovalException('Open ${s.label} in the ERP to decide this.'),
     };
@@ -348,7 +441,7 @@ class ApprovalApi {
       if (own?['id'] == a['employeeId']) throw ApprovalException('You cannot approve or reject your own application.');
     }
     final status = approve ? 'Approved' : 'Rejected';
-    final target = ApprovalTarget(feature: feature, documentId: item.id, businessUnitId: a['unit'] as String?, comment: comment);
+    final target = ApprovalTarget(feature: feature, documentId: item.id, businessUnitId: a['unit'] as String?, comment: comment, applicantId: refuseOwn ? a['userId'] as String? : null);
     final result = await db.inTransaction((t) async {
       final engine = ApprovalEngine(t);
       ApprovalResult? r;
@@ -407,7 +500,7 @@ class ApprovalApi {
     final stored = await storedStages(q, target.feature, [target.documentId]);
     final current = (stored[target.documentId] ?? const <StageRow>[]).where((s) => s.status == 'PENDING').firstOrNull;
     if (current == null || current.approverUserIds.isEmpty) return;
-    final ids = waitingOn(approvalOrder: current.approvalOrder, approverUserIds: current.approverUserIds, approvedUserIds: current.approvedUserIds, superApproverUserId: current.superApproverUserId);
+    final ids = waitingOn(approvalOrder: current.approvalOrder, approverUserIds: current.approverUserIds, approvedUserIds: current.approvedUserIds);
     await notifyUsers(
       q,
       [
@@ -419,6 +512,59 @@ class ApprovalApi {
       body: body,
       link: link,
     );
+  }
+
+  /// Where an Attendance Register Location request is, for its map.
+  Future<({double latitude, double longitude, int radiusM})?> place(ApprovalItem item) => _guard(() async {
+    final r = (await db.query('SELECT latitude::float8 AS latitude, longitude::float8 AS longitude, "radiusM" FROM employee_attendance_locations WHERE id::text = @id', {'id': item.id})).firstOrNull;
+    return r == null ? null : (latitude: r['latitude'] as double, longitude: r['longitude'] as double, radiusM: r['radiusM'] as int);
+  });
+
+  /// A phone or place an employee registered for attendance (as HR › Location & Device decides it,
+  /// with every stage of its pipeline).
+  Future<String> _decideRegistration(Query q, ApprovalActor actor, List<String> units, ApprovalItem item, bool approve, String comment, {required String table}) async {
+    final isDevice = table == 'employee_devices';
+    final a = (await q(
+      '''
+      SELECT t.status, t."employeeId"::text AS "employeeId", t.${isDevice ? '"deviceName"' : 'name'} AS title, ${isDevice ? 't."deviceId"' : 'NULL::text AS "deviceId"'}, e."userId"::text AS "userId", e.name, e."employeeCode", o."businessUnitId"::text AS unit
+        FROM $table t JOIN employees e ON e.id = t."employeeId" JOIN offices o ON o.id = e."officeId" WHERE t.id::text = @id''',
+      {'id': item.id},
+    )).firstOrNull;
+    if (a == null || !units.contains(a['unit'])) throw ApprovalException('This registration was not found.');
+    if (a['status'] != 'Pending') throw ApprovalException('This registration has already been decided.');
+    if (a['userId'] == userId) throw ApprovalException('You cannot decide your own registration.');
+    final feature = item.source.feature!;
+    if (!actor.isMaster && (await loadPipelines(q, [feature])).isEmpty) throw ApprovalException('You are not an approver of $feature.');
+    final target = ApprovalTarget(feature: feature, documentId: item.id, businessUnitId: a['unit'] as String?, comment: comment, applicantId: a['userId'] as String?);
+    final result = await db.inTransaction((t) async {
+      if (approve && isDevice) {
+        await t('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@key))', {'key': 'device:${a['deviceId']}'});
+        final taken = (await t('''
+          SELECT e.name FROM employee_devices d JOIN employees e ON e.id = d."employeeId"
+           WHERE d."deviceId" = @device AND d.status = 'Approved' AND d."employeeId"::text <> @employee LIMIT 1''', {'device': a['deviceId'], 'employee': a['employeeId']})).firstOrNull;
+        if (taken != null) throw ApprovalException('This phone is already approved for ${taken['name']}. Reject this one, or revoke theirs first.');
+      }
+      final engine = ApprovalEngine(t);
+      ApprovalResult? r;
+      if (approve) {
+        r = await engine.recordApproval(actor, target);
+        if (!r.isFinal) return r;
+      } else {
+        await engine.recordRejection(actor, target);
+      }
+      final done = await t('UPDATE $table SET status = @status, "decidedByName" = @by, "decidedAt" = now(), "updatedAt" = now() WHERE id::text = @id AND status = \'Pending\' RETURNING id', {'id': item.id, 'status': approve ? 'Approved' : 'Rejected', 'by': _by});
+      if (done.isEmpty) throw ApprovalException('This registration has already been decided.');
+      return r;
+    });
+    final what = isDevice ? 'Phone registration' : 'Attendance location';
+    final employeeUser = a['userId'] as String?;
+    if (employeeUser != null && (!approve || (result?.isFinal ?? true))) {
+      await notifyUsers(q, [employeeUser], kind: 'attendance', title: '$what ${approve ? 'approved' : 'rejected'}', body: '${a['title']}. Decided by $userName.', link: '/employee/notifications');
+    }
+    if (result != null && !result.isFinal && result.stageDone) {
+      await _notifyNext(q, target, employeeUser, kind: 'attendance', title: '$what to approve (stage ${result.nextNo})', body: '${a['name']} (${a['employeeCode']}): ${a['title']}. Approve it in the Bridge One app (Multi Layer Approval).', link: '/employee/notifications');
+    }
+    return _outcome(item, approve, result);
   }
 
   /// Outlet Setup approval (the ERP's reviewOutlet).

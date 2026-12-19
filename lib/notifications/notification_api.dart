@@ -1,4 +1,5 @@
 import '../approvals/approval_api.dart';
+import '../core/app_settings.dart';
 import '../core/database.dart';
 import '../hr/notice_api.dart';
 
@@ -46,10 +47,15 @@ class NotificationApi {
   static const _approvalKinds = {'leave', 'movement', 'attendance'};
   static const _stockSources = {'stock-adjustment', 'transfer-request', 'store-requisition', 'item-conversion', 'rtm-stock-transfer', 'rtm-stock-adjustment', 'goods-receipt'};
 
-  /// How many of the login's notifications are unread (the bell's badge).
+  /// The kinds switched off in Settings › Notifications are left out everywhere here.
+  Set<String> get _muted => AppSettings.instance.muted;
+  String get _shown => _muted.isEmpty ? '' : 'AND NOT (kind = ANY(@muted::text[]))';
+  Map<String, Object?> get _params => {'u': userId, if (_muted.isNotEmpty) 'muted': _muted.toList()};
+
+  /// How many of the login's notifications are unread.
   Future<int> unread() async {
     try {
-      final r = await db.one('SELECT count(*)::int AS n FROM user_notifications WHERE "userId" = @u::uuid AND "readAt" IS NULL', {'u': userId});
+      final r = await db.one('SELECT count(*)::int AS n FROM user_notifications WHERE "userId" = @u::uuid AND "readAt" IS NULL $_shown', _params);
       return r?['n'] as int? ?? 0;
     } on DbException {
       return 0;
@@ -58,8 +64,8 @@ class NotificationApi {
 
   Future<NotificationFeed> load() async {
     final rows = await db.query(
-      'SELECT id::text AS id, kind, title, body, "readAt", "createdAt" FROM user_notifications WHERE "userId" = @u::uuid ORDER BY "createdAt" DESC LIMIT $limit',
-      {'u': userId},
+      'SELECT id::text AS id, kind, title, body, "readAt", "createdAt" FROM user_notifications WHERE "userId" = @u::uuid $_shown ORDER BY "createdAt" DESC LIMIT $limit',
+      _params,
     );
     final unread = await this.unread();
     final items = <AppNotification>[
@@ -76,7 +82,7 @@ class NotificationApi {
     ];
     // Documents waiting for this login's decision; the page still works when the inbox cannot be read.
     try {
-      final waiting = await ApprovalApi(db, userId: userId, userName: userName).list(ApprovalView.private);
+      final waiting = _muted.contains('approval') ? const <ApprovalItem>[] : await ApprovalApi(db, userId: userId, userName: userName).list(ApprovalView.private);
       for (final a in waiting) {
         items.add(AppNotification(
           id: 'approval:${a.source.id}:${a.id}',
@@ -91,7 +97,7 @@ class NotificationApi {
     } catch (_) {}
     try {
       final board = await NoticeApi(db, userId: userId).load();
-      for (final n in board.current) {
+      for (final n in _muted.contains('notice') ? const <Notice>[] : board.current) {
         items.add(AppNotification(
           id: 'notice:${n.id}',
           tab: 'system',
@@ -111,7 +117,7 @@ class NotificationApi {
 
   /// Marks one notification (or, without [id], all of them) read. Only the login's own rows.
   Future<void> markRead([String? id]) => db.query(
-        'UPDATE user_notifications SET "readAt" = now() WHERE "userId" = @u::uuid AND "readAt" IS NULL ${id == null ? '' : 'AND id = @id::uuid'}',
-        {'u': userId, 'id': ?id},
+        'UPDATE user_notifications SET "readAt" = now() WHERE "userId" = @u::uuid AND "readAt" IS NULL ${id == null ? _shown : 'AND id = @id::uuid'}',
+        id == null ? _params : {'u': userId, 'id': id},
       );
 }

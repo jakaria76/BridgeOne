@@ -11,16 +11,17 @@ class SalesAccess {
   final Query _query;
 
   /// Who is asking and what they may see, for the Sales page [page] (as the ERP keys it,
-  /// e.g. "/sales/quotations"), checked for View. [title] names the page in messages.
-  Future<SalesScope> scope({required String page, required String title}) => guard(() async {
+  /// e.g. "/sales/quotations"), checked for View. [title] names the page in messages;
+  /// [module] is the ERP module that must be in use in the business unit.
+  Future<SalesScope> scope({required String page, required String title, String module = 'sales', String moduleName = 'Sales'}) => guard(() async {
     final user = await one('SELECT "isMaster", "allBusinessUnits", "allOffices", "allWarehouses", "hideStockInSales" FROM users WHERE id = @id', {'id': userId});
     if (user == null) throw SalesException('Your login was not found. Sign in again.');
     final isMaster = user['isMaster'] == true;
 
-    final unit = await _activeUnit(user);
+    final unit = active(await _units(user));
     if (unit == null) throw SalesException('Your login has no business unit. Ask your administrator to give you one.');
     final disabled = ((await one('SELECT "disabledModules" FROM business_units WHERE id = @id::uuid', {'id': unit.id}))?['disabledModules'] as List?) ?? const [];
-    if (disabled.contains('sales')) throw SalesException('Sales is not used in ${unit.name}.');
+    if (disabled.contains(module)) throw SalesException('$moduleName is not used in ${unit.name}.');
     final grants = isMaster ? null : await _grants(page);
     if (grants != null && !grants.contains('view')) throw SalesException('You do not have access to $title. Ask your administrator for it.');
 
@@ -42,9 +43,29 @@ class SalesAccess {
     );
   });
 
-  /// The ERP's resolveBusinessUnitScope without a switcher choice: Mariners Group when
-  /// this login may use it, else its first unit (in the switcher's order).
-  Future<({String id, String name})?> _activeUnit(Map<String, dynamic> user) async {
+  /// The branch a login picked in Settings (set in main.dart); null = none picked.
+  static String? Function(String userId)? chosenUnit;
+
+  /// The ERP's resolveBusinessUnitScope: the branch picked in Settings while this login may use
+  /// it, else Mariners Group, else its first unit (in the switcher's order).
+  ({String id, String name})? active(List<({String id, String name})> units) {
+    final chosen = chosenUnit?.call(userId);
+    return units.where((u) => u.id == chosen).firstOrNull ?? units.firstOrNull;
+  }
+
+  /// The business units this login may switch to, in the ERP switcher's order.
+  Future<List<({String id, String name})>> units() async {
+    final user = await one('SELECT "isMaster", "allBusinessUnits", "allOffices", "allWarehouses" FROM users WHERE id = @id', {'id': userId});
+    return user == null ? const [] : _units(user);
+  }
+
+  /// Whether the login has [action] on the ERP page [page]; the master account always does.
+  Future<bool> may(String page, String action) async {
+    final user = await one('SELECT "isMaster" FROM users WHERE id = @id', {'id': userId});
+    return user != null && (user['isMaster'] == true || (await _grants(page)).contains(action));
+  }
+
+  Future<List<({String id, String name})>> _units(Map<String, dynamic> user) async {
     List<String>? restrictTo;
     if (user['isMaster'] != true) {
       final a = (await one(
@@ -73,7 +94,13 @@ class SalesAccess {
         final byRank = rank(a.name) - rank(b.name);
         return byRank != 0 ? byRank : a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
-    return units.isEmpty ? null : units.first;
+    return units;
+  }
+
+  /// The offices this login may see; null = every office.
+  Future<List<String>?> officeAccess() async {
+    final user = await one('SELECT "isMaster", "allBusinessUnits", "allOffices", "allWarehouses" FROM users WHERE id = @id', {'id': userId});
+    return user == null || user['isMaster'] == true ? null : _officeAccess(user);
   }
 
   /// Offices this login may see (the ERP's userOfficeAccess); null = not limited.

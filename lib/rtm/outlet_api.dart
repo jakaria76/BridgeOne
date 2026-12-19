@@ -618,7 +618,7 @@ class OutletApi {
           return code;
         });
         if (approval) {
-          await notifyUsers(q, await firstApprovers(q, outletApprovalFeature, businessUnitId: unit, applicantUserId: userId),
+          await notifyUsers(q, await firstApprovers(q, outletApprovalFeature, businessUnitId: unit, applicantUserId: userId, withSuper: false),
               kind: 'rtm', title: 'Outlet to approve', body: '$code · ${input.name.trim()} by ${self['name']} (${self['employeeCode']}).', link: '/rtm/outlet-setup');
         }
         return code;
@@ -747,7 +747,7 @@ class OutletApi {
            WHERE id = @id AND "businessUnitId" = @unit AND "approvalStatus"::text = 'REJECTED' AND "createdBy" = @by RETURNING code, name''', {'id': outletId, 'unit': self['businessUnitId'], 'by': _by});
         if (done.isEmpty) throw OutletException('Only a rejected outlet you created can be sent for approval again.');
         await db.query('DELETE FROM document_approvals WHERE feature = @feature AND "documentId" = @id', {'feature': outletApprovalFeature, 'id': outletId});
-        await notifyUsers(db.query, await firstApprovers(db.query, outletApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId),
+        await notifyUsers(db.query, await firstApprovers(db.query, outletApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
             kind: 'rtm', title: 'Outlet to approve', body: '${done.first['code']} · ${done.first['name']} was sent again by ${self['name']}.', link: '/rtm/outlet-setup');
       });
 }

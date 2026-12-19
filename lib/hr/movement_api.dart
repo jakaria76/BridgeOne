@@ -173,7 +173,7 @@ class MovementApi {
         final days = from == to ? isoDay(from) : '${isoDay(from)} to ${isoDay(to)}';
         await notifyUsers(
           q,
-          await firstApprovers(q, movementApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId),
+          await firstApprovers(q, movementApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
           kind: 'movement',
           title: 'Movement application to approve: $type',
           body: '${self['name']} (${self['employeeCode']}): $type, $days, $startTime–$endTime, ${location.trim()}.',

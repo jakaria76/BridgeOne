@@ -346,6 +346,18 @@ class _Row extends StatelessWidget {
       );
 }
 
+/// Opens Active sessions from outside My profile (Settings).
+Future<void> showActiveSessions(BuildContext context, AuthService auth) async {
+  final api = ProfileApi(auth.db, userId: auth.user!.id);
+  try {
+    final p = await api.load();
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _SessionsSheet(auth: auth, api: api, sessions: p.webSessions));
+  } on ProfileException catch (e) {
+    if (context.mounted) _toast(context, e.message, error: true);
+  }
+}
+
 /// Active sessions: this phone, and the ERP website's sign-ins, which can be ended.
 class _SessionsSheet extends StatefulWidget {
   const _SessionsSheet({required this.auth, required this.api, required this.sessions});

@@ -86,8 +86,15 @@ class StageRow {
 /// The stage a pending document waits at and who may act (`approverIds` null: whoever holds the
 /// page's Approve permission; empty: nobody, it is no longer waiting).
 class WaitingStage {
-  const WaitingStage({this.approverIds, this.stageName, this.stageNo, this.stages = 0});
+  const WaitingStage({this.approverIds, List<String>? turnIds, this.approvalOrder, this.stageName, this.stageNo, this.stages = 0}) : turnIds = turnIds ?? approverIds;
   final List<String>? approverIds;
+
+  /// Those the document has come to: its stage's approvers, without a super approver, who may act
+  /// at any time but whose own turn (often the CEO's, last) may not have come.
+  final List<String>? turnIds;
+
+  /// SEQUENTIAL or ANY; null without a pipeline.
+  final String? approvalOrder;
   final String? stageName;
   final int? stageNo;
   final int stages;
@@ -311,6 +318,8 @@ WaitingStage waitingStage(Pipeline? pipeline, List<StageRow> stored, {double? am
     if (current == null) return WaitingStage(approverIds: const [], stages: live.length);
     return WaitingStage(
       approverIds: current.approverUserIds.isEmpty ? null : waitingOn(approvalOrder: current.approvalOrder, approverUserIds: current.approverUserIds, approvedUserIds: current.approvedUserIds, superApproverUserId: current.superApproverUserId),
+      turnIds: current.approverUserIds.isEmpty ? null : waitingOn(approvalOrder: current.approvalOrder, approverUserIds: current.approverUserIds, approvedUserIds: current.approvedUserIds),
+      approvalOrder: current.approvalOrder,
       stageName: current.stageName,
       stageNo: current.stageNo,
       stages: live.length,
@@ -325,30 +334,38 @@ WaitingStage waitingStage(Pipeline? pipeline, List<StageRow> stored, {double? am
     pipeline.plan(amount: amount, businessUnitId: businessUnitId, strict: true);
     return WaitingStage(
       approverIds: first.approverUserIds.isEmpty ? null : waitingOn(approvalOrder: first.approvalOrder, approverUserIds: first.approverUserIds, approvedUserIds: const [], superApproverUserId: first.superApproverUserId),
+      turnIds: first.approverUserIds.isEmpty ? null : waitingOn(approvalOrder: first.approvalOrder, approverUserIds: first.approverUserIds, approvedUserIds: const []),
+      approvalOrder: first.approvalOrder,
       stageName: first.name,
       stageNo: 1,
       stages: planned.length,
     );
   } on ApprovalException {
     // Some stage's approvers have no login: only the super approver can act.
-    return WaitingStage(approverIds: [?first.superApproverUserId], stageName: first.name, stageNo: 1, stages: planned.length);
+    return WaitingStage(approverIds: [?first.superApproverUserId], approvalOrder: first.approvalOrder, stageName: first.name, stageNo: 1, stages: planned.length);
   }
 }
 
 /// A document going through approval.
 class ApprovalTarget {
-  const ApprovalTarget({required this.feature, required this.documentId, this.businessUnitId, this.amount, this.comment});
+  const ApprovalTarget({required this.feature, required this.documentId, this.businessUnitId, this.amount, this.comment, this.applicantId});
   final String feature;
   final String documentId;
   final String? businessUnitId;
   final double? amount;
   final String? comment;
+
+  /// The login that applied, when nobody may decide their own document.
+  final String? applicantId;
 }
 
 /// The engine, on one transaction (or on plain queries for reads).
 class ApprovalEngine {
   ApprovalEngine(this.q);
   final Query q;
+
+  /// Some stage's approvers have no login, so only the super approver can move the document on.
+  bool _stuck = false;
 
   Future<List<StageRow>> _stages(ApprovalTarget t) async => [
     for (final r in await q('SELECT $_stageColumns FROM document_approvals WHERE feature = ANY(@aliases::text[]) AND "documentId" = @doc ORDER BY "stageNo"', {'aliases': featureAliases(t.feature), 'doc': t.documentId})) StageRow.from(r),
@@ -371,6 +388,13 @@ class ApprovalEngine {
     final skip = trusted.isMaster || (superUser != null && trusted.id == superUser);
     final fresh = skip ? pipeline.plan(amount: t.amount, businessUnitId: t.businessUnitId, fallbackApprover: trusted.id) : pipeline.plan(amount: t.amount, businessUnitId: t.businessUnitId, strict: true);
     if (fresh.isEmpty) return const [];
+    if (skip) {
+      try {
+        pipeline.plan(amount: t.amount, businessUnitId: t.businessUnitId, strict: true);
+      } on ApprovalException {
+        _stuck = true;
+      }
+    }
     for (final s in fresh) {
       await q(
         '''
@@ -382,6 +406,7 @@ class ApprovalEngine {
     return _stages(t);
   }
 
+  /// Names of logins: the employee's, as a login's own name may be a role ("Master" is the CEO's).
   Future<Map<String, String>> userNames(Iterable<String> ids) async {
     final unique = {
       for (final id in ids)
@@ -389,14 +414,17 @@ class ApprovalEngine {
     }.toList();
     if (unique.isEmpty) return const {};
     return {
-      for (final u in await q('SELECT id::text AS id, name FROM users WHERE id::text = ANY(@ids::text[])', {'ids': unique})) u['id'] as String: u['name'] as String,
+      for (final u in await q('SELECT id::text AS id, trim(coalesce((SELECT e.name FROM employees e WHERE e."userId" = users.id ORDER BY e."isActive" DESC LIMIT 1), name)) AS name FROM users WHERE id::text = ANY(@ids::text[])', {'ids': unique})) u['id'] as String: u['name'] as String,
     };
   }
 
-  /// Whether the actor may act on the stage now (super approver or not), or why not.
-  Future<bool> _checkTurn(ApprovalActor actor, StageRow stage) async {
+  /// Whether the actor acts as the super approver (true) or as one of the stage's approvers, or why
+  /// they may not act yet. Stricter than the ERP, as the company asked: every stage is taken in
+  /// turn, so the master account and the super approver (the CEO) wait for their own stage too.
+  /// They step in only where nobody else can: no approver left but the applicant, or no login.
+  Future<bool> _checkTurn(ApprovalActor actor, StageRow stage, String? applicantId) async {
     final isSuper = actor.isMaster || (stage.superApproverUserId != null && actor.id == stage.superApproverUserId);
-    if (isSuper || stage.approverUserIds.isEmpty) return isSuper;
+    if (stage.approverUserIds.isEmpty) return isSuper;
     if (stage.approvedUserIds.contains(actor.id)) throw ApprovalException('You have already approved stage ${stage.stageNo} (${stage.stageName}); it is waiting for other approvers.');
     final waitingFor = stage.approvalOrder == 'SEQUENTIAL'
         ? [if (stage.approvedUserIds.length < stage.approverUserIds.length) stage.approverUserIds[stage.approvedUserIds.length]]
@@ -405,6 +433,7 @@ class ApprovalEngine {
               if (!stage.approvedUserIds.contains(id)) id,
           ];
     if (waitingFor.contains(actor.id)) return false;
+    if (isSuper && (_stuck || waitingFor.every((id) => id == applicantId))) return true;
     final names = await userNames(waitingFor);
     final who = waitingFor.map((id) => names[id] ?? 'an approver').join(', ');
     throw ApprovalException('This document is at stage ${stage.stageNo} (${stage.stageName}), waiting for ${who.isEmpty ? 'its approvers' : who}.');
@@ -416,7 +445,7 @@ class ApprovalEngine {
     if (stages.isEmpty) return ApprovalResult.singleLayer;
     final current = stages.where((s) => s.status == 'PENDING').firstOrNull;
     if (current == null) return ApprovalResult(isFinal: true, stages: stages.length);
-    final isSuper = await _checkTurn(actor, current);
+    final isSuper = await _checkTurn(actor, current, t.applicantId);
     final approved = current.approvedUserIds.contains(actor.id) ? current.approvedUserIds : [...current.approvedUserIds, actor.id];
     final done = isSuper || current.approverUserIds.isEmpty || approved.length >= current.requiredCount;
     final updated = await q(
@@ -437,7 +466,7 @@ class ApprovalEngine {
     final stages = await ensureStages(t, actor);
     final current = stages.where((s) => s.status == 'PENDING').firstOrNull;
     if (current == null) return;
-    await _checkTurn(actor, current);
+    await _checkTurn(actor, current, t.applicantId);
     await q('''UPDATE document_approvals SET status = 'REJECTED', "actedBy" = @by, comment = @comment, "actedAt" = now(), "updatedAt" = now() WHERE id::text = @id''', {'by': actor.id, 'comment': _comment(t.comment), 'id': current.id});
     await q('''UPDATE document_approvals SET status = 'SKIPPED', "updatedAt" = now() WHERE feature = ANY(@aliases::text[]) AND "documentId" = @doc AND "stageNo" > @no AND status = 'PENDING' ''', {'aliases': featureAliases(t.feature), 'doc': t.documentId, 'no': current.stageNo});
   }

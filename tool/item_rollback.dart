@@ -47,12 +47,42 @@ Future<void> main(List<String> args) async {
         await api.save(scope, ItemInput(id: saved.id, code: saved.code, printedCode: saved.code, name: 'Rollback Test Item 2', printedName: 'RTI 2', itemType: 'Raw Material', uom: 'Kg', isActive: false, barcode: back.barcode, sellingPrice: '130'));
         final edited = await api.get(scope, saved.id);
         stdout.writeln('edited: ${edited!.name} active ${edited.isActive} price ${edited.sellingPrice} barcode kept ${edited.barcode == back.barcode} category cleared ${edited.categoryId == null}');
+        // Net weight, photo, and departments / categories added on the spot.
+        final top2 = await api.addCategory(scope, 'Rollback Category');
+        final sub2 = await api.addCategory(scope, 'Rollback Sub', parentId: top2);
+        final minor2 = await api.addCategory(scope, 'Rollback Minor', parentId: sub2);
+        final dept = await api.addDivision(scope, 'Rollback Department');
+        ItemInput full({({String? url})? photo}) => ItemInput(id: saved.id, code: saved.code, printedCode: saved.code, name: 'Rollback Test Item 3', printedName: 'RTI 3', itemType: 'Raw Material', uom: 'Kg', divisionId: dept, categoryId: top2, subCategoryId: sub2, minorCategoryId: minor2, netWeight: '150', netWeightUnit: 'gm', photo: photo);
+        await api.save(scope, full(photo: (url: 'https://photos.test/1')));
+        await api.save(scope, full());
+        final kept = await api.get(scope, saved.id);
+        stdout.writeln('added: department ${kept!.divisionId == dept} · chain ${kept.categoryId == top2 && kept.subCategoryId == sub2 && kept.minorCategoryId == minor2} · net weight ${kept.netWeight} ${kept.netWeightUnit} · photo kept ${kept.imageUrl}');
+        await api.save(scope, full(photo: (url: null)));
+        final s = o.suppliers.first;
+        stdout.writeln('suppliers ${o.suppliers.length}, first ${s.code}');
+        await api.save(scope, ItemInput(id: saved.id, code: saved.code, printedCode: saved.code, name: 'Rollback Test Item 4', printedName: 'RTI 4', itemType: 'Raw Material', uom: 'Kg', supplierId: s.id, tag: 'Rollback Tag', maxDiscount: '7.5', reorderQty: '20.125', salesSetup: 'Rollback Setup', taxItemType: 'Zero Rated'));
+        final six = (await api.get(scope, saved.id))!;
+        final after = await api.options(scope);
+        stdout.writeln('supplier ${six.supplierId == s.id} · ${six.tag} · ${six.maxDiscount} · ${six.reorderQty} · ${six.salesSetup} · ${six.taxItemType} · offered next ${after.tags} ${after.salesSetups}');
+        stdout.writeln('photo removed ${(await api.get(scope, saved.id))!.imageUrl == null}');
+        for (final (label, run) in [
+          ('same department', () => api.addDivision(scope, 'rollback department')),
+          ('same category', () => api.addCategory(scope, 'ROLLBACK SUB', parentId: top2)),
+          ('child of a minor category', () => api.addCategory(scope, 'X', parentId: minor2)),
+        ]) {
+          try {
+            await run();
+            stdout.writeln('NOT refused: $label');
+          } on SalesException catch (e) {
+            stdout.writeln('refused $label: ${e.message}');
+          }
+        }
         throw _Rollback();
       });
     } on _Rollback {
       stdout.writeln('rolled back');
     }
-    stdout.writeln('after rollback: ${await db.one("SELECT count(*)::int AS n FROM items WHERE name LIKE 'Rollback Test%'")}');
+    stdout.writeln('after rollback: ${await db.one("SELECT (SELECT count(*) FROM items WHERE name LIKE 'Rollback%')::int AS items, (SELECT count(*) FROM item_categories WHERE name LIKE 'Rollback%')::int AS categories, (SELECT count(*) FROM item_divisions WHERE name LIKE 'Rollback%')::int AS departments, (SELECT count(*) FROM items)::int AS all")}');
   } finally {
     await db.close();
   }

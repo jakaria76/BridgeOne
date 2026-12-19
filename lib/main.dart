@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,15 +6,21 @@ import 'package:flutter/services.dart';
 
 import 'auth/auth_service.dart';
 import 'core/api_client.dart';
+import 'core/app_settings.dart';
 import 'core/cloudinary.dart';
 import 'core/config.dart';
 import 'core/database.dart';
+import 'core/secure_screen.dart';
 import 'core/theme.dart';
 import 'profile/profile_photo.dart';
 import 'rtm/create_order_screen.dart' show ItemImages;
+import 'sales/sales_access.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/splash_screen.dart';
+import 'security/app_lock.dart';
+import 'security/lock_screen.dart';
+import 'settings/reminders.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,10 +28,21 @@ Future<void> main() async {
   // (gesture bar or 3-button bar), so nothing hides behind them.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(appOverlayStyle);
-  final env = await _env();
+  final (env, _) = await (_env(), AppSettings.instance.load()).wait;
+  SalesAccess.chosenUnit = AppSettings.instance.unitOf;
   ProfilePhotos.store = CloudinaryStore.fromJson(env);
   ItemImages.base = env['ERP_PUBLIC_URL'] as String?;
-  final auth = AuthService(Database(url: _databaseUrl(env)), ApiClient())..restore();
+  final settings = AppSettings.instance;
+  void applySettings() {
+    unawaited(SecureScreen.setAlways(settings.blockScreenshots));
+    unawaited(Reminders.instance.sync(settings));
+  }
+
+  settings.addListener(applySettings);
+  applySettings();
+  final auth = AuthService(Database(url: _databaseUrl(env)), ApiClient());
+  AppLock.instance.attach(auth);
+  unawaited(auth.restore());
   runApp(BridgeOneApp(auth: auth));
 }
 
@@ -61,12 +79,17 @@ class _BridgeOneAppState extends State<BridgeOneApp> {
   @override
   Widget build(BuildContext context) {
     final auth = widget.auth;
-    return MaterialApp(
-      title: 'Bridge One',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(value: appOverlayStyle, child: child!),
-      home: ListenableBuilder(
+    final settings = AppSettings.instance;
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, home) => MaterialApp(
+        title: 'Bridge One',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(reduceMotion: settings.reduceMotion),
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(value: appOverlayStyle, child: settings.wrap(context, LockGate(lock: AppLock.instance, auth: auth, ready: _splashDone, child: child!))),
+        home: home,
+      ),
+      child: ListenableBuilder(
         listenable: auth,
         builder: (context, _) {
           // The splash stays until its animation ends and the saved sign-in is checked.

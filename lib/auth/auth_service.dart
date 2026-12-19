@@ -126,6 +126,13 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get signedIn => user != null;
 
+  /// The user signed in with the password since the app started (not a saved login): App Lock
+  /// does not ask for the PIN on top.
+  bool freshSignIn = false;
+
+  /// Signs out with [message] on the login screen.
+  Future<void> endSession(String message) => _end(message);
+
   /// On app start: a saved login that has not run out opens the app straight away.
   Future<void> restore() async {
     try {
@@ -137,6 +144,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
         await _forget();
         notice = 'Your 12-hour login has ended. Please sign in again.';
       } else {
+        freshSignIn = false;
         expiresAt = ends.toLocal();
         user = AppUser.fromJson(jsonDecode(saved) as Map<String, dynamic>);
         _passwordStamp = await _storage.read(key: _stampKey);
@@ -186,6 +194,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
       await db.query('UPDATE users SET "lastLoginAt" = now(), "updatedAt" = now() WHERE id = @id', {'id': id});
       await _audit('LOGIN', 200, id, name);
 
+      freshSignIn = true;
       user = await _loadUser(id);
       if (user == null) throw AuthException('Invalid phone number or password.');
       _passwordStamp = passwordStamp(row['passwordHash'] as String);
@@ -284,7 +293,8 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
         'userId': userId,
         'userName': userName ?? 'Unknown user',
         'status': status,
-        'agent': 'Bridge One Mobile ${AppConfig.version}',
+        // The phone's name tells the owner which sign-in was whose (Settings › Sign-in activity).
+        'agent': 'Bridge One Mobile ${AppConfig.version}${device == null ? '' : ' (${device!.name})'}',
       });
     } catch (e) {
       debugPrint('Could not write the audit log: $e');

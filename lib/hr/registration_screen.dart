@@ -749,6 +749,29 @@ class _RegistrationApprovalsScreenState extends State<RegistrationApprovalsScree
   }
 }
 
+/// A registered place on the map, with its radius.
+class PlaceMap extends StatelessWidget {
+  const PlaceMap({super.key, required this.point, required this.radiusM});
+  final LatLng point;
+  final int radiusM;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 150,
+          child: FlutterMap(
+            options: MapOptions(initialCenter: point, initialZoom: 16, interactionOptions: const InteractionOptions(flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag)),
+            children: [
+              TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.marinersgroup.bridge_one'),
+              CircleLayer(circles: [CircleMarker(point: point, radius: radiusM.toDouble(), useRadiusInMeter: true, color: AppColors.accent.withValues(alpha: 0.14), borderColor: AppColors.accent, borderStrokeWidth: 1)]),
+              MarkerLayer(markers: [Marker(point: point, width: 36, height: 36, alignment: Alignment.topCenter, child: const Icon(Icons.location_on_rounded, color: AppColors.danger, size: 36))]),
+            ],
+          ),
+        ),
+      );
+}
+
 class _RequestCard extends StatelessWidget {
   const _RequestCard({required this.request, required this.actions, this.busy = false});
   final RegistrationRequest request;
@@ -775,20 +798,7 @@ class _RequestCard extends StatelessWidget {
         Text('Registered ${leaveDate(r.createdAt.toUtc().add(const Duration(hours: 6)))}', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
         if (point != null) ...[
           const SizedBox(height: 10),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: SizedBox(
-              height: 150,
-              child: FlutterMap(
-                options: MapOptions(initialCenter: point, initialZoom: 16, interactionOptions: const InteractionOptions(flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag)),
-                children: [
-                  TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.marinersgroup.bridge_one'),
-                  CircleLayer(circles: [CircleMarker(point: point, radius: (r.radiusM ?? 100).toDouble(), useRadiusInMeter: true, color: AppColors.accent.withValues(alpha: 0.14), borderColor: AppColors.accent, borderStrokeWidth: 1)]),
-                  MarkerLayer(markers: [Marker(point: point, width: 36, height: 36, alignment: Alignment.topCenter, child: const Icon(Icons.location_on_rounded, color: AppColors.danger, size: 36))]),
-                ],
-              ),
-            ),
-          ),
+          PlaceMap(point: point, radiusM: r.radiusM ?? 100),
         ],
         const SizedBox(height: 6),
         Row(mainAxisAlignment: MainAxisAlignment.end, children: busy ? const [Padding(padding: EdgeInsets.all(10), child: SizedBox(width: 20, height: 20, child: LogoLoader()))] : actions),

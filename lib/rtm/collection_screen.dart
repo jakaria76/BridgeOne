@@ -945,16 +945,19 @@ class _CollectionsSheetState extends State<CollectionsSheet> {
   }
 }
 
-/// Scans an outlet's QR code or barcode (its outlet code), or lets the code be typed.
+/// Scans an outlet's QR code or barcode (its outlet code), or lets the code be typed. Also scans
+/// other codes: [name] says which, [hint] shows how one looks.
 class OutletCodeScanner extends StatefulWidget {
-  const OutletCodeScanner({super.key});
+  const OutletCodeScanner({super.key, this.name = 'outlet code', this.hint = 'OUT-00001', this.formats = const [BarcodeFormat.qrCode, BarcodeFormat.code128, BarcodeFormat.code39, BarcodeFormat.ean13]});
+  final String name, hint;
+  final List<BarcodeFormat> formats;
 
   @override
   State<OutletCodeScanner> createState() => _OutletCodeScannerState();
 }
 
 class _OutletCodeScannerState extends State<OutletCodeScanner> {
-  final _controller = MobileScannerController(formats: const [BarcodeFormat.qrCode, BarcodeFormat.code128, BarcodeFormat.code39, BarcodeFormat.ean13]);
+  late final _controller = MobileScannerController(formats: widget.formats);
   bool _done = false;
 
   @override
@@ -975,12 +978,12 @@ class _OutletCodeScannerState extends State<OutletCodeScanner> {
     final code = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Outlet code'),
+        title: Text('${widget.name[0].toUpperCase()}${widget.name.substring(1)}'),
         content: TextField(
           controller: text,
           autofocus: true,
           textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(hintText: 'OUT-00001'),
+          decoration: InputDecoration(hintText: widget.hint),
           onSubmitted: (v) => Navigator.of(context).pop(v),
         ),
         actions: [
@@ -999,7 +1002,7 @@ class _OutletCodeScannerState extends State<OutletCodeScanner> {
     appBar: AppBar(
       backgroundColor: Colors.black,
       foregroundColor: Colors.white,
-      title: const Text('Scan outlet code'),
+      title: Text('Scan ${widget.name}'),
       actions: [IconButton(tooltip: 'Torch', onPressed: () => _controller.toggleTorch(), icon: const Icon(Icons.flashlight_on_rounded))],
     ),
     body: Stack(
@@ -1011,7 +1014,7 @@ class _OutletCodeScannerState extends State<OutletCodeScanner> {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'The camera cannot be used (${error.errorCode.name}). Type the outlet code instead.',
+                'The camera cannot be used (${error.errorCode.name}). Type the ${widget.name} instead.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white),
               ),

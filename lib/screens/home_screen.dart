@@ -12,6 +12,7 @@ import '../attendance/attendance_calendar_screen.dart';
 import '../attendance/attendance_details_screen.dart';
 import '../attendance/attendance_view.dart';
 import '../auth/auth_service.dart';
+import '../core/app_settings.dart';
 import '../core/config.dart';
 import '../core/theme.dart';
 import '../hr/directory_screen.dart';
@@ -34,9 +35,20 @@ import '../sales/delivery_screen.dart';
 import '../sales/advance_screen.dart';
 import '../sales/collection_screen.dart';
 import '../sales/return_screen.dart';
+import '../access/access_screen.dart';
 import '../accounts/accounts_dashboard_screen.dart';
 import '../accounts/daily_summary_screen.dart';
 import '../accounts/expense_screen.dart';
+import '../inventory/adjustment_screen.dart';
+import '../inventory/gate_screen.dart';
+import '../inventory/inventory_dashboard_screen.dart';
+import '../inventory/inventory_report_screen.dart';
+import '../inventory/purchases_screen.dart';
+import '../inventory/store_issue_screen.dart';
+import '../inventory/store_requisition_screen.dart';
+import '../inventory/transfer_report_screen.dart';
+import '../inventory/transfer_request_screen.dart';
+import '../inventory/transfer_screen.dart';
 import '../items/item_screen.dart';
 import '../purchase/requisition_screen.dart';
 import '../purchase/po_screen.dart';
@@ -46,13 +58,17 @@ import '../purchase/payment_screen.dart';
 import '../sales/aging_screen.dart';
 import '../sales/gallery_screen.dart';
 import '../sales/party_due_screen.dart';
+import '../sales/analytics_screen.dart';
 import '../sales/report_screen.dart';
 import '../sales/target_report_screen.dart';
 import '../notifications/notification_screen.dart';
 import '../sales/order_screen.dart';
 import '../sales/quotation_screen.dart';
 import '../sales/sales_dashboard_screen.dart';
+import '../settings/company_screen.dart';
+import '../settings/settings_screen.dart';
 import '../widgets/logo_refresh.dart';
+import 'all_reports_screen.dart';
 import 'erp_menu.dart';
 
 part 'more_tab.dart';
@@ -68,8 +84,6 @@ const _about = {
   'Route to Market': "Today's route, outlets, visits, orders, deliveries and collections.",
   'HR': 'Leave, payslips and your HR records.',
   'Approvals': 'Approve or reject requests waiting for you.',
-  'Company': 'Switch between the companies you work for.',
-  'Settings': 'Language, notifications and app preferences.',
   'Notifications': 'Alerts about your orders, approvals and routes.',
   'Sales': 'Your sales orders, deliveries, collections and targets.',
   'Expense': 'Your expenses and advances, and their approvals.',
@@ -87,7 +101,12 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const _storage = FlutterSecureStorage();
   final _scaffold = GlobalKey<ScaffoldState>();
-  _Tab _tab = _Tab.home;
+  _Tab _tab = switch (AppSettings.instance.startPage) {
+    StartPage.home => _Tab.home,
+    StartPage.sales => _Tab.sales,
+    StartPage.expense => _Tab.expense,
+    StartPage.more => _Tab.more,
+  };
 
   /// Pinned pages ("Module|Page"), shown on Home and More. Kept on this phone, per user.
   List<String> _pins = defaultPins;
@@ -144,6 +163,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _go(_Tab tab) => setState(() => _tab = tab);
   void _openDrawer() => _scaffold.currentState?.openDrawer();
+  void _openSettings() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (page) => SettingsScreen(
+        auth: widget.auth,
+        pinCount: () => _pins.length,
+        onEditPins: _editPins,
+        onProfile: _openProfile,
+        onSignOut: () {
+          Navigator.of(page).pop();
+          _confirmSignOut(context, widget.auth);
+        },
+      ),
+    ),
+  );
   void _soon(String title, IconData icon) => ComingSoonScreen.open(context, title: title, icon: icon, about: _about[title]!);
   void _openProfile() => ProfileScreen.open(context, widget.auth, onSignOut: () => _confirmSignOut(context, widget.auth));
 
@@ -230,8 +263,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ProductGalleryScreen.open(context, auth);
       return;
     }
-    if (page.title == 'Item List') {
+    if (page.title == 'Item List' || page.title == 'Item Master') {
       ItemListScreen.open(context, auth);
+      return;
+    }
+    if (module == erpSales && page.title == 'Sales Analytics') {
+      SalesAnalyticsScreen.open(context, auth);
       return;
     }
     if (module == erpSales && page.title == 'Sales Report') {
@@ -258,6 +295,10 @@ class _HomeScreenState extends State<HomeScreen> {
       PurchaseReturnListScreen.open(context, auth);
       return;
     }
+    if (module == erpInventory && page.title == 'Purchase Receive') {
+      PurchasesScreen.open(context, auth);
+      return;
+    }
     if (page.title == 'Purchase Receive') {
       ReceiveListScreen.open(context, auth);
       return;
@@ -272,6 +313,50 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (page.title == 'Customer Due') {
       PartyDueScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Inventory Dashboard') {
+      InventoryDashboardScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Inventory Report') {
+      InventoryReportListScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Transfer Request') {
+      TransferRequestScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Transfer') {
+      TransferScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Store Requisition') {
+      StoreRequisitionScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'All Reports') {
+      AllReportsScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Team Access') {
+      TeamAccessScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Transfer Report') {
+      TransferReportScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Stock Adjustment') {
+      AdjustmentScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Gate In Out') {
+      GateScreen.open(context, auth);
+      return;
+    }
+    if (page.title == 'Store Issue') {
+      StoreIssueScreen.open(context, auth);
       return;
     }
     if (page.title == 'Accounts Dashboard') {
@@ -306,8 +391,10 @@ class _HomeScreenState extends State<HomeScreen> {
     'contact' => DirectoryScreen.open(context, widget.auth),
     'expense' => _openExpense(),
     'product-gallery' => ProductGalleryScreen.open(context, widget.auth),
+    'inventory-report' => InventoryReportListScreen.open(context, widget.auth),
     'hr' => _openModule(erpHr),
     'rtm' => _openModule(erpRtm),
+    'settings' => _openSettings(),
     _ => ComingSoonScreen.open(context, title: a.title, icon: a.icon, about: a.about),
   };
 
@@ -322,7 +409,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _Tab.more => AnnotatedRegion<SystemUiOverlayStyle>(
       key: const ValueKey(_Tab.more),
       value: SystemUiOverlayStyle.dark,
-      child: _MoreTab(pins: _pins, onPage: _openPage, onModule: _openModule, onTogglePin: _togglePin, onEditPins: _editPins, onSettings: () => _soon('Settings', Icons.settings_outlined), onSignOut: () => _confirmSignOut(context, widget.auth), onRefresh: () => Future.wait([widget.auth.refreshUser(), _loadPins()])),
+      child: _MoreTab(pins: _pins, onPage: _openPage, onModule: _openModule, onTogglePin: _togglePin, onEditPins: _editPins, onSettings: _openSettings, onSignOut: () => _confirmSignOut(context, widget.auth), onRefresh: () => Future.wait([widget.auth.refreshUser(), _loadPins()])),
     ),
   };
 
@@ -348,7 +435,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       key: _scaffold,
-      drawer: _SideMenu(auth: widget.auth, onProfile: _openProfile, onSoon: _soon, onPage: _openPage, onSignOut: () => _confirmSignOut(context, widget.auth)),
+      drawer: _SideMenu(auth: widget.auth, onProfile: _openProfile, onSettings: _openSettings, onPage: _openPage, onSignOut: () => _confirmSignOut(context, widget.auth)),
       body: AnimatedSwitcher(duration: const Duration(milliseconds: 260), switchInCurve: Curves.easeOutCubic, switchOutCurve: Curves.easeInCubic, child: _body()),
       bottomNavigationBar: _CurvedBar(tab: _tab, onTab: _go, onCreate: _create),
     );
@@ -508,10 +595,10 @@ class _QuickActions extends StatelessWidget {
 // ── Sidebar ─────────────────────────────────────────────────────────────────
 
 class _SideMenu extends StatelessWidget {
-  const _SideMenu({required this.auth, required this.onProfile, required this.onSoon, required this.onPage, required this.onSignOut});
+  const _SideMenu({required this.auth, required this.onProfile, required this.onSettings, required this.onPage, required this.onSignOut});
   final AuthService auth;
   final VoidCallback onProfile;
-  final void Function(String title, IconData icon) onSoon;
+  final VoidCallback onSettings;
   final void Function(ErpModule module, ErpPage page) onPage;
   final VoidCallback onSignOut;
 
@@ -607,7 +694,7 @@ class _SideMenu extends StatelessWidget {
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-              children: [_ModuleMenu(auth: auth, onSoon: onSoon, onPage: onPage, onProfile: onProfile)],
+              children: [_ModuleMenu(auth: auth, onSettings: onSettings, onPage: onPage, onProfile: onProfile)],
             ),
           ),
           const Divider(),
@@ -642,9 +729,9 @@ class _SideMenu extends StatelessWidget {
 
 /// The modules and the account rows of the sidebar.
 class _ModuleMenu extends StatelessWidget {
-  const _ModuleMenu({required this.auth, required this.onSoon, required this.onPage, required this.onProfile});
+  const _ModuleMenu({required this.auth, required this.onSettings, required this.onPage, required this.onProfile});
   final AuthService auth;
-  final void Function(String title, IconData icon) onSoon;
+  final VoidCallback onSettings;
   final void Function(ErpModule module, ErpPage page) onPage;
   final VoidCallback onProfile;
 
@@ -667,9 +754,9 @@ class _ModuleMenu extends StatelessWidget {
         const _Section('Account'),
         _MenuTile(icon: Icons.person_outline, title: 'My profile', onTap: then(onProfile)),
         _MenuTile(icon: Icons.lock_outline, title: 'Change password', onTap: then(() => ChangePasswordScreen.open(context, auth))),
-        _MenuTile(icon: Icons.account_tree_outlined, title: 'Company', trailing: company, onTap: then(() => onSoon('Company', Icons.account_tree_outlined))),
+        _MenuTile(icon: Icons.account_tree_outlined, title: 'Company', trailing: company, onTap: then(() => ChangeBranchScreen.open(context, auth))),
         const _Section('App'),
-        _MenuTile(icon: Icons.settings_outlined, title: 'Settings', onTap: then(() => onSoon('Settings', Icons.settings_outlined))),
+        _MenuTile(icon: Icons.settings_outlined, title: 'Settings', onTap: then(onSettings)),
         _MenuTile(icon: Icons.notifications_none_rounded, title: 'Notifications', onTap: then(() => NotificationScreen.open(context, auth))),
       ],
     );
@@ -877,7 +964,7 @@ const _allMenu = [
   _Action('rtm', 'RTM', 'See RTM Dashboard', Icons.view_in_ar_rounded, Color(0xFFE11D48), "Today's route, outlets, visits, orders, deliveries and collections."),
   _Action('crm', 'CRM', 'Customers & leads', Icons.groups_rounded, AppColors.accent, 'Customers, leads and follow-ups.'),
   _Action('hr', 'HR', 'People & payroll', Icons.diversity_3_rounded, AppColors.violet, 'Leave, payslips and your HR records.'),
-  _Action('settings', 'Settings', 'App settings', Icons.settings_rounded, AppColors.success, 'Language, notifications and app preferences.'),
+  _Action('settings', 'Settings', 'App settings', Icons.settings_rounded, AppColors.success, 'How the app looks and works.'),
 ];
 
 class _Home extends StatefulWidget {

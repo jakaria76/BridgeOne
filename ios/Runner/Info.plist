@@ -74,6 +74,8 @@
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Bridge One records where you check in and check out for attendance.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Bridge One uses Face ID to unlock the app when you turn it on in App lock.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Bridge One takes a selfie when your company asks for one at check in or check out.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

@@ -395,7 +395,7 @@ class DailyAttendanceApi {
           }
         });
         final day = isoDay(date);
-        await notifyUsers(q, await firstApprovers(q, attendanceApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId),
+        await notifyUsers(q, await firstApprovers(q, attendanceApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
             kind: 'attendance', title: 'Attendance correction to approve', body: '${self['name']} (${self['employeeCode']}): $day, ${original ?? 'no record'} → $requestedStatus. $reason', link: '/hrm/governance/pending-approval?kind=attendance');
       });
 

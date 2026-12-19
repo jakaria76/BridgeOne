@@ -316,7 +316,7 @@ class SalesGradientFab extends StatelessWidget {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.add_rounded, color: Colors.white),
                 const SizedBox(width: 8),
-                Text(label, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                Flexible(child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600))),
               ]),
             ),
           ),
