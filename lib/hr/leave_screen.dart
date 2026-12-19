@@ -4,6 +4,8 @@ import '../auth/auth_service.dart';
 import '../core/theme.dart';
 import 'leave_api.dart';
 import 'leave_form_screen.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -147,7 +149,7 @@ class _LeaveApplicationScreenState extends State<LeaveApplicationScreen> {
           : null,
       body: SafeArea(
         top: false,
-        child: RefreshIndicator(
+        child: LogoRefresh(
           onRefresh: _load,
           child: _body(data),
         ),
@@ -156,7 +158,7 @@ class _LeaveApplicationScreenState extends State<LeaveApplicationScreen> {
   }
 
   Widget _body(LeaveOverview? data) {
-    if (data == null && _loading) return const Center(child: CircularProgressIndicator());
+    if (data == null && _loading) return const Center(child: LogoLoader());
     final children = <Widget>[
       if (_error != null) HrProblem(text: _error!, onRetry: _load),
       if (data != null && !data.linked) const HrProblem(text: "This login isn't linked to an employee in the ERP, so there is no leave to show. Ask HR to link it."),
@@ -268,7 +270,7 @@ class LeaveCard extends StatelessWidget {
             ),
             if (a.canCancel && onCancel != null)
               busy
-                  ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+                  ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: LogoLoader()))
                   : TextButton(
                       onPressed: onCancel,
                       style: TextButton.styleFrom(foregroundColor: AppColors.danger, minimumSize: const Size(44, 44)),

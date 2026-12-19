@@ -5,6 +5,8 @@ import '../core/theme.dart';
 import 'attendance_month.dart';
 import 'attendance_widgets.dart';
 import 'field_day.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// HR › Attendance: a month's calendar coloured by how each day went, the month's
 /// counts, and each day's check-in, check-out and hours worked.
@@ -73,9 +75,10 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
       appBar: AppBar(title: const Text('Attendance details')),
       body: SafeArea(
         top: false,
-        child: RefreshIndicator(
+        child: LogoRefresh(
           onRefresh: _load,
           child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
               FadeIn(child: _calendarCard(data)),
@@ -123,7 +126,7 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 200),
             child: _loading && data == null
-                ? const SizedBox(key: ValueKey('loading'), height: 260, child: Center(child: CircularProgressIndicator()))
+                ? const SizedBox(key: ValueKey('loading'), height: 260, child: Center(child: LogoLoader()))
                 : AttendanceGrid(key: ValueKey(_month), month: _month, data: data, onTap: (d) => _showDay(context, d)),
           ),
           if (data != null && data.linked) ...[const SizedBox(height: 14), AttendanceLegend(data: data)],

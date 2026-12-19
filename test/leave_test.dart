@@ -141,8 +141,8 @@ void main() {
       expect(db.apps.single['location'], 'Thakurgaon');
       expect(db.queries.any((q) => q.contains('pg_advisory_xact_lock')), isTrue);
 
-      // The applicant, the approver and the super approver hear of it; the applicant is not asked to approve.
-      expect(db.notes.map((n) => n['user']), ['u1', 'boss', 'hr-head']);
+      // The applicant and the approver hear of it, the super approver not before their turn; the applicant is not asked to approve.
+      expect(db.notes.map((n) => n['user']), ['u1', 'boss']);
       expect(db.notes.first['title'], 'Casual Leave application submitted');
       expect(db.notes[1]['body'], 'Md. Rubel (50067): Casual Leave, 4 day(s), 2026-12-14 to 2026-12-19.');
 

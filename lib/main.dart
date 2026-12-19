@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,11 +6,21 @@ import 'package:flutter/services.dart';
 
 import 'auth/auth_service.dart';
 import 'core/api_client.dart';
+import 'core/app_settings.dart';
+import 'core/cloudinary.dart';
 import 'core/config.dart';
 import 'core/database.dart';
+import 'core/secure_screen.dart';
 import 'core/theme.dart';
+import 'profile/profile_photo.dart';
+import 'rtm/create_order_screen.dart' show ItemImages;
+import 'sales/sales_access.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/splash_screen.dart';
+import 'security/app_lock.dart';
+import 'security/lock_screen.dart';
+import 'settings/reminders.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,40 +28,77 @@ Future<void> main() async {
   // (gesture bar or 3-button bar), so nothing hides behind them.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(appOverlayStyle);
-  final auth = AuthService(Database(url: await _databaseUrl()), ApiClient())..restore();
+  final (env, _) = await (_env(), AppSettings.instance.load()).wait;
+  SalesAccess.chosenUnit = AppSettings.instance.unitOf;
+  ProfilePhotos.store = CloudinaryStore.fromJson(env);
+  ItemImages.base = env['ERP_PUBLIC_URL'] as String?;
+  final settings = AppSettings.instance;
+  void applySettings() {
+    unawaited(SecureScreen.setAlways(settings.blockScreenshots));
+    unawaited(Reminders.instance.sync(settings));
+  }
+
+  settings.addListener(applySettings);
+  applySettings();
+  final auth = AuthService(Database(url: _databaseUrl(env)), ApiClient());
+  AppLock.instance.attach(auth);
+  unawaited(auth.restore());
   runApp(BridgeOneApp(auth: auth));
 }
 
-/// The database link: a --dart-define DATABASE_URL if the build has one, otherwise
-/// env/db.env.json bundled as an asset (so Android Studio, VS Code and `flutter run`
-/// all work without extra arguments). Empty when neither is there.
-Future<String> _databaseUrl() async {
-  if (AppConfig.databaseUrl.isNotEmpty) return AppConfig.databaseUrl;
+/// env/db.env.json, bundled as an asset (so Android Studio, VS Code and `flutter run` all
+/// work without extra arguments): the database link and the ERP's Cloudinary upload preset.
+Future<Map<String, dynamic>> _env() async {
   try {
-    final json = jsonDecode(await rootBundle.loadString('env/db.env.json')) as Map<String, dynamic>;
-    return (json['DATABASE_URL'] as String?)?.trim() ?? '';
+    return jsonDecode(await rootBundle.loadString('env/db.env.json')) as Map<String, dynamic>;
   } catch (e) {
-    debugPrint('No database link in env/db.env.json: $e');
-    return '';
+    debugPrint('Could not read env/db.env.json: $e');
+    return const {};
   }
 }
 
-class BridgeOneApp extends StatelessWidget {
+/// The database link: a --dart-define DATABASE_URL if the build has one, otherwise the
+/// env file's. Empty when neither is there.
+String _databaseUrl(Map<String, dynamic> env) {
+  if (AppConfig.databaseUrl.isNotEmpty) return AppConfig.databaseUrl;
+  return (env['DATABASE_URL'] as String?)?.trim() ?? '';
+}
+
+class BridgeOneApp extends StatefulWidget {
   const BridgeOneApp({super.key, required this.auth});
   final AuthService auth;
 
   @override
+  State<BridgeOneApp> createState() => _BridgeOneAppState();
+}
+
+class _BridgeOneAppState extends State<BridgeOneApp> {
+  /// The splash's logo animation has run.
+  bool _splashDone = false;
+
+  @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Bridge One',
-      debugShowCheckedModeBanner: false,
-      theme: buildTheme(),
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(value: appOverlayStyle, child: child!),
-      home: ListenableBuilder(
+    final auth = widget.auth;
+    final settings = AppSettings.instance;
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, home) => MaterialApp(
+        title: 'Bridge One',
+        debugShowCheckedModeBanner: false,
+        theme: buildTheme(reduceMotion: settings.reduceMotion),
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(value: appOverlayStyle, child: settings.wrap(context, LockGate(lock: AppLock.instance, auth: auth, ready: _splashDone, child: child!))),
+        home: home,
+      ),
+      child: ListenableBuilder(
         listenable: auth,
         builder: (context, _) {
-          if (auth.restoring) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-          return auth.signedIn ? HomeScreen(auth: auth) : LoginScreen(auth: auth);
+          // The splash stays until its animation ends and the saved sign-in is checked.
+          final Widget page = !_splashDone || auth.restoring
+              ? SplashScreen(key: const ValueKey('splash'), onFinished: () => setState(() => _splashDone = true))
+              : auth.signedIn
+              ? HomeScreen(key: const ValueKey('home'), auth: auth)
+              : LoginScreen(key: const ValueKey('login'), auth: auth);
+          return AnimatedSwitcher(duration: const Duration(milliseconds: 450), child: page);
         },
       ),
     );

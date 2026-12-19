@@ -98,7 +98,7 @@ void main() {
       await api.apply(type: 'Field Work', from: DateTime.utc(2026, 12, 14), to: DateTime.utc(2026, 12, 15), startTime: '10:00', endTime: '16:30', location: ' Dinajpur ', reason: ' Market survey ');
       expect(db.apps.single['location'], 'Dinajpur');
       expect(db.apps.single['startTime'], '10:00');
-      expect(db.notes.map((n) => n['user']), ['sabbir', 'usuf']);
+      expect(db.notes.map((n) => n['user']), ['sabbir']);
       expect(db.notes.first['title'], 'Movement application to approve: Field Work');
       expect(db.notes.first['body'], 'Md. Rubel (50067): Field Work, 2026-12-14 to 2026-12-15, 10:00–16:30, Dinajpur.');
       expect(db.notes.first['link'], '/hrm/self-service/leave-movement?movement=mv0');

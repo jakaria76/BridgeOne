@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import 'leave_api.dart';
 import 'leave_screen.dart';
+import '../widgets/animated_logo.dart';
 
 /// "+ Leave": the leave type, dates, location and reason. Once a type and dates are chosen
 /// it shows what the ERP would charge (weekly offs and holidays are not counted) and
@@ -255,7 +256,7 @@ class _LeaveFormScreenState extends State<LeaveFormScreen> {
           child: FilledButton(
             key: const ValueKey('leave-apply'),
             onPressed: _sending || _checking || blocked ? null : _submit,
-            child: _sending ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Text('Apply'),
+            child: _sending ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white)) : const Text('Apply'),
           ),
         ),
       ),
@@ -314,7 +315,7 @@ class _PreviewCard extends StatelessWidget {
         decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
         child: checking
             ? const Row(children: [
-                SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 18, height: 18, child: LogoLoader()),
                 SizedBox(width: 12),
                 Text('Checking the days…', style: TextStyle(color: AppColors.inkMuted)),
               ])

@@ -45,7 +45,18 @@ dependencies:
   postgres: ^3.7.1
   pointycastle: ^4.0.0
   url_launcher: ^6.3.3
-
+  device_info_plus: ^13.3.0
+  android_id: ^1.0.0
+  path_provider: ^2.1.6
+  file_picker: ^13.6.2
+  share_plus: ^13.3.1
+  pdf: ^3.13.1
+  mobile_scanner: ^7.5.1
+  google_mlkit_text_recognition: ^1.0.3
+  printing: ^6.0.0
+  local_auth: ^3.0.4
+  flutter_local_notifications: ^23.2.0
+  timezone: ^0.11.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -71,6 +82,7 @@ flutter:
   # env/db.env.json: the database link (git ignores it; copy db.env.example.json to make one).
   assets:
     - env/
+    - assets/brand/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

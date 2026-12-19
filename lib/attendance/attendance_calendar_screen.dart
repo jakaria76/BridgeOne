@@ -5,6 +5,8 @@ import '../core/theme.dart';
 import 'attendance_month.dart';
 import 'attendance_widgets.dart';
 import 'field_day.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// HR › Attendance Calendar: the work calendar month by month, Monday first. Past
 /// days show how they went; days to come show what is planned (off day, holiday,
@@ -122,9 +124,10 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
       appBar: AppBar(title: const Text('Attendance calendar')),
       body: SafeArea(
         top: false,
-        child: RefreshIndicator(
+        child: LogoRefresh(
           onRefresh: () => _load(fresh: true),
           child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
               FadeIn(child: _calendar(data)),
@@ -182,7 +185,7 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
                 child: data == null && _loading
-                    ? const SizedBox(key: ValueKey('loading'), height: 300, child: Center(child: CircularProgressIndicator()))
+                    ? const SizedBox(key: ValueKey('loading'), height: 300, child: Center(child: LogoLoader()))
                     : AttendanceGrid(key: ValueKey(_month), month: _month, data: data, onTap: _showDay, mondayFirst: true),
               ),
             ),

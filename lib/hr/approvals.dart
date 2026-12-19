@@ -35,9 +35,11 @@ Future<Map<String, String>> waitingStages(Query q, String feature, List<String> 
 /// Logins who decide a new document of [feature] (`currentApproverIds` before anyone has
 /// acted): the first stage's approvers for the business unit (users, or employees with a
 /// login), only the first in turn when the stage is sequential, and the super approver.
+/// Without [withSuper] the super approver (the CEO) is left out until their own stage, unless
+/// the applicant is the only approver.
 /// The applicant is never asked to decide their own application. Empty when the stage
 /// names no one: in the ERP whoever holds the Approve permission decides then.
-Future<List<String>> firstApprovers(Query q, String feature, {required Object? businessUnitId, required String applicantUserId}) async {
+Future<List<String>> firstApprovers(Query q, String feature, {required Object? businessUnitId, required String applicantUserId, bool withSuper = true}) async {
   try {
     final rows = await q('''
       WITH p AS (SELECT * FROM approval_pipelines WHERE feature = @feature ORDER BY "updatedAt" DESC LIMIT 1),
@@ -53,7 +55,7 @@ Future<List<String>> firstApprovers(Query q, String feature, {required Object? b
       ..sort((a, b) => ((a['sort'] as int?) ?? 0).compareTo((b['sort'] as int?) ?? 0));
     if (approvers.isEmpty) return const [];
     final waiting = approvers.first['order'] == 'SEQUENTIAL' ? [approvers.first] : approvers;
-    final supers = rows.where((r) => r['role'] == 'super' && r['userId'] != null);
+    final supers = rows.where((r) => (withSuper || waiting.every((w) => w['userId'] == applicantUserId)) && r['role'] == 'super' && r['userId'] != null);
     return {for (final r in [...waiting, ...supers]) r['userId'] as String}.where((id) => id != applicantUserId).toList();
   } catch (e) {
     log('Could not find the $feature approvers: $e');

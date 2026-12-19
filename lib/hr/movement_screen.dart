@@ -5,6 +5,8 @@ import '../core/theme.dart';
 import 'leave_form_screen.dart' show HrLabel, HrPickField;
 import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate, leaveRange, leaveStatusColor;
 import 'movement_api.dart';
+import '../widgets/animated_logo.dart';
+import '../widgets/logo_refresh.dart';
 
 /// "14:30" → "2:30 PM".
 String clock12(String time) {
@@ -116,10 +118,10 @@ class _MovementApplicationScreenState extends State<MovementApplicationScreen> {
           : null,
       body: SafeArea(
         top: false,
-        child: RefreshIndicator(
+        child: LogoRefresh(
           onRefresh: _load,
           child: data == null && _loading
-              ? const Center(child: CircularProgressIndicator())
+              ? const Center(child: LogoLoader())
               : ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
@@ -190,7 +192,7 @@ class MovementCard extends StatelessWidget {
                     ),
                     if (m.canDelete && onDelete != null)
                       busy
-                          ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+                          ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: LogoLoader()))
                           : TextButton(
                               onPressed: onDelete,
                               style: TextButton.styleFrom(foregroundColor: AppColors.danger, minimumSize: const Size(44, 40)),
@@ -452,7 +454,7 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
           child: FilledButton.icon(
             key: const ValueKey('movement-apply'),
             onPressed: _sending ? null : _submit,
-            icon: _sending ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white)) : const Icon(Icons.send_rounded, size: 20),
+            icon: _sending ? const SizedBox(width: 20, height: 20, child: LogoLoader(color: Colors.white)) : const Icon(Icons.send_rounded, size: 20),
             label: const Text('Apply'),
           ),
         ),
