@@ -5,6 +5,7 @@ import '../core/cloudinary.dart';
 import '../core/database.dart';
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
+import 'rtm_access.dart';
 
 /// The status of an outlet on the Retail Order sheet for the day.
 enum SheetStatus { pending, ordered, noOrder }
@@ -109,6 +110,7 @@ class RetailOrderApi {
   /// The time now; tests fix it.
   final DateTime? now;
 
+  late final _access = RtmAccess(db, userId);
   late final _outlets = OutletApi(db, userId: userId, userName: userName, store: store);
 
   String get _by => userName.length > 150 ? userName.substring(0, 150) : userName;
@@ -130,7 +132,11 @@ class RetailOrderApi {
   }
 
   /// The employee's Base Points with their Routes and Markets.
-  Future<SalesAreas> areas() => _guard(() async {
+  Future<SalesAreas> areas() => areasFor(RtmPage.order);
+
+  /// The same for [page], for those who may view it.
+  Future<SalesAreas> areasFor(RtmPage page) => _guard(() async {
+        await _access.need(page, 'view');
         final q = db.query;
         final scope = await _outlets.areaScope(q, await _outlets.selfRecord(q));
         AreaNode node(Map<String, dynamic> n) => AreaNode(id: n['id'] as String, name: n['name'] as String, code: n['code'] as String, parentId: n['parentId'] as String?);
@@ -276,6 +282,7 @@ class RetailOrderApi {
   /// "No Order": the SR is at the outlet and it ordered nothing today (as the ERP's
   /// markNoOrder). Logged as the SR's visit to the outlet.
   Future<void> markNoOrder(String outletId, {required ({double lat, double lng, double accuracy}) at, String? reasonId, String reason = '', Uint8List? photo}) => _guard(() async {
+        await _access.need(RtmPage.order, 'create');
         final q = db.query;
         final self = await _outlets.selfRecord(q);
         if (self['isActive'] != true) throw OutletException('Your employment record is inactive. Contact HR.');
@@ -351,6 +358,7 @@ class RetailOrderApi {
 
   /// Undoes today's No Order so the outlet is Pending again.
   Future<void> clearNoOrder(String noOrderId) => _guard(() async {
+        await _access.need(RtmPage.order, 'create');
         final q = db.query;
         final self = await _outlets.selfRecord(q);
         final row = (await q('SELECT "outletId" FROM rtm_no_orders WHERE id = @id AND "businessUnitId" = @unit AND "orderDate" = @day', {'id': noOrderId, 'unit': self['businessUnitId'], 'day': today})).firstOrNull;

@@ -4,6 +4,7 @@ import '../core/database.dart';
 import 'order_api.dart';
 import 'outlet_api.dart';
 import 'retail_order_api.dart';
+import 'rtm_access.dart';
 
 /// The status tabs of Delivery › Order Wise: the order's status in the ERP
 /// (PENDING: nothing delivered, APPROVED: partly delivered, COMPLETED: all delivered).
@@ -106,6 +107,7 @@ class DeliveryApi {
   final String userName;
   final DateTime? now;
 
+  late final _access = RtmAccess(db, userId);
   late final _outlets = OutletApi(db, userId: userId, userName: userName);
   late final _retail = RetailOrderApi(db, userId: userId, userName: userName, now: now);
   late final _orders = OrderApi(db, userId: userId, userName: userName, now: now);
@@ -122,7 +124,7 @@ class DeliveryApi {
   }
 
   /// The employee's Base Points with their Routes and Markets.
-  Future<SalesAreas> areas() => _retail.areas();
+  Future<SalesAreas> areas() => _retail.areasFor(RtmPage.delivery);
 
   /// [nodeId] and the nodes below it that the employee may use (the ERP's areaUnder).
   Future<List<String>> _under(Query q, Map<String, dynamic> self, String nodeId) async {
@@ -356,6 +358,7 @@ class DeliveryApi {
 
   /// Deliver: delivers the quantities of [quantities] (line id → qty) of the order today.
   Future<String> deliver(String orderId, Map<String, double> quantities, {String remarks = ''}) => _guard(() async {
+    await _access.need(RtmPage.delivery, 'create');
     final self = await _mayDeliver(db.query, [orderId]);
     return db.inTransaction((t) => _deliverIn(t, self, orderId, quantities, remarks.trim()));
   });
@@ -363,6 +366,7 @@ class DeliveryApi {
   /// Clear Order: delivers everything open on each order today. Each order is its own delivery
   /// (and transaction), so one short of stock does not stop the rest.
   Future<ClearResult> clear(List<String> orderIds) => _guard(() async {
+    await _access.need(RtmPage.delivery, 'create');
     final ids = orderIds.toSet().toList();
     if (ids.isEmpty) throw OutletException('Tick the orders to deliver.');
     if (ids.length > 200) throw OutletException('Clear at most 200 orders at a time.');

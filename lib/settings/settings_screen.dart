@@ -262,7 +262,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ('default branch business unit change office', SettingsRow(icon: Icons.apartment_rounded, color: AppColors.teal, text: 'Default branch', value: _branch ?? '', onTap: () => _then(ChangeBranchScreen.open(context, auth)))),
               ('company profile logo address contact', SettingsRow(icon: Icons.domain_rounded, color: const Color(0xFF8B5CF6), text: 'Company profile', value: _company ?? '', onTap: () => _then(CompanyProfileScreen.open(context, auth)))),
               ('notifications alerts bell', SettingsRow(icon: Icons.notifications_rounded, color: AppColors.orange, text: 'Notifications', value: off == 0 ? 'All on' : '$off off', onTap: () => _then(NotificationSettingsScreen.open(context, auth)))),
-              ('attendance reminders alarm check in check out time', SettingsRow(icon: Icons.alarm_rounded, color: green, text: 'Attendance reminders', value: reminders.isEmpty ? 'Off' : reminders, onTap: () => _then(ReminderSettingsScreen.open(context)))),
+              ('attendance reminders alarm day in day out check in check out time', SettingsRow(icon: Icons.alarm_rounded, color: green, text: 'Attendance reminders', value: reminders.isEmpty ? 'Off' : reminders, onTap: () => _then(ReminderSettingsScreen.open(context)))),
             ]),
             ('SECURITY', [
               ('app lock pin fingerprint face biometric', SettingsRow(icon: Icons.lock_person_rounded, color: indigo, text: 'App lock', caption: 'PIN, fingerprint or face', value: AppLock.instance.enabled ? 'On' : 'Off', onTap: () => _then(AppLockSettingsScreen.open(context)))),
@@ -270,7 +270,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ('sign-in activity login history', SettingsRow(icon: Icons.history_rounded, color: green, text: 'Sign-in activity', caption: 'When and where your login was used', onTap: () => SignInActivityScreen.open(context, auth))),
               ('active sessions sign out website other devices', SettingsRow(icon: Icons.devices_rounded, color: sky, text: 'Active sessions', caption: 'Sign out of the ERP website from here', onTap: _opening ? null : _sessions, trailing: _opening ? const SizedBox(width: 24, height: 24, child: LogoLoader()) : null)),
               ('change password', SettingsRow(icon: Icons.lock_rounded, color: indigo, text: 'Change password', onTap: () => ChangePasswordScreen.open(context, auth))),
-              ('location & device phone register attendance', SettingsRow(icon: Icons.phone_android_rounded, color: green, text: 'Location & device', caption: 'The phone and places you check in from', onTap: () => RegistrationScreen.open(context, auth))),
+              ('location & device phone register attendance', SettingsRow(icon: Icons.phone_android_rounded, color: green, text: 'Location & device', caption: 'The phone and places you give Day In from', onTap: () => RegistrationScreen.open(context, auth))),
               ('phone permissions location camera photos', SettingsRow(icon: Icons.admin_panel_settings_rounded, color: sky, text: 'Phone permissions', caption: 'Location, camera and photos', onTap: _permissions)),
               if (auth.expiresAt != null) ('signed in until session', SettingsRow(icon: Icons.timer_rounded, color: slate, text: 'Signed in until', value: _time(auth.expiresAt!))),
             ]),

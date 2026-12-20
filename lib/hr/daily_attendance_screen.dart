@@ -228,7 +228,7 @@ class AttendanceDayCard extends StatelessWidget {
     } else if (!p.fromApp) {
       place = value('${p.device} (device)');
     } else if (p.latitude == null || p.longitude == null) {
-      place = value('Checked in from the app', muted: true);
+      place = value('Given from the app', muted: true);
     } else {
       final coords = '${p.latitude!.toStringAsFixed(5)}, ${p.longitude!.toStringAsFixed(5)}';
       place = FutureBuilder<String?>(

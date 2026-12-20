@@ -44,6 +44,7 @@ class OutletDb extends FakeDb {
 
   @override
   Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    if (sql.contains('SELECT "isMaster" FROM users')) return [{'isMaster': true}];
     queries.add(sql);
     if (sql.contains('FROM employees e JOIN offices o')) {
       return [

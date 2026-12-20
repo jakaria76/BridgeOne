@@ -33,6 +33,7 @@ class DetailsDb extends Database {
 
   @override
   Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    if (sql.contains('SELECT "isMaster" FROM users')) return [{'isMaster': true}];
     if (sql.contains('FROM employees e JOIN offices o')) {
       return [{'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Abdul Momin', 'designation': 'SR', 'isActive': true, 'officeId': 'o1', 'businessUnitId': 'bu1'}];
     }

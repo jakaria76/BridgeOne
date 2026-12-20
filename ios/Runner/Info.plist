@@ -73,11 +73,11 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Bridge One records where you check in and check out for attendance.</string>
+	<string>Bridge One records where you give Day In and Day Out for attendance.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Bridge One uses Face ID to unlock the app when you turn it on in App lock.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Bridge One takes a selfie when your company asks for one at check in or check out.</string>
+	<string>Bridge One takes a selfie when your company asks for one at Day In or Day Out.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Bridge One can attach a picture you choose.</string>
 	<key>NSAppTransportSecurity</key>

@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../inventory/inventory_report_screen.dart';
 import '../sales/quotation_screen.dart' show QuotationHeader;
 import '../sales/report_screen.dart';
+import 'erp_menu.dart' show seesAny;
 
 /// Reports › All Reports: the modules whose reports the app has.
 class AllReportsScreen extends StatelessWidget {
@@ -28,8 +29,8 @@ class AllReportsScreen extends StatelessWidget {
                   child: ListView(
                     padding: EdgeInsets.fromLTRB(12, 10, 12, 24 + MediaQuery.paddingOf(context).bottom),
                     children: [
-                      _module('Sales', Icons.trending_up_rounded, () => SalesReportListScreen.open(context, auth)),
-                      _module('Inventory', Icons.archive_rounded, () => InventoryReportListScreen.open(context, auth)),
+                      if (seesAny(auth.user?.opens, const ['/sales/reports'])) _module('Sales', Icons.trending_up_rounded, () => SalesReportListScreen.open(context, auth)),
+                      if (seesAny(auth.user?.opens, const ['/inventory/inventory-reports'])) _module('Inventory', Icons.archive_rounded, () => InventoryReportListScreen.open(context, auth)),
                     ],
                   ),
                 ),

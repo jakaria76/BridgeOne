@@ -4,12 +4,15 @@ import '../core/theme.dart';
 
 /// A page of a module, as the sidebar lists it.
 class ErpPage {
-  const ErpPage(this.title, this.icon, [this.about]);
+  const ErpPage(this.title, this.icon, [this.about, this.access]);
   final String title;
   final IconData icon;
 
   /// What the page does, shown while it is not in the app yet.
   final String? about;
+
+  /// The ERP pages whose View opens it (any of them); null: open to every login.
+  final List<String>? access;
 }
 
 /// A module in the sidebar, with its pages in order.
@@ -22,65 +25,65 @@ class ErpModule {
 }
 
 const erpPurchase = ErpModule('Purchase', Icons.shopping_cart_rounded, AppColors.violet, [
-  ErpPage('Purchase Requisition', Icons.assignment_outlined, 'Request items to buy, for approval.'),
-  ErpPage('Purchase Order', Icons.receipt_long_outlined, 'Orders placed with suppliers.'),
-  ErpPage('Purchase Receive', Icons.move_to_inbox_outlined, 'Goods received against purchase orders.'),
-  ErpPage('Purchase Return', Icons.assignment_return_outlined, 'Goods sent back to suppliers.'),
-  ErpPage('Purchase Payment', Icons.payments_outlined, 'Payments made to suppliers.'),
+  ErpPage('Purchase Requisition', Icons.assignment_outlined, 'Request items to buy, for approval.', ['/purchase/requisitions']),
+  ErpPage('Purchase Order', Icons.receipt_long_outlined, 'Orders placed with suppliers.', ['/purchase/orders']),
+  ErpPage('Purchase Receive', Icons.move_to_inbox_outlined, 'Goods received against purchase orders.', ['/purchase/receive']),
+  ErpPage('Purchase Return', Icons.assignment_return_outlined, 'Goods sent back to suppliers.', ['/purchase/returns']),
+  ErpPage('Purchase Payment', Icons.payments_outlined, 'Payments made to suppliers.', ['/purchase/supplier-payments']),
 ]);
 
 const erpSales = ErpModule('Sales', Icons.bar_chart_rounded, AppColors.accent, [
-  ErpPage('Sales Dashboard', Icons.dashboard_outlined, 'Sales, collections and dues at a glance.'),
-  ErpPage('Sales Quotation', Icons.request_quote_outlined, 'Price offers sent to customers.'),
-  ErpPage('Sales Order', Icons.receipt_long_outlined, 'Orders from customers.'),
-  ErpPage('Sales Delivery', Icons.local_shipping_outlined, 'Goods delivered against sales orders.'),
-  ErpPage('Sales Return', Icons.assignment_return_outlined, 'Goods returned by customers.'),
-  ErpPage('Sales Collection', Icons.payments_outlined, 'Money collected from customers against their dues.'),
-  ErpPage('Advance Collection', Icons.savings_outlined, 'Money taken from customers in advance.'),
-  ErpPage('Sales Target', Icons.flag_outlined, 'Sales targets and how much is achieved.'),
-  ErpPage('Product Gallery', Icons.photo_library_outlined, 'Products with their pictures and prices.'),
-  ErpPage('Item List', Icons.list_alt_rounded, 'Items you can sell.'),
-  ErpPage('Sales Report', Icons.summarize_outlined, 'Sales reports.'),
-  ErpPage('Sales Analytics', Icons.insights_outlined, 'Sales trends by customer, item and period.'),
+  ErpPage('Sales Dashboard', Icons.dashboard_outlined, 'Sales, collections and dues at a glance.', ['/sales/dashboard']),
+  ErpPage('Sales Quotation', Icons.request_quote_outlined, 'Price offers sent to customers.', ['/sales/quotations']),
+  ErpPage('Sales Order', Icons.receipt_long_outlined, 'Orders from customers.', ['/sales/orders']),
+  ErpPage('Sales Delivery', Icons.local_shipping_outlined, 'Goods delivered against sales orders.', ['/sales/deliveries']),
+  ErpPage('Sales Return', Icons.assignment_return_outlined, 'Goods returned by customers.', ['/sales/returns']),
+  ErpPage('Sales Collection', Icons.payments_outlined, 'Money collected from customers against their dues.', ['/sales/collections']),
+  ErpPage('Advance Collection', Icons.savings_outlined, 'Money taken from customers in advance.', ['/sales/collections']),
+  ErpPage('Sales Target', Icons.flag_outlined, 'Sales targets and how much is achieved.', ['/sales/targets']),
+  ErpPage('Product Gallery', Icons.photo_library_outlined, 'Products with their pictures and prices.', ['/sales/orders']),
+  ErpPage('Item List', Icons.list_alt_rounded, 'Items you can sell.', ['/configuration/entity-master-data/item-profile']),
+  ErpPage('Sales Report', Icons.summarize_outlined, 'Sales reports.', ['/sales/reports']),
+  ErpPage('Sales Analytics', Icons.insights_outlined, 'Sales trends by customer, item and period.', ['/sales/reports']),
 ]);
 
 const erpAccount = ErpModule('Account', Icons.account_balance_rounded, Color(0xFFF59E0B), [
-  ErpPage('Accounts Dashboard', Icons.dashboard_outlined, 'Cash, bank, receivables and payables at a glance.'),
-  ErpPage('Daily Summary Report', Icons.today_outlined, "The day's sales, collections, expenses and balances."),
+  ErpPage('Accounts Dashboard', Icons.dashboard_outlined, 'Cash, bank, receivables and payables at a glance.', ['/accounts']),
+  ErpPage('Daily Summary Report', Icons.today_outlined, "The day's sales, collections, expenses and balances.", ['/accounts/other-reports']),
   ErpPage('Expense & Advance', Icons.receipt_outlined, 'Expenses and advances.'),
-  ErpPage('Customer Due', Icons.person_search_outlined, 'What each customer owes.'),
-  ErpPage('Sales Ageing', Icons.hourglass_bottom_rounded, 'Customer dues by how long they are outstanding.'),
+  ErpPage('Customer Due', Icons.person_search_outlined, 'What each customer owes.', ['/sales/reports']),
+  ErpPage('Sales Ageing', Icons.hourglass_bottom_rounded, 'Customer dues by how long they are outstanding.', ['/sales/reports']),
 ]);
 
 const erpInventory = ErpModule('Inventory', Icons.view_in_ar_rounded, AppColors.success, [
-  ErpPage('Inventory Dashboard', Icons.dashboard_outlined, 'Stock levels and movements at a glance.'),
-  ErpPage('Inventory Report', Icons.summarize_outlined, 'Stock and movement reports.'),
-  ErpPage('Purchase Receive', Icons.move_to_inbox_outlined, 'Goods received against purchase orders.'),
-  ErpPage('Item Master', Icons.category_outlined, 'Items with their units, categories and prices.'),
-  ErpPage('Transfer Request', Icons.outbox_outlined, 'Request stock from another warehouse.'),
-  ErpPage('Transfer', Icons.swap_horiz_rounded, 'Stock moved between warehouses.'),
-  ErpPage('Store Requisition', Icons.assignment_outlined, 'Request items from the store.'),
-  ErpPage('Store Issue', Icons.unarchive_outlined, 'Items issued from the store.'),
-  ErpPage('Gate In Out', Icons.door_sliding_outlined, 'Goods passing the gate.'),
-  ErpPage('Stock Adjustment', Icons.tune_rounded, 'Stock corrected after counts, damage or expiry.'),
-  ErpPage('Transfer Report', Icons.description_outlined, 'Transfers between warehouses.'),
+  ErpPage('Inventory Dashboard', Icons.dashboard_outlined, 'Stock levels and movements at a glance.', ['/inventory']),
+  ErpPage('Inventory Report', Icons.summarize_outlined, 'Stock and movement reports.', ['/inventory/inventory-reports']),
+  ErpPage('Purchase Receive', Icons.move_to_inbox_outlined, 'Goods received against purchase orders.', ['/purchase/receive']),
+  ErpPage('Item Master', Icons.category_outlined, 'Items with their units, categories and prices.', ['/configuration/entity-master-data/item-profile']),
+  ErpPage('Transfer Request', Icons.outbox_outlined, 'Request stock from another warehouse.', ['/inventory/transfer-request']),
+  ErpPage('Transfer', Icons.swap_horiz_rounded, 'Stock moved between warehouses.', ['/inventory/transfer']),
+  ErpPage('Store Requisition', Icons.assignment_outlined, 'Request items from the store.', ['/inventory/store-requisition']),
+  ErpPage('Store Issue', Icons.unarchive_outlined, 'Items issued from the store.', ['/inventory/store-issue']),
+  ErpPage('Gate In Out', Icons.door_sliding_outlined, 'Goods passing the gate.', ['/inventory/gate-in-out']),
+  ErpPage('Stock Adjustment', Icons.tune_rounded, 'Stock corrected after counts, damage or expiry.', ['/inventory/stock-adjustment']),
+  ErpPage('Transfer Report', Icons.description_outlined, 'Transfers between warehouses.', ['/inventory/transfer-report']),
 ]);
 
 const erpConfiguration = ErpModule('Configuration', Icons.settings_rounded, Color(0xFF64748B), [
-  ErpPage('Team Access', Icons.admin_panel_settings_outlined, 'Who in your team can use which pages.'),
-  ErpPage('Customer Profile', Icons.people_outline_rounded, 'Customers with their contacts and addresses.'),
+  ErpPage('Team Access', Icons.admin_panel_settings_outlined, 'Who in your team can use which pages.', ['/configuration/security/permission-group']),
+  ErpPage('Customer Profile', Icons.people_outline_rounded, 'Customers with their contacts and addresses.', ['/configuration/entity-master-data/customer-profile']),
 ]);
 
 const erpRtm = ErpModule('Route to Market', Icons.local_shipping_rounded, Color(0xFFDB2777), [
-  ErpPage('RTM Dashboard', Icons.dashboard_outlined, "Today's route, outlets, visits, orders, deliveries and collections."),
-  ErpPage('Retail Order', Icons.shopping_cart_outlined),
-  ErpPage('Retail Collection', Icons.payments_outlined),
-  ErpPage('Retail Delivery', Icons.local_shipping_outlined),
-  ErpPage('Outlet Setup', Icons.storefront_outlined),
+  ErpPage('RTM Dashboard', Icons.dashboard_outlined, "Today's route, outlets, visits, orders, deliveries and collections.", ['/rtm/dashboard']),
+  ErpPage('Retail Order', Icons.shopping_cart_outlined, null, ['/rtm/retail-order']),
+  ErpPage('Retail Collection', Icons.payments_outlined, null, ['/rtm/collection']),
+  ErpPage('Retail Delivery', Icons.local_shipping_outlined, null, ['/rtm/delivery']),
+  ErpPage('Outlet Setup', Icons.storefront_outlined, null, ['/rtm/outlet-setup']),
 ]);
 
 const erpReports = ErpModule('Reports', Icons.insert_chart_rounded, Color(0xFFA855F7), [
-  ErpPage('All Reports', Icons.summarize_outlined, 'Every report of every module in one place.'),
+  ErpPage('All Reports', Icons.summarize_outlined, 'Every report of every module in one place.', ['/sales/reports', '/inventory/inventory-reports']),
 ]);
 
 const erpApprovals = ErpModule('Approvals', Icons.check_rounded, AppColors.teal, [
@@ -92,13 +95,13 @@ const erpHr = ErpModule('HR', Icons.person_rounded, Color(0xFF6366F1), [
   ErpPage('Attendance', Icons.event_available_outlined, 'Your attendance, day by day.'),
   ErpPage('Daily Attendance', Icons.fact_check_outlined, "Your team's attendance for a day."),
   ErpPage('Attendance Calendar', Icons.calendar_month_outlined, 'Your month of attendance, leave and holidays.'),
-  ErpPage('Remote Attendance', Icons.share_location_outlined, 'Check in and out with your location.'),
+  ErpPage('Remote Attendance', Icons.share_location_outlined, 'Day In and Day Out with your location.'),
   ErpPage('Leave Application', Icons.beach_access_outlined, 'Apply for leave and follow it.'),
   ErpPage('Movement Application', Icons.directions_walk_rounded, 'Ask to leave the office during work.'),
   ErpPage('Employee Directory', Icons.contacts_outlined, 'Your colleagues and how to reach them.'),
   ErpPage('Visit Tracker', Icons.storefront_outlined, 'Your visits in the field.'),
   ErpPage('Notice Board', Icons.campaign_outlined, 'Notices from HR.'),
-  ErpPage('Location & Device', Icons.devices_outlined, 'The phone and places you check in from.'),
+  ErpPage('Location & Device', Icons.devices_outlined, 'The phone and places you give Day In from.'),
   ErpPage('HR & Payroll', Icons.payments_outlined, 'Your payslips and HR records.'),
   ErpPage('My Profile', Icons.person_outline, 'Your profile.'),
   ErpPage('Holidays & Policy', Icons.policy_outlined, 'Holidays and HR policies.'),
@@ -106,6 +109,27 @@ const erpHr = ErpModule('HR', Icons.person_rounded, Color(0xFF6366F1), [
 
 /// Every module, in menu order.
 const erpModules = [erpPurchase, erpSales, erpAccount, erpInventory, erpHr, erpConfiguration, erpRtm, erpApprovals, erpReports];
+
+/// Every ERP page the menu asks about.
+final menuAccess = <String>{for (final m in erpModules) for (final p in m.pages) ...?p.access};
+
+/// Whether a login that may open [opens] (null: everything, or not known yet) sees what [access] opens.
+bool seesAny(Set<String>? opens, List<String>? access) => opens == null || access == null || access.any(opens.contains);
+
+/// The menu of a login that may open [opens]: each module with its pages, without the empty ones.
+List<(ErpModule, List<ErpPage>)> menuFor(Set<String>? opens) => [
+      for (final m in erpModules)
+        if ([for (final p in m.pages) if (seesAny(opens, p.access)) p] case final pages when pages.isNotEmpty) (m, pages),
+    ];
+
+/// The pages of [module] such a login sees.
+List<ErpPage> pagesFor(ErpModule module, Set<String>? opens) => [for (final p in module.pages) if (seesAny(opens, p.access)) p];
+
+/// [pins] without the pages such a login may not open.
+List<String> pinsFor(List<String> pins, Set<String>? opens) => [
+      for (final key in pins)
+        if (findPin(key) case (_, final p) when seesAny(opens, p.access)) key,
+    ];
 
 /// How a pinned page is saved: "Module|Page".
 String pinKey(ErpModule module, ErpPage page) => '${module.title}|${page.title}';

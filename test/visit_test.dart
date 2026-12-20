@@ -73,8 +73,8 @@ void main() {
   test('a visit is logged between check in and check out only', () async {
     Future<String?> blocked(VisitDb db) async => (await VisitApi(db, userId: 'u1', userName: 'Rubel', device: () async => phone, now: now).overview()).blocked;
     expect(await blocked(VisitDb()), isNull);
-    expect(await blocked(VisitDb(checkedIn: false)), startsWith('Check in first'));
-    expect(await blocked(VisitDb(checkedOut: true)), startsWith('You have checked out'));
+    expect(await blocked(VisitDb(checkedIn: false)), startsWith('Give Day In first'));
+    expect(await blocked(VisitDb(checkedOut: true)), startsWith('You have given Day Out'));
 
     final db = VisitDb(checkedIn: false);
     await expectLater(
@@ -150,7 +150,7 @@ void main() {
       ..expiresAt = DateTime.now().add(const Duration(hours: 12));
     await tester.pumpWidget(MaterialApp(home: VisitTrackerScreen(auth: auth, now: now, locator: () async => (lat: 26.01, lng: 88.4, accuracy: 9.0))));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Check in first'), findsOneWidget);
+    expect(find.textContaining('Give Day In first'), findsOneWidget);
     await tester.tap(find.text('Visit'));
     await tester.pumpAndSettle();
     expect(find.text('Create Visit'), findsNothing);

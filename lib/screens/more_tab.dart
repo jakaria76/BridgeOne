@@ -2,7 +2,8 @@ part of 'home_screen.dart';
 
 /// More in the bottom bar: search every page, the pinned pages, and every module.
 class _MoreTab extends StatefulWidget {
-  const _MoreTab({required this.pins, required this.onPage, required this.onModule, required this.onTogglePin, required this.onEditPins, required this.onSettings, required this.onSignOut, required this.onRefresh});
+  const _MoreTab({required this.opens, required this.pins, required this.onPage, required this.onModule, required this.onTogglePin, required this.onEditPins, required this.onSettings, required this.onSignOut, required this.onRefresh});
+  final Set<String>? opens;
   final List<String> pins;
   final void Function(ErpModule module, ErpPage page) onPage;
   final ValueChanged<ErpModule> onModule;
@@ -20,7 +21,7 @@ class _MoreTabState extends State<_MoreTab> {
   final _search = TextEditingController();
   String _query = '';
 
-  static final int _pageCount = erpModules.fold(0, (sum, m) => sum + m.pages.length);
+  List<(ErpModule, List<ErpPage>)> get _menu => menuFor(widget.opens);
 
   @override
   void dispose() {
@@ -32,8 +33,8 @@ class _MoreTabState extends State<_MoreTab> {
   List<(ErpModule, ErpPage)> get _results {
     final words = _query.toLowerCase().split(' ').where((w) => w.isNotEmpty).toList();
     return [
-      for (final m in erpModules)
-        for (final p in m.pages)
+      for (final (m, pages) in _menu)
+        for (final p in pages)
           if (words.every((w) => '${p.title} ${m.title}'.toLowerCase().contains(w))) (m, p),
     ];
   }
@@ -85,7 +86,7 @@ class _MoreTabState extends State<_MoreTab> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
                 children: [
-                  _SearchBox(controller: _search, hint: 'Search $_pageCount functions across ${erpModules.length} modules', onChanged: (q) => setState(() => _query = q)),
+                  _SearchBox(controller: _search, hint: 'Search ${_menu.fold(0, (sum, m) => sum + m.$2.length)} functions across ${_menu.length} modules', onChanged: (q) => setState(() => _query = q)),
                   const SizedBox(height: 18),
                   if (searching) ..._searchResults() else ..._overview(),
                 ],
@@ -131,8 +132,8 @@ class _MoreTabState extends State<_MoreTab> {
     const SizedBox(height: 8),
     const Text('These open from the Home screen. Long-press any function to pin it.', style: TextStyle(fontSize: 13.5, color: AppColors.inkMuted)),
     const SizedBox(height: 20),
-    _Label('All modules  ·  ${erpModules.length}'),
-    for (final m in erpModules) ...[_ListCard(title: m.title, icon: m.icon, color: m.color, onTap: () => widget.onModule(m)), const SizedBox(height: 10)],
+    _Label('All modules  ·  ${_menu.length}'),
+    for (final (m, _) in _menu) ...[_ListCard(title: m.title, icon: m.icon, color: m.color, onTap: () => widget.onModule(m)), const SizedBox(height: 10)],
     const SizedBox(height: 14),
     _SignOutButton(onTap: widget.onSignOut),
   ];

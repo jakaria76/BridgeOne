@@ -10,6 +10,8 @@ import '../core/database.dart';
 import '../core/device.dart';
 import '../core/device_rules.dart';
 import '../core/password.dart';
+import '../sales/sales_access.dart';
+import '../screens/erp_menu.dart' show menuAccess;
 
 /// A sign-in that did not succeed, with the message to show.
 class AuthException implements Exception {
@@ -21,7 +23,7 @@ class AuthException implements Exception {
 
 /// The signed-in ERP user (read from the database).
 class AppUser {
-  AppUser({required this.id, required this.name, required this.phone, required this.role, required this.initials, this.employeeCode, this.employeeName, this.designation, this.office, this.officeAddress, this.businessUnit, this.company});
+  AppUser({required this.id, required this.name, required this.phone, required this.role, required this.initials, this.employeeCode, this.employeeName, this.designation, this.office, this.officeAddress, this.businessUnit, this.company, this.opens});
 
   factory AppUser.fromJson(Map<String, dynamic> json) {
     final employee = json['employee'] as Map<String, dynamic>?;
@@ -38,6 +40,7 @@ class AppUser {
       officeAddress: employee?['officeAddress'] as String?,
       businessUnit: employee?['businessUnit'] as String?,
       company: employee?['company'] as String?,
+      opens: (json['opens'] as List?)?.cast<String>().toSet(),
     );
   }
 
@@ -57,6 +60,7 @@ class AppUser {
             'businessUnit': businessUnit,
             'company': company,
           },
+        if (opens != null) 'opens': [...opens!],
       };
 
   final String id;
@@ -71,6 +75,10 @@ class AppUser {
   final String? officeAddress;
   final String? businessUnit;
   final String? company;
+
+  /// The ERP pages of the menu this login may open; null: all of them (the master), or a login
+  /// saved before the app kept this. Only the menu goes by it: each page checks again itself.
+  final Set<String>? opens;
 }
 
 /// Login state, as on Facebook: sign in once and the app opens signed in, even offline,
@@ -279,8 +287,15 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
           'businessUnit': r['businessUnit'],
           'company': r['company'],
         },
+      if (r['isMaster'] != true) 'opens': await _opens(id),
     });
   }
+
+  /// The menu's pages this login may view; Team Access opens with Manage too.
+  Future<List<String>> _opens(String id) async => [
+        for (final MapEntry(key: page, value: actions) in (await SalesAccess(db, userId: id).actionsOn(menuAccess)).entries)
+          if (actions.contains('view') || (page == '/configuration/security/permission-group' && actions.contains('manage'))) page,
+      ];
 
   /// A row in the ERP's audit log (Configuration → System Logs), as the ERP's own login writes.
   /// Never fails the sign-in.

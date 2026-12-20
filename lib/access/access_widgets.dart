@@ -9,6 +9,7 @@ import '../settings/settings_widgets.dart';
 import '../widgets/animated_logo.dart';
 import 'access_api.dart';
 import 'access_pages.dart';
+import 'app_pages.dart';
 
 /// Loads something when the page opens and after each change: loader, problem with Retry, or [builder].
 mixin AccessLoader<T extends StatefulWidget, D> on State<T> {
@@ -190,10 +191,10 @@ class _AccessMatrixState extends State<AccessMatrix> {
         _show = show;
         _only = switch (show) {
           'Given' => {for (final MapEntry(:key, :value) in widget.grants.entries) if (value.isNotEmpty) key},
-          'Changed' => {for (final m in accessModules) for (final p in m.pages) if (_changed(p.key)) p.key},
+          'Changed' => {for (final m in appModules) for (final p in m.pages) if (_changed(p.key)) p.key},
           _ => null,
         };
-        if (show == 'Changed') _open.addAll([for (final m in accessModules) if (m.pages.any((p) => _only!.contains(p.key))) m.id]);
+        if (show == 'Changed') _open.addAll([for (final m in appModules) if (m.pages.any((p) => _only!.contains(p.key))) m.id]);
       });
 
   @override
@@ -202,14 +203,17 @@ class _AccessMatrixState extends State<AccessMatrix> {
     super.dispose();
   }
 
+  /// How many given pages of [m] are only on the website, so not listed here.
+  int _onWebsite(AccessModule m) => websitePages[m.id]!.where((k) => widget.grants[k]?.isNotEmpty ?? false).length;
+
   bool _on(String page, String action) => widget.grants[page]?.contains(action) ?? false;
 
   @override
   Widget build(BuildContext context) {
     final found = {
-      for (final m in [...accessModules]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase())))
+      for (final m in [...appModules]..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase())))
         m: [for (final p in m.pages) if ((_only?.contains(p.key) ?? true) && (_term.isEmpty || '${m.label}\n${p.label}'.toLowerCase().contains(_term))) p],
-    }..removeWhere((_, pages) => pages.isEmpty);
+    }..removeWhere((m, pages) => pages.isEmpty && !(_show == 'Given' && _term.isEmpty && _onWebsite(m) > 0));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextField(
         key: const Key('matrix-search'),
@@ -263,7 +267,7 @@ class _AccessMatrixState extends State<AccessMatrix> {
         ),
       ),
       if (open) ...[
-        if (widget.enabled)
+        if (widget.enabled && pages.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Wrap(alignment: WrapAlignment.spaceEvenly, children: [
@@ -283,6 +287,11 @@ class _AccessMatrixState extends State<AccessMatrix> {
               const SizedBox(height: 6),
               Wrap(spacing: 7, children: [for (final a in accessActions.entries) _chip(p, a.key, a.value)]),
             ]),
+          ),
+        if (_onWebsite(m) case final n when n > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+            child: Text('$n more ${n == 1 ? 'page' : 'pages'} given that ${n == 1 ? 'is' : 'are'} only on the website. Change ${n == 1 ? 'it' : 'them'} in the ERP.', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
           ),
       ],
     ]);

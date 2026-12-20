@@ -207,9 +207,9 @@ class AttendanceDayCard extends StatelessWidget {
             decoration: BoxDecoration(color: AppColors.control, borderRadius: BorderRadius.circular(12)),
             child: IntrinsicHeight(
               child: Row(children: [
-                _Figure(label: 'Check in', value: day.checkIn == null ? '--:--' : _clock12(day.checkIn!), sub: day.lateMin == null ? null : '${day.lateMin} min late', subColor: AppColors.warning),
+                _Figure(label: 'Day In', value: day.checkIn == null ? '--:--' : _clock12(day.checkIn!), sub: day.lateMin == null ? null : '${day.lateMin} min late', subColor: AppColors.warning),
                 const VerticalDivider(width: 1, thickness: 1, color: AppColors.line),
-                _Figure(label: 'Check out', value: day.checkOut == null ? '--:--' : _clock12(day.checkOut!)),
+                _Figure(label: 'Day Out', value: day.checkOut == null ? '--:--' : _clock12(day.checkOut!)),
                 const VerticalDivider(width: 1, thickness: 1, color: AppColors.line),
                 _Figure(label: 'Worked', value: day.workMin == null ? 'N/A' : _hours(day.workMin!)),
               ]),
@@ -220,7 +220,7 @@ class AttendanceDayCard extends StatelessWidget {
             const SizedBox(height: 8),
             Wrap(spacing: 6, runSpacing: 6, children: [
               if (day.note != null) _Tag(text: day.note!, color: color),
-              for (final f in day.flags) _Tag(text: f, color: f == 'Out of area' || f == 'No check-out' ? AppColors.danger : AppColors.inkMuted),
+              for (final f in day.flags) _Tag(text: f, color: f == 'Out of area' || f == 'No Day Out' ? AppColors.danger : AppColors.inkMuted),
             ]),
           ],
         ],

@@ -171,17 +171,25 @@ class SalesAccess {
 
   /// The actions (view, create, edit, delete, approve, …) the login has on [page]: Permission
   /// Groups first, then its overrides, where a Deny wins. A full-access group gives every action.
-  Future<Set<String>> _grants(String page) async {
-    const all = {'create', 'edit', 'view', 'delete', 'approve', 'export', 'import', 'assign', 'manage'};
-    final key = _page(page);
-    final allowed = <String>{};
-    for (final g in await q(
+  Future<Set<String>> _grants(String page) async => (await actionsOn([page]))[page]!;
+
+  /// The same for several [pages] at once, in two queries.
+  Future<Map<String, Set<String>>> actionsOn(Iterable<String> pages) async {
+    final groups = await q(
       '''
       SELECT g."fullAccess", e."activityKey", e."canCreate", e."canEdit", e."canView", e."canDelete", e."canApprove", e."canExport", e."canImport", e."canAssign", e."canManage"
         FROM user_permission_groups ug JOIN permission_groups g ON g.id = ug."groupId" LEFT JOIN permission_group_entries e ON e."groupId" = g.id
        WHERE ug."userId" = @id AND g.status::text = 'ACTIVE' ''',
       {'id': userId},
-    )) {
+    );
+    final overrides = await q('SELECT "activityKey", action, effect::text AS effect FROM user_permission_overrides WHERE "userId" = @id', {'id': userId});
+    return {for (final p in pages) p: _actionsOf(_page(p), groups, overrides)};
+  }
+
+  static Set<String> _actionsOf(String? key, List<Map<String, dynamic>> groups, List<Map<String, dynamic>> overrides) {
+    const all = {'create', 'edit', 'view', 'delete', 'approve', 'export', 'import', 'assign', 'manage'};
+    final allowed = <String>{};
+    for (final g in groups) {
       if (g['fullAccess'] == true) {
         allowed.addAll(all);
         continue;
@@ -192,7 +200,7 @@ class SalesAccess {
       }
     }
     final denied = <String>{};
-    for (final o in await q('SELECT "activityKey", action, effect::text AS effect FROM user_permission_overrides WHERE "userId" = @id', {'id': userId})) {
+    for (final o in overrides) {
       if (_page(o['activityKey'] as String?) != key) continue;
       final action = o['action'] as String;
       if (o['effect'] == 'DENY') denied.add(action);

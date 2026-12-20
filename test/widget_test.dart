@@ -234,11 +234,11 @@ void main() {
     // + dims the screen and offers Check In above a close button.
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
-    expect(find.text('Check In'), findsWidgets);
+    expect(find.text('Day In'), findsWidgets);
     expect(tester.getRect(find.byIcon(Icons.close_rounded)).bottom, lessThan(screen - 48));
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pumpAndSettle();
-    expect(find.text('Check In'), findsNothing);
+    expect(find.text('Day In'), findsNothing);
   });
 
   testWidgets('attendance shows today from the database and the next punch', (tester) async {
@@ -249,13 +249,13 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('In since'), findsOneWidget);
-    expect(find.text('Check Out'), findsOneWidget); // checked in, so the next punch is Check Out
-    expect(find.text('Within 200 m of the check-in point'), findsOneWidget);
+    expect(find.text('Day Out'), findsOneWidget); // checked in, so the next punch is Day Out
+    expect(find.text('Within 200 m of the Day In point'), findsOneWidget);
     expect(find.text('Selfie needed'), findsOneWidget);
     // No GPS in tests: the button waits for a location.
-    expect(tester.widget<FilledButton>(find.ancestor(of: find.text('Check Out'), matching: find.byType(FilledButton))).onPressed, isNull);
+    expect(tester.widget<FilledButton>(find.ancestor(of: find.text('Day Out'), matching: find.byType(FilledButton))).onPressed, isNull);
     await tester.scrollUntilVisible(find.text('120 m from the place'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text("TODAY'S PUNCHES"), findsOneWidget);
-    expect(find.text('Check In'), findsWidgets);
+    expect(find.text('Day In'), findsWidgets);
   });
 }

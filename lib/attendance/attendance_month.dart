@@ -42,7 +42,7 @@ class AttendanceDay {
   final int? lateMin;
   final int? workMin;
 
-  /// Marks such as "Out of area" or "No check-out", in words.
+  /// Marks such as "Out of area" or "No Day Out", in words.
   final List<String> flags;
 
   /// The leave type, or why the day is off.
@@ -175,7 +175,7 @@ AttendanceDay judgeDay({
     } else if (auto == 'LAST_ACTIVITY' && events.lastActivity != null && dhakaTime(events.lastActivity!).compareTo(checkIn) > 0) {
       checkOut = dhakaTime(events.lastActivity!);
     }
-    flags.add(checkOut != null ? 'Auto check-out' : 'No check-out');
+    flags.add(checkOut != null ? 'Auto Day Out' : 'No Day Out');
   } else if (checkOut != null && c != null && _toMin(checkOut) < _toMin(c['outTime'] as String) - ((c['earlyLeaveGraceMin'] as int?) ?? 0)) {
     flags.add('Early leave');
   }

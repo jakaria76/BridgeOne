@@ -71,7 +71,7 @@ Accounts Dashboard, Daily Summary Report, Expense & Advance, Customer Due and Sa
 | Stock Adjustment | Stock corrected after a count, damage or expiry |
 
 ### HR
-Attendance, Daily Attendance, Attendance Calendar, Remote Attendance (check in and out with GPS),
+Attendance, Daily Attendance, Attendance Calendar, Remote Attendance (Day In and Day Out with GPS),
 Leave Application, Movement Application, Employee Directory, Visit Tracker, Notice Board,
 Location & Device, HR & Payroll, My Profile, and Holidays & Policy.
 
@@ -87,6 +87,7 @@ approver, and can be opened in full before it is approved or rejected.
 - **People:** who can sign in, their groups, pages, branches, offices and warehouses
 - **New user:** a new person, or a login for an employee who has none
 - **Permission groups:** ready-made access for people who do the same job
+- **Account**, **Sales**, **RTM** and **Purchase** list only what the app uses (`lib/access/app_pages.dart`); access to their other pages is kept and changed in the ERP
 - **Roles:** who has a role and which reports they can open
 - **Business setup:** which modules each branch uses
 
@@ -182,7 +183,7 @@ Before a release:
 ### Phone permissions
 | Permission | Why |
 |---|---|
-| Location | Check in and out, visits, and saving an outlet's place |
+| Location | Day In and Day Out, visits, and saving an outlet's place |
 | Camera, photos | Selfies, profile photos, pictures and scanning |
 | Fingerprint or face | Opening App Lock |
 | Notifications, alarms | Attendance reminders |
@@ -199,7 +200,7 @@ lib/
   access/           Team Access
   accounts/         accounts dashboard, daily summary, expense and advance
   approvals/        multi-layer approvals
-  attendance/       attendance, calendar, check in and out
+  attendance/       attendance, calendar, Day In and Day Out
   hr/               leave, movement, notices, directory, visits, payroll and more
   inventory/        stock, transfers, requisitions, issue, gate, adjustment
   items/            Item Master and Item List
@@ -251,7 +252,7 @@ Most features have two kinds of file:
 - A person with no branch set is not limited: they see every branch.
 
 **Attendance**
-- Check-in and check-out work only from the employee's approved phone.
+- Day In and Day Out work only from the employee's approved phone.
 - The ERP's attendance settings decide the place, the radius, the GPS accuracy and selfies.
 - Times are Bangladesh time (UTC+6).
 
@@ -329,7 +330,7 @@ customer data goes with it.
 | Item pictures do not show | Set `ERP_PUBLIC_URL` in `env/db.env.json` |
 | Photos do not upload | Check the Cloudinary names, and that the preset is unsigned |
 | Cannot sign in on a new phone | The login is registered to another phone: ask the approver to revoke that one first |
-| Cannot check in | Register the phone in HR › Location & Device and have it approved |
+| Cannot give Day In | Register the phone in HR › Location & Device and have it approved |
 | Reminders come late | Settings › Attendance reminders › allow exact time |
 | Build fails after an update | `flutter clean`, `flutter pub get`, then build again |
 

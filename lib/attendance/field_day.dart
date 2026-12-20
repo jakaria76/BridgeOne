@@ -99,7 +99,7 @@ class FieldDayApi {
   /// (HR › Location & Device). Null when it could not be read.
   final String? deviceId;
 
-  static const selfieUnavailable = 'Your attendance rules ask for a selfie, which this app cannot save yet. Check in from the ERP, or ask your administrator.';
+  static const selfieUnavailable = 'Your attendance rules ask for a selfie, which this app cannot save yet. Give Day In from the ERP, or ask your administrator.';
 
   /// Bangladesh keeps +06:00 all year, so a calendar day is a fixed window.
   static const _dhaka = Duration(hours: 6);
@@ -134,9 +134,9 @@ class FieldDayApi {
               r['kind'] as String,
           ];
           final checkedIn = kinds.contains('CHECK_IN');
-          if (kinds.contains('CHECK_OUT')) throw AttendanceException('You have already checked out today.');
-          if (checkIn && checkedIn) throw AttendanceException('You have already checked in today.');
-          if (!checkIn && !checkedIn) throw AttendanceException('Check in first.');
+          if (kinds.contains('CHECK_OUT')) throw AttendanceException('You have already given Day Out today.');
+          if (checkIn && checkedIn) throw AttendanceException('You have already given Day In today.');
+          if (!checkIn && !checkedIn) throw AttendanceException('Give Day In first.');
 
           // Only from the employee's approved phone.
           final phone = await DeviceRules.punchProblem(q, employeeId, deviceId);
@@ -162,14 +162,14 @@ class FieldDayApi {
             final radius = config['radiusM'] as int?;
             if (atPlace == null && place != 'ANYWHERE' && radius != null) {
               distanceM = await _distanceFromPlace(q, config, employeeId, latitude, longitude);
-              final where = place == 'FIXED_POINT' ? 'the check-in point' : 'the nearest outlet of your area';
+              final where = place == 'FIXED_POINT' ? 'the Day In point' : 'the nearest outlet of your area';
               final block = config['outsideAction'] == 'BLOCK';
               if (checkIn) {
                 if (distanceM == null) {
-                  if (block) throw AttendanceException('No outlet of your area has a location yet, so your check-in place cannot be checked. Ask your supervisor.');
+                  if (block) throw AttendanceException('No outlet of your area has a location yet, so your Day In place cannot be checked. Ask your supervisor.');
                   outOfArea = true;
                 } else if (distanceM > radius) {
-                  if (block) throw AttendanceException('You are ${_thousands(distanceM)} m from $where; check in within $radius m.');
+                  if (block) throw AttendanceException('You are ${_thousands(distanceM)} m from $where; give Day In within $radius m.');
                   outOfArea = true;
                 }
               }
@@ -180,7 +180,7 @@ class FieldDayApi {
               distanceM = nearest.distanceM;
               if (checkIn) {
                 if (config['outsideAction'] == 'BLOCK') {
-                  throw AttendanceException('You are ${_thousands(nearest.distanceM)} m from ${nearest.name}, your nearest registered place; check in within ${nearest.radiusM} m.');
+                  throw AttendanceException('You are ${_thousands(nearest.distanceM)} m from ${nearest.name}, your nearest registered place; give Day In within ${nearest.radiusM} m.');
                 }
                 outOfArea = true;
               }

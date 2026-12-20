@@ -4,6 +4,7 @@ import '../core/database.dart';
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
 import 'retail_order_api.dart';
+import 'rtm_access.dart';
 
 /// Rounds to paisa, as the ERP's r2.
 double r2(double n) => (n * 100).round() / 100;
@@ -370,6 +371,7 @@ class OrderApi {
   final String userName;
   final DateTime? now;
 
+  late final _access = RtmAccess(db, userId);
   late final _outlets = OutletApi(db, userId: userId, userName: userName);
   late final _retail = RetailOrderApi(db, userId: userId, userName: userName, now: now);
 
@@ -573,6 +575,7 @@ class OrderApi {
   /// Everything Create Retail Order needs for the outlet today; with [orderId], Edit Order
   /// of today's pending order.
   Future<OrderForm> form(String outletId, {String? orderId}) => _guard(() async {
+    await _access.need(RtmPage.order, orderId == null ? 'create' : 'edit');
     final q = db.query;
     final self = await _outlets.selfRecord(q);
     final unit = self['businessUnitId'];
@@ -711,8 +714,8 @@ class OrderApi {
       ))
         v['kind'] as String,
     };
-    if (!kinds.contains('CHECK_IN')) throw OutletException('Check in on My Field Day first: this branch takes orders only during an active field day.');
-    if (kinds.contains('CHECK_OUT')) throw OutletException('You have checked out for today: this branch takes orders only during an active field day.');
+    if (!kinds.contains('CHECK_IN')) throw OutletException('Give Day In on My Field Day first: this branch takes orders only during an active field day.');
+    if (kinds.contains('CHECK_OUT')) throw OutletException('You have given Day Out for today: this branch takes orders only during an active field day.');
   }
 
   /// The next `RO-<office><YY><MM><00001>` (the ERP's documentNumber; RC- for a COLLECTION).
@@ -738,6 +741,7 @@ class OrderApi {
   /// Order): prices, offers and stock are read again, so what is saved is what the ERP would
   /// save. A [collection] is posted with it as a Retail Collection, at most what the outlet owes.
   Future<OrderDetail> save(String outletId, Map<String, double> quantities, {required ({double lat, double lng, double accuracy}) at, String? specialOfferId, String remarks = '', String? orderId, CollectionInput? collection}) => _guard(() async {
+    await _access.need(RtmPage.order, orderId == null ? 'create' : 'edit');
     final q = db.query;
     final self = await _outlets.selfRecord(q);
     if (self['isActive'] != true) throw OutletException('Your employment record is inactive. Contact HR.');

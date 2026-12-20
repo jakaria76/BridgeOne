@@ -78,7 +78,7 @@ enum _Tab { home, sales, expense, more }
 
 /// What a feature that isn't built yet will do.
 const _about = {
-  'Attendance': 'Check in and out with your location, and see your attendance.',
+  'Attendance': 'Day In and Day Out with your location, and see your attendance.',
   'Retail Order': "Take orders at your route's outlets.",
   'Collection': 'Collect money from outlets against their dues.',
   'Route to Market': "Today's route, outlets, visits, orders, deliveries and collections.",
@@ -110,6 +110,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Pinned pages ("Module|Page"), shown on Home and More. Kept on this phone, per user.
   List<String> _pins = defaultPins;
+
+  /// What this login may open; the menus leave out the rest.
+  Set<String>? get _opens => widget.auth.user?.opens;
 
   String get _pinsKey => 'home.pins.${widget.auth.user!.id}';
 
@@ -156,7 +159,7 @@ class _HomeScreenState extends State<HomeScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: AppColors.surface,
-      builder: (_) => _ManagePins(selected: _pins),
+      builder: (_) => _ManagePins(selected: _pins, opens: _opens),
     );
     if (picked != null && mounted) await _savePins(picked);
   }
@@ -167,7 +170,7 @@ class _HomeScreenState extends State<HomeScreen> {
     MaterialPageRoute<void>(
       builder: (page) => SettingsScreen(
         auth: widget.auth,
-        pinCount: () => _pins.length,
+        pinCount: () => pinsFor(_pins, _opens).length,
         onEditPins: _editPins,
         onProfile: _openProfile,
         onSignOut: () {
@@ -375,7 +378,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// A module's pages, as cards; a long press pins a page.
-  void _openModule(ErpModule module) => _CardListScreen.open(context, title: module.title, items: [for (final p in module.pages) (p.title, p.icon, module.color)], onTap: (i) => _openPage(module, module.pages[i]), onLongPress: (i) => _togglePin(module, module.pages[i]), onRefresh: widget.auth.refreshUser);
+  void _openModule(ErpModule module) {
+    final pages = pagesFor(module, _opens);
+    _CardListScreen.open(context, title: module.title, items: [for (final p in pages) (p.title, p.icon, module.color)], onTap: (i) => _openPage(module, pages[i]), onLongPress: (i) => _togglePin(module, pages[i]), onRefresh: widget.auth.refreshUser);
+  }
 
   /// Expense: a page with Expense and Advance, as the Expense tab shows them.
   void _openExpense() => _CardListScreen.open(
@@ -399,17 +405,17 @@ class _HomeScreenState extends State<HomeScreen> {
   };
 
   Widget _body() => switch (_tab) {
-    _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, pins: _pins, onMenu: _openDrawer, onProfile: _openProfile, onPage: _openPage, onManagePins: _editPins, onAction: _action, onSoon: _soon),
+    _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, pins: pinsFor(_pins, _opens), onMenu: _openDrawer, onProfile: _openProfile, onPage: _openPage, onManagePins: _editPins, onAction: _action, onSoon: _soon),
     _Tab.sales => AnnotatedRegion<SystemUiOverlayStyle>(
       key: const ValueKey(_Tab.sales),
       value: SystemUiOverlayStyle.dark,
-      child: _SalesTab(onRtm: () => _openModule(erpRtm), onPage: _openPage, onRefresh: widget.auth.refreshUser),
+      child: _SalesTab(opens: _opens, onRtm: () => _openModule(erpRtm), onPage: _openPage, onRefresh: widget.auth.refreshUser),
     ),
     _Tab.expense => AnnotatedRegion<SystemUiOverlayStyle>(key: const ValueKey(_Tab.expense), value: SystemUiOverlayStyle.dark, child: _ExpenseTab(auth: widget.auth, onRefresh: widget.auth.refreshUser)),
     _Tab.more => AnnotatedRegion<SystemUiOverlayStyle>(
       key: const ValueKey(_Tab.more),
       value: SystemUiOverlayStyle.dark,
-      child: _MoreTab(pins: _pins, onPage: _openPage, onModule: _openModule, onTogglePin: _togglePin, onEditPins: _editPins, onSettings: _openSettings, onSignOut: () => _confirmSignOut(context, widget.auth), onRefresh: () => Future.wait([widget.auth.refreshUser(), _loadPins()])),
+      child: _MoreTab(opens: _opens, pins: pinsFor(_pins, _opens), onPage: _openPage, onModule: _openModule, onTogglePin: _togglePin, onEditPins: _editPins, onSettings: _openSettings, onSignOut: () => _confirmSignOut(context, widget.auth), onRefresh: () => Future.wait([widget.auth.refreshUser(), _loadPins()])),
     ),
   };
 
@@ -543,7 +549,7 @@ class _QuickActions extends StatelessWidget {
                 ),
                 child: Semantics(
                   button: true,
-                  label: 'Check In',
+                  label: 'Day In',
                   child: GestureDetector(
                     onTap: () => Navigator.pop(context, 'check-in'),
                     child: Column(
@@ -561,7 +567,7 @@ class _QuickActions extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                         const Text(
-                          'Check In',
+                          'Day In',
                           style: TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600, decoration: TextDecoration.none),
                         ),
                       ],
@@ -750,7 +756,7 @@ class _ModuleMenu extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _Section('Modules'),
-        for (final m in erpModules) _MenuGroup(icon: m.icon, color: m.color, title: m.title, options: [for (final page in m.pages) (page.title, page.icon, then(() => onPage(m, page)))]),
+        for (final (m, pages) in menuFor(user.opens)) _MenuGroup(icon: m.icon, color: m.color, title: m.title, options: [for (final page in pages) (page.title, page.icon, then(() => onPage(m, page)))]),
         const _Section('Account'),
         _MenuTile(icon: Icons.person_outline, title: 'My profile', onTap: then(onProfile)),
         _MenuTile(icon: Icons.lock_outline, title: 'Change password', onTap: then(() => ChangePasswordScreen.open(context, auth))),
@@ -967,6 +973,14 @@ const _allMenu = [
   _Action('settings', 'Settings', 'App settings', Icons.settings_rounded, AppColors.success, 'How the app looks and works.'),
 ];
 
+/// What opens an All Menu tile; the tiles not named are open to every login.
+final _tileAccess = <String, List<String>>{
+  'sales-report': ['/sales/reports'],
+  'inventory-report': ['/inventory/inventory-reports'],
+  'product-gallery': ['/sales/orders'],
+  'rtm': [for (final p in erpRtm.pages) ...?p.access],
+};
+
 class _Home extends StatefulWidget {
   const _Home({super.key, required this.auth, required this.pins, required this.onMenu, required this.onProfile, required this.onPage, required this.onManagePins, required this.onAction, required this.onSoon});
   final AuthService auth;
@@ -1050,7 +1064,7 @@ class _HomeState extends State<_Home> {
                     const SizedBox(height: 26),
                     const _SectionTitle('All Menu'),
                     const SizedBox(height: 14),
-                    _TileGrid(actions: _allMenu, onTap: widget.onAction, delay: 160),
+                    _TileGrid(actions: [for (final a in _allMenu) if (seesAny(widget.auth.user?.opens, _tileAccess[a.id])) a], onTap: widget.onAction, delay: 160),
                   ],
                 ),
               ),
@@ -1316,8 +1330,9 @@ class _ActionTile extends StatelessWidget {
 
 /// Edit pins: pick which pages Home and More keep at hand, in the order picked.
 class _ManagePins extends StatefulWidget {
-  const _ManagePins({required this.selected});
+  const _ManagePins({required this.selected, required this.opens});
   final List<String> selected;
+  final Set<String>? opens;
 
   @override
   State<_ManagePins> createState() => _ManagePinsState();
@@ -1344,15 +1359,15 @@ class _ManagePinsState extends State<_ManagePins> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('${_picked.length} pinned. These open from the Home screen.', style: const TextStyle(color: AppColors.inkMuted)),
+              child: Text('${pinsFor(_picked, widget.opens).length} pinned. These open from the Home screen.', style: const TextStyle(color: AppColors.inkMuted)),
             ),
             Flexible(
               child: ListView(
                 shrinkWrap: true,
                 children: [
-                  for (final m in erpModules) ...[
+                  for (final (m, pages) in menuFor(widget.opens)) ...[
                     _Section(m.title),
-                    for (final p in m.pages)
+                    for (final p in pages)
                       CheckboxListTile(
                         value: _picked.contains(pinKey(m, p)),
                         onChanged: (on) => setState(() => on == true ? _picked.add(pinKey(m, p)) : _picked.remove(pinKey(m, p))),
@@ -1431,10 +1446,18 @@ const _pageGradient = LinearGradient(begin: Alignment.topLeft, end: Alignment.bo
 
 /// Sales in the bottom bar: its pages as cards. RTM opens its own list.
 class _SalesTab extends StatelessWidget {
-  const _SalesTab({required this.onRtm, required this.onPage, required this.onRefresh});
+  const _SalesTab({required this.opens, required this.onRtm, required this.onPage, required this.onRefresh});
+  final Set<String>? opens;
   final void Function(ErpModule module, ErpPage page) onPage;
   final RefreshCallback onRefresh;
   final VoidCallback onRtm;
+
+  static List<String>? _access(_SalesItem item) => switch (item.title) {
+    'RTM' => _tileAccess['rtm'],
+    'Field Collection' => const ['/sales/collections'],
+    'Item' => const ['/configuration/entity-master-data/item-profile'],
+    _ => erpSales.pages.where((p) => p.title == item.title).firstOrNull?.access,
+  };
 
   void _open(BuildContext context, _SalesItem item) {
     if (item.title == 'RTM') return onRtm();
@@ -1445,7 +1468,10 @@ class _SalesTab extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => _CardList(title: 'Sales', items: [for (final s in _salesItems) (s.title, s.icon, s.color)], onTap: (i) => _open(context, _salesItems[i]), onRefresh: onRefresh);
+  Widget build(BuildContext context) {
+    final shown = [for (final s in _salesItems) if (seesAny(opens, _access(s))) s];
+    return _CardList(title: 'Sales', items: [for (final s in shown) (s.title, s.icon, s.color)], onTap: (i) => _open(context, shown[i]), onRefresh: onRefresh);
+  }
 }
 
 /// A pushed page in the Sales tab's style: a module's pages, for example.
@@ -1519,7 +1545,13 @@ class _CardList extends StatelessWidget {
           Expanded(
             child: LogoRefresh(
               onRefresh: onRefresh,
-              child: ListView.separated(
+              child: items.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(32),
+                      children: [Text('You do not have access to any page of $title. Ask your administrator for it.', textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, height: 1.4, color: AppColors.inkMuted))],
+                    )
+                  : ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
               itemCount: items.length,

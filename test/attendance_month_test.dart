@@ -85,14 +85,14 @@ void main() {
   });
 
   test('marks: out of area, no check-out, early leave, short hours', () {
-    expect(judge(e: events(checkIn: '09:00', outOfArea: true)).flags, containsAll(['Out of area', 'No check-out']));
+    expect(judge(e: events(checkIn: '09:00', outOfArea: true)).flags, containsAll(['Out of area', 'No Day Out']));
     expect(judge(e: events(checkIn: '09:00', checkOut: '16:00')).flags, containsAll(['Early leave', 'Short hours']));
   });
 
   test('auto check-out at Out Time once the day is over', () {
     final d = judge(c: {...config, 'autoCheckOut': 'OUT_TIME'}, e: events(checkIn: '09:00'));
     expect(d.checkOut, '18:00');
-    expect(d.flags, contains('Auto check-out'));
+    expect(d.flags, contains('Auto Day Out'));
     expect(d.workMin, 9 * 60);
   });
 

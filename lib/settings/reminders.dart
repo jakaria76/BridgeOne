@@ -17,8 +17,8 @@ typedef Reminder = ({int id, int weekday, int minute, String title, String body}
 /// The reminders [s] asks for.
 List<Reminder> reminderPlan(AppSettings s) => [
       for (final day in s.remindDays.toList()..sort()) ...[
-        if (s.remindIn) (id: 100 + day, weekday: day, minute: s.remindInAt, title: 'Time to check in', body: 'Open Bridge One and check in for today.'),
-        if (s.remindOut) (id: 200 + day, weekday: day, minute: s.remindOutAt, title: 'Time to check out', body: 'Do not forget to check out before you leave.'),
+        if (s.remindIn) (id: 100 + day, weekday: day, minute: s.remindInAt, title: 'Time for Day In', body: 'Open Bridge One and give your Day In.'),
+        if (s.remindOut) (id: 200 + day, weekday: day, minute: s.remindOutAt, title: 'Time for Day Out', body: 'Do not forget your Day Out before you leave.'),
       ],
     ];
 
@@ -45,7 +45,7 @@ class Reminders {
   static bool get supported => !kIsWeb && (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
   static const _details = NotificationDetails(
-    android: AndroidNotificationDetails('attendance', 'Attendance reminders', channelDescription: 'Check-in and check-out reminders', importance: Importance.high, priority: Priority.high, category: AndroidNotificationCategory.reminder, color: AppColors.accent),
+    android: AndroidNotificationDetails('attendance', 'Attendance reminders', channelDescription: 'Day In and Day Out reminders', importance: Importance.high, priority: Priority.high, category: AndroidNotificationCategory.reminder, color: AppColors.accent),
     iOS: DarwinNotificationDetails(),
   );
 
@@ -227,9 +227,9 @@ class _ReminderSettingsScreenState extends State<ReminderSettingsScreen> with Wi
           return SettingsPage(title: 'Attendance reminders', children: [
             if (_blocked) const Padding(padding: EdgeInsets.only(bottom: 16), child: SettingsNote("Notifications are blocked for Bridge One, so the reminders will not show. Allow them in the phone's settings.")),
             SettingsGroup(children: [
-              SettingsSwitch(key: const Key('remind-in'), icon: Icons.login_rounded, color: const Color(0xFF22A06B), text: 'Check-in reminder', value: s.remindIn, onChanged: (on) => _set(checkIn: on)),
+              SettingsSwitch(key: const Key('remind-in'), icon: Icons.login_rounded, color: const Color(0xFF22A06B), text: 'Day In reminder', value: s.remindIn, onChanged: (on) => _set(checkIn: on)),
               if (s.remindIn) SettingsRow(icon: Icons.schedule_rounded, color: const Color(0xFF64748B), text: 'Time', value: clock(s.remindInAt), onTap: () => _time(s.remindInAt, (m) => s.setReminders(inAt: m))),
-              SettingsSwitch(key: const Key('remind-out'), icon: Icons.logout_rounded, color: AppColors.orange, text: 'Check-out reminder', value: s.remindOut, onChanged: (on) => _set(checkOut: on)),
+              SettingsSwitch(key: const Key('remind-out'), icon: Icons.logout_rounded, color: AppColors.orange, text: 'Day Out reminder', value: s.remindOut, onChanged: (on) => _set(checkOut: on)),
               if (s.remindOut) SettingsRow(icon: Icons.schedule_rounded, color: const Color(0xFF64748B), text: 'Time', value: clock(s.remindOutAt), onTap: () => _time(s.remindOutAt, (m) => s.setReminders(outAt: m))),
             ]),
             if (s.remindIn || s.remindOut) ...[
@@ -258,7 +258,7 @@ class _ReminderSettingsScreenState extends State<ReminderSettingsScreen> with Wi
               SettingsRow(icon: Icons.notifications_active_rounded, color: const Color(0xFF3B82F6), text: 'Show a test reminder', onTap: _test),
             ]),
             const SizedBox(height: 18),
-            const SettingsNote('Times are Bangladesh time. Reminders also come on holidays and when you have already checked in.'),
+            const SettingsNote('Times are Bangladesh time. Reminders also come on holidays and when you have already given Day In.'),
           ]);
         },
       );

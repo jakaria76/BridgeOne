@@ -4,6 +4,7 @@ import '../core/database.dart';
 import 'order_api.dart';
 import 'outlet_api.dart';
 import 'retail_order_api.dart';
+import 'rtm_access.dart';
 
 /// Collection Type: Regular (as the ERP's Retail Collection: outlets with an invoice or a
 /// collection in the period, or that owe money) or Due (only outlets that still owe).
@@ -93,6 +94,7 @@ class CollectionApi {
   final String userName;
   final DateTime? now;
 
+  late final _access = RtmAccess(db, userId);
   late final _outlets = OutletApi(db, userId: userId, userName: userName);
   late final _retail = RetailOrderApi(db, userId: userId, userName: userName, now: now);
   late final _orders = OrderApi(db, userId: userId, userName: userName, now: now);
@@ -109,7 +111,7 @@ class CollectionApi {
   }
 
   /// The SR's Base Points with their routes and markets.
-  Future<SalesAreas> areas() => _retail.areas();
+  Future<SalesAreas> areas() => _retail.areasFor(RtmPage.collection);
 
   /// The nodes at and below [nodeId] that the employee may use, and who covers each node
   /// (the ERP's territory sales force).
@@ -316,6 +318,7 @@ class CollectionApi {
 
   /// Collects money from the outlet today (the ERP's createCollection): at most what it owes.
   Future<({String number, double due})> collect(String outletId, {required double amount, String method = 'CASH', String? reference, String remarks = ''}) => _guard(() async {
+    await _access.need(RtmPage.collection, 'create');
     final q = db.query;
     final self = await _outlets.selfRecord(q);
     if (self['isActive'] != true) throw OutletException('Your employment record is inactive. Contact HR.');
@@ -389,6 +392,7 @@ class CollectionApi {
 
   /// Cancels the SR's own collection of today taken by mistake: the outlet owes it again.
   Future<String> cancel(String collectionId) => _guard(() async {
+    await _access.need(RtmPage.collection, 'edit');
     final q = db.query;
     final self = await _outlets.selfRecord(q);
     final c = (await q('SELECT id, number, "outletId", "srId", "collectionDate", status::text AS status FROM rtm_collections WHERE id::text = @id', {'id': collectionId})).firstOrNull;

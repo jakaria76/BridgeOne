@@ -108,8 +108,8 @@ class VisitApi {
       for (final r in await q('SELECT kind::text AS kind FROM rtm_visits WHERE "employeeId" = @id AND "visitedAt" >= @start AND "visitedAt" < @end', {'id': employeeId, 'start': day.start, 'end': day.end}))
         r['kind'] as String,
     };
-    if (kinds.contains('CHECK_OUT')) return 'You have checked out for today. Visits are logged between check in and check out.';
-    if (!kinds.contains('CHECK_IN')) return 'Check in first: visits are logged between check in and check out.';
+    if (kinds.contains('CHECK_OUT')) return 'You have given Day Out for today. Visits are logged between Day In and Day Out.';
+    if (!kinds.contains('CHECK_IN')) return 'Give Day In first: visits are logged between Day In and Day Out.';
     return null;
   }
 

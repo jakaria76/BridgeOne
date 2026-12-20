@@ -5,6 +5,7 @@ import '../core/cloudinary.dart';
 import '../core/database.dart';
 import '../hr/approvals.dart';
 import 'outlet_geofence.dart';
+import 'rtm_access.dart';
 
 /// Outlet Setup could not be read or saved, with the message to show.
 class OutletException implements Exception {
@@ -300,6 +301,8 @@ class OutletApi {
   /// Where files go; null when the app has no Cloudinary settings.
   final CloudinaryStore? store;
 
+  late final _access = RtmAccess(db, userId);
+
   String get _by => userName.length > 150 ? userName.substring(0, 150) : userName;
 
   Future<T> _guard<T>(Future<T> Function() fn) async {
@@ -377,6 +380,7 @@ class OutletApi {
 
   /// The form's lists.
   Future<OutletForm> form() => _guard(() async {
+        await _access.need(RtmPage.outlet, 'create');
         final q = db.query;
         final self = await selfRecord(q);
         final scope = await areaScope(q, self);
@@ -419,6 +423,7 @@ class OutletApi {
 
   /// Outlets in the employee's area and those they created, newest first.
   Future<List<OutletRow>> list() => _guard(() async {
+        await _access.need(RtmPage.outlet, 'view');
         final q = db.query;
         final self = await selfRecord(q);
         final scope = await areaScope(q, self);
@@ -512,6 +517,7 @@ class OutletApi {
   /// Creates the outlet (waiting for approval when the business unit asks for it) with its
   /// files, and returns its code.
   Future<String> create(OutletInput input, {List<OutletFile> files = const []}) => _guard(() async {
+        await _access.need(RtmPage.outlet, 'create');
         final problem = problemOf(input);
         if (problem != null) throw OutletException(problem);
         if (files.length > maxAttachments) throw OutletException('An outlet can have at most $maxAttachments files.');
@@ -626,6 +632,7 @@ class OutletApi {
 
   /// Everything Outlet Details shows, for an outlet in the employee's area or made by them.
   Future<OutletDetails> details(String outletId) => _guard(() async {
+        await _access.need(RtmPage.outlet, 'view', or: [RtmPage.order]);
         final q = db.query;
         final self = await selfRecord(q);
         final scope = await areaScope(q, self);
@@ -717,6 +724,7 @@ class OutletApi {
   /// Saves the location of an outlet that has none (made in the ERP or by bulk upload),
   /// taken at the outlet. A saved location is never moved from the app.
   Future<void> setLocation(String outletId, ({double lat, double lng, double accuracy}) at) => _guard(() async {
+        await _access.need(RtmPage.outlet, 'edit');
         if (at.accuracy > outletPinAccuracyM) {
           throw OutletException('Your GPS is ±${at.accuracy.round()} m. Try again at the outlet until it is within $outletPinAccuracyM m.');
         }
@@ -741,6 +749,7 @@ class OutletApi {
 
   /// Sends a rejected outlet for approval again (as the ERP's resubmitOutlet).
   Future<void> resubmit(String outletId) => _guard(() async {
+        await _access.need(RtmPage.outlet, 'edit');
         final self = await selfRecord(db.query);
         final done = await db.query('''
           UPDATE rtm_outlets SET "approvalStatus" = 'PENDING'::"RtmDocStatus", "approvedBy" = NULL, "updatedAt" = now()

@@ -54,6 +54,7 @@ class OrderDb extends Database {
 
   @override
   Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    if (sql.contains('SELECT "isMaster" FROM users')) return [{'isMaster': true}];
     if (sql.contains('FROM employees e JOIN offices o')) {
       return [
         {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Abdul Momin', 'designation': 'SR', 'isActive': true, 'officeId': 'o1', 'businessUnitId': 'bu1'},
@@ -339,7 +340,7 @@ void main() {
       api(OrderDb(features: {'stockCheckInSecondarySales': 'true'}, held: {'i2': 10})).save('o1', {'i2': 10}, at: near),
       throwsA(isA<OutletException>().having((e) => e.message, 'm', 'Peawal Mishti Badam: the distributor can supply only 5 (stock less open orders of the last 6 days).')),
     );
-    await expectLater(api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'})).save('o1', {'i1': 1}, at: near), throwsA(isA<OutletException>().having((e) => e.message, 'm', contains('Check in on My Field Day'))));
+    await expectLater(api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'})).save('o1', {'i1': 1}, at: near), throwsA(isA<OutletException>().having((e) => e.message, 'm', contains('Give Day In on My Field Day'))));
     expect((await api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'}, checkedIn: true)).save('o1', {'i1': 1}, at: near)).number, 'RO-1104261200001');
   });
 

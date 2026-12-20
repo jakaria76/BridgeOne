@@ -1,8 +1,12 @@
 import 'package:bridge_one/access/access_api.dart';
 import 'package:bridge_one/access/access_screen.dart';
+import 'package:bridge_one/access/access_widgets.dart';
+import 'package:bridge_one/access/app_pages.dart';
+import 'package:bridge_one/approvals/approval_sources.dart';
 import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/core/theme.dart';
+import 'package:bridge_one/screens/erp_menu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -292,6 +296,139 @@ void main() {
     expect(tester.widget<CheckboxListTile>(find.byKey(const Key('person-me'))).onChanged, isNull);
     await press(tester, find.text('Save'));
     expect(api.calls.last, 'members g1 +{p2} -{p1}');
+  });
+
+  testWidgets('Account lists what the app has; pages only on the website keep their access', (tester) async {
+    for (final p in [...appAccountPages, ...appSalesPages, ...appRtmPages, ...appPurchasePages, ...appProductionPages, ...appInventoryPages, ...appHrmPages]) {
+      expect(accessPageModule, contains(p.key), reason: 'the ERP must know the key');
+    }
+    tester.view
+      ..physicalSize = const Size(1080, 2340)
+      ..devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final grants = <String, Set<String>>{'/accounts/banking': {'view'}, '/accounts': {'view'}};
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: StatefulBuilder(
+            builder: (_, setState) => AccessMatrix(
+              grants: grants,
+              mayGive: (_, _) => true,
+              onSet: (keys, on) => setState(() {
+                for (final (page, action) in keys) {
+                  on ? (grants[page] ??= {}).add(action) : grants[page]?.remove(action);
+                }
+              }),
+            ),
+          ),
+        ),
+      ),
+    ));
+    expect(find.text('1 of 7 given'), findsOneWidget);
+    await press(tester, find.byKey(const Key('module-account')));
+    for (final p in appAccountPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(find.text('Chart of Accounts'), findsNothing);
+    expect(find.text('Finance & Banking'), findsNothing);
+    expect(find.textContaining('1 more page given'), findsOneWidget);
+    await press(tester, find.byKey(const Key('/sales/reports:view')));
+    expect(grants['/sales/reports'], {'view'});
+    await press(tester, find.text('Take all away'));
+    expect(grants['/accounts'], isEmpty);
+    expect(grants['/accounts/banking'], {'view'}, reason: 'not listed, so not touched');
+    await press(tester, find.byKey(const Key('show-Given')));
+    expect(find.byKey(const Key('module-account')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Sales lists what the app has, Item List included', (tester) async {
+    expect(websitePages['sales'], isEmpty, reason: 'every Sales page of the ERP is in the app');
+    final api = FakeAccess();
+    await open(tester, api, tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-sales')));
+    expect(find.descendant(of: find.byKey(const Key('module-sales')), matching: find.text('1 of 9 given')), findsOneWidget);
+    for (final p in appSalesPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    await press(tester, find.byKey(const Key('/configuration/entity-master-data/item-profile:view')));
+    await press(tester, find.text('Save changes'));
+    await press(tester, find.widgetWithText(TextButton, 'Save').last);
+    expect(api.grants!['/configuration/entity-master-data/item-profile'], {'view'});
+    expect(api.grants!['/sales/orders'], {'view'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('RTM lists what the app has, approvals included', (tester) async {
+    expect(websitePages['rtm'], hasLength(15));
+    final asked = {for (final s in approvalSources) if (s.module == 'RTM') s.href};
+    expect({for (final p in appRtmPages) p.key}, containsAll(asked), reason: 'Approve must be givable for every RTM approval');
+    await open(tester, FakeAccess(), tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-rtm')));
+    expect(find.descendant(of: find.byKey(const Key('module-rtm')), matching: find.text('1 of 9 given')), findsOneWidget);
+    for (final p in appRtmPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(find.text('Outlet Ledger'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Purchase lists what the app has, approvals included', (tester) async {
+    expect(websitePages['purchase'], {'/purchase', '/purchase/analytics', '/purchase/reports'});
+    final asked = {for (final s in approvalSources) if (s.module == 'Purchase') s.href};
+    expect({for (final p in appPurchasePages) p.key}, containsAll(asked), reason: 'Approve must be givable for every Purchase approval');
+    await open(tester, FakeAccess(), tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-purchase')));
+    expect(find.descendant(of: find.byKey(const Key('module-purchase')), matching: find.text('0 of 5 given')), findsOneWidget);
+    for (final p in appPurchasePages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(find.text('Purchase Analytics'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Production lists all its pages, though the app has none', (tester) async {
+    expect(websitePages['production'], isEmpty, reason: 'every Production page of the ERP can be given');
+    await open(tester, FakeAccess(), tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-production')));
+    expect(find.descendant(of: find.byKey(const Key('module-production')), matching: find.text('0 of 6 given')), findsOneWidget);
+    for (final p in appProductionPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Inventory lists all its pages and what else its menu opens', (tester) async {
+    expect(websitePages['inventory'], isEmpty, reason: 'every Inventory page of the ERP can be given');
+    final menu = {for (final p in erpInventory.pages) ...?p.access};
+    expect({for (final p in appInventoryPages) p.key}, containsAll(menu), reason: 'all of the Inventory menu can be given here');
+    await open(tester, FakeAccess(), tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-inventory')));
+    expect(find.descendant(of: find.byKey(const Key('module-inventory')), matching: find.text('0 of 12 given')), findsOneWidget);
+    for (final p in appInventoryPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('HRM lists all its pages and says which decide approvals', (tester) async {
+    expect(websitePages['hrm'], isEmpty, reason: 'every HRM page of the ERP can be given');
+    final asked = {for (final s in approvalSources) if (s.module == 'HR & Payroll' && !s.pipelineOnly) ...s.approvePages};
+    expect({for (final p in appHrmPages) if (p.card!.contains('approvals')) p.key}, asked);
+    await open(tester, FakeAccess(), tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-hrm')));
+    expect(find.descendant(of: find.byKey(const Key('module-hrm')), matching: find.text('0 of 13 given')), findsOneWidget);
+    for (final p in appHrmPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a new group gets a code from its name', (tester) async {

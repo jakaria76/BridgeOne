@@ -185,11 +185,11 @@ class _AttendanceViewState extends State<AttendanceView> {
       final yes = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: const Text('Check out for today?'),
-          content: const Text("After checking out you can't check in again today."),
+          title: const Text('Day Out for today?'),
+          content: const Text("After Day Out you can't give Day In again today."),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-            FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 44)), onPressed: () => Navigator.pop(dialog, true), child: const Text('Check Out')),
+            FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 44)), onPressed: () => Navigator.pop(dialog, true), child: const Text('Day Out')),
           ],
         ),
       );
@@ -212,7 +212,7 @@ class _AttendanceViewState extends State<AttendanceView> {
       setState(() => _day = next);
       _onPosition(p);
       _placesFor(next.punches);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Checked in' : 'Checked out'} at ${_time(DateTime.now())}.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Day In' : 'Day Out'} at ${_time(DateTime.now())}.')));
     } on AttendanceException catch (e) {
       _fail(e.message);
     } on TimeoutException {
@@ -290,8 +290,8 @@ class _AttendanceViewState extends State<AttendanceView> {
         : day.checkedOut
             ? ('Day complete', AppColors.success)
             : day.checkedIn
-                ? (checkedInAt == null ? 'Checked in' : 'In since ${_time(checkedInAt)}', AppColors.accent)
-                : ('Not checked in', AppColors.orange);
+                ? (checkedInAt == null ? 'Day In given' : 'In since ${_time(checkedInAt)}', AppColors.accent)
+                : ('No Day In yet', AppColors.orange);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -435,7 +435,7 @@ class _AttendanceViewState extends State<AttendanceView> {
     final checkOut = day != null && day.canCheckOut;
     final enabled = day != null && (day.canCheckIn || day.canCheckOut) && _pos != null && !_busy;
     final color = checkOut ? AppColors.orange : AppColors.accent;
-    final label = done ? 'Day complete' : (checkOut ? 'Check Out' : 'Check In');
+    final label = done ? 'Day complete' : (checkOut ? 'Day Out' : 'Day In');
     final icon = done ? Icons.task_alt_rounded : (checkOut ? Icons.logout_rounded : Icons.login_rounded);
     if (day != null && !day.linked) return const SizedBox.shrink();
     return FilledButton(
@@ -460,7 +460,7 @@ class _AttendanceViewState extends State<AttendanceView> {
   Widget _rules(CheckInRules r, FieldDay day) {
     final chips = <(IconData, String)>[
       if (r.inTime != null && r.outTime != null) (Icons.schedule_rounded, 'In ${_clock12(r.inTime!)} · Out ${_clock12(r.outTime!)}'),
-      if (r.checkInPlace == 'FIXED_POINT' && r.radiusM != null) (Icons.radar_rounded, 'Within ${r.radiusM} m of the check-in point'),
+      if (r.checkInPlace == 'FIXED_POINT' && r.radiusM != null) (Icons.radar_rounded, 'Within ${r.radiusM} m of the Day In point'),
       if (r.checkInPlace == 'NEAR_OUTLET' && r.radiusM != null) (Icons.storefront_outlined, 'Within ${r.radiusM} m of an outlet'),
       if (r.maxAccuracyM != null) (Icons.gps_fixed_rounded, 'GPS within ${r.maxAccuracyM} m'),
       if (day.needsSelfie) (Icons.photo_camera_front_outlined, 'Selfie needed'),
@@ -532,7 +532,7 @@ class _PunchTile extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Expanded(child: Text(punch.checkIn ? 'Check In' : 'Check Out', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink))),
+                    Expanded(child: Text(punch.checkIn ? 'Day In' : 'Day Out', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink))),
                     Text(_time(punch.at), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink)),
                   ],
                 ),
@@ -585,7 +585,7 @@ class _EmptyPunches extends StatelessWidget {
             const SizedBox(height: 14),
             const Text('No punches yet', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink)),
             const SizedBox(height: 6),
-            const Text('Each check in and check out you make is listed here with its time and place.', textAlign: TextAlign.center, style: TextStyle(color: AppColors.inkMuted, height: 1.4)),
+            const Text('Each Day In and Day Out you give is listed here with its time and place.', textAlign: TextAlign.center, style: TextStyle(color: AppColors.inkMuted, height: 1.4)),
           ],
         ),
       );
