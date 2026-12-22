@@ -7,6 +7,7 @@ import '../sales/quotation_form_screen.dart' show SalesPrimaryButton;
 import '../settings/settings_widgets.dart';
 import 'access_api.dart';
 import 'access_widgets.dart';
+import 'developer_screen.dart';
 import 'group_screen.dart';
 import 'new_user_screen.dart';
 import 'person_screen.dart';
@@ -92,6 +93,20 @@ class _TeamAccessScreenState extends State<TeamAccessScreen> with AccessLoader<T
             SettingsGroup(children: [SettingsRow(icon: Icons.domain_verification_rounded, color: AppColors.teal, text: 'Business setup', caption: 'The modules each branch uses.', onTap: () => _go(BranchModulesScreen(api: _api)))]),
           ],
         ],
+      ],
+      // Only for master logins: no one else sees that the CPanel is there.
+      if (me != null && (me.master || widget.auth.developer)) ...[
+        const SettingsLabel('BRIDGE ONE DEVELOPERS'),
+        SettingsGroup(children: [
+          SettingsRow(
+            key: const Key('cpanel'),
+            icon: Icons.developer_mode_rounded,
+            color: const Color(0xFF312E81),
+            text: 'Business setup (CPanel)',
+            caption: widget.auth.developer ? 'Developer mode is on: open the CPanel' : 'Developers sign in to open everything in the app',
+            onTap: () => openCpanel(context, widget.auth),
+          ),
+        ]),
       ],
     ]);
   }

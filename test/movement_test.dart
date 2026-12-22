@@ -12,6 +12,10 @@ final now = DateTime.utc(2026, 12, 13, 4);
 
 /// Movement applications kept in memory, with the live two-stage Employee Movement pipeline.
 class MovementDb extends FakeDb {
+  MovementDb({this.master = false});
+
+  /// The master account: HR who apply for anyone.
+  final bool master;
   final apps = <Map<String, dynamic>>[];
   final notes = <Map<String, Object?>>[];
   final deletedApprovals = <Object?>[];
@@ -21,7 +25,19 @@ class MovementDb extends FakeDb {
     queries.add(sql);
     if (sql.contains('WHERE e."userId" = @user')) {
       return [
-        {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Rubel', 'businessUnitId': 'b1'},
+        {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Rubel', 'userId': 'u1', 'businessUnitId': 'b1'},
+      ];
+    }
+    if (sql.contains('SELECT "isMaster" FROM users')) return [{'isMaster': master}];
+    if (sql.contains('WHERE e."isActive" = true')) {
+      return [
+        {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Rubel'},
+        {'id': 'e2', 'employeeCode': '50070', 'name': 'Nasrin Akter'},
+      ];
+    }
+    if (sql.contains('WHERE e.id::text = @id')) {
+      return [
+        if (params['id'] == 'e2') {'id': 'e2', 'employeeCode': '50070', 'name': 'Nasrin Akter', 'userId': 'u2', 'businessUnitId': 'b1'},
       ];
     }
     if (sql.contains('FROM movement_applications WHERE "employeeId" = @id')) return [...apps.reversed];
@@ -39,6 +55,7 @@ class MovementDb extends FakeDb {
     if (sql.contains('INSERT INTO movement_applications')) {
       final row = {
         'id': 'mv${apps.length}',
+        'employeeId': params['employee'],
         'movementType': params['type'],
         'fromDate': params['from'],
         'toDate': params['to'],
@@ -110,6 +127,22 @@ void main() {
       expect(db.deletedApprovals, ['Employee Movement']);
     });
 
+    test('HR apply for another employee; everyone else only for themselves', () async {
+      final db = MovementDb(master: true);
+      final api = MovementApi(db, userId: 'u1');
+      expect((await api.overview()).manages, isTrue);
+      await api.apply(type: 'Client Visit', from: DateTime.utc(2026, 12, 14), to: DateTime.utc(2026, 12, 14), startTime: '10:00', endTime: '12:00', location: 'Rangpur', reason: 'Visit', employeeId: 'e2');
+      expect(db.apps.single['employeeId'], 'e2');
+      expect(db.notes.first['body'], 'Nasrin Akter (50070): Client Visit, 2026-12-14, 10:00–12:00, Rangpur.');
+
+      final own = MovementApi(MovementDb(), userId: 'u1');
+      expect((await own.overview()).manages, isFalse);
+      await expectLater(
+        own.apply(type: 'Official', from: DateTime.utc(2026, 12, 14), to: DateTime.utc(2026, 12, 14), startTime: '10:00', endTime: '12:00', location: 'X', reason: 'Y', employeeId: 'e2'),
+        throwsA(isA<MovementException>().having((e) => e.message, 'message', 'You can only apply for yourself.')),
+      );
+    });
+
     test('a decided application cannot be deleted', () async {
       final db = MovementDb();
       final api = MovementApi(db, userId: 'u1');
@@ -133,7 +166,9 @@ void main() {
 
     await tester.tap(find.text('Movement'));
     await tester.pumpAndSettle();
-    for (final label in ['Movement Type', 'From Date', 'To Date', 'From Time', 'To Time', 'Location', 'Reason']) {
+    expect(find.text('Movement Application'), findsOneWidget);
+    expect(find.text('50067 - Md. Rubel'), findsOneWidget, reason: 'an employee applies for themselves');
+    for (final label in ['Employee', 'Movement Type', 'From Date', 'To Date', 'From Time', 'To Time', 'Location', 'Reason']) {
       expect(find.text(label), findsAtLeastNWidgets(1), reason: label);
     }
     expect(find.text('Reason for movement'), findsOneWidget);
@@ -188,4 +223,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No movement applications'), findsOneWidget);
   });
+
+  testWidgets('HR choose the employee in Movement Application', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.75;
+    addTearDown(tester.view.reset);
+    final db = MovementDb(master: true);
+    final auth = AuthService(db, ApiClient())
+      ..user = AppUser(id: 'u1', name: 'Md. Rubel', phone: '01700000000', role: 'USER', initials: 'MR')
+      ..expiresAt = DateTime.now().add(const Duration(hours: 12));
+    await tester.pumpWidget(MaterialApp(home: MovementApplicationScreen(auth: auth, now: now)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Movement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('movement-employee')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nasrin Akter'));
+    await tester.pumpAndSettle();
+    expect(find.text('50070 - Nasrin Akter'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
+

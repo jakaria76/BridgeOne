@@ -1,6 +1,7 @@
 import '../core/database.dart';
+import 'workspace_access.dart';
 import 'approvals.dart';
-import 'leave_api.dart' show isoDay;
+import 'leave_api.dart' show LeaveApi, LeaveEmployee, isoDay;
 
 /// A movement request that was refused, with the message to show.
 class MovementException implements Exception {
@@ -62,8 +63,14 @@ class MovementApplication {
 
 /// The employee's movement applications.
 class MovementOverview {
-  const MovementOverview({required this.linked, required this.applications});
+  const MovementOverview({required this.linked, required this.applications, this.manages = false, this.self});
   final bool linked;
+
+  /// HR who apply for anyone (Approve on Leave & Movement or on Pending Approval).
+  final bool manages;
+
+  /// The employee linked to the login; null when none is.
+  final LeaveEmployee? self;
   final List<MovementApplication> applications;
 }
 
@@ -91,8 +98,17 @@ class MovementApi {
     }
   }
 
+  /// Who may apply for whom, and the employee search: the same as for leave.
+  late final _people = LeaveApi(db, userId: userId);
+
+  /// Whether this login applies for anyone (HR).
+  Future<bool> manages() => _people.manages();
+
+  /// Active employees HR may apply for, by code or name (at most 20).
+  Future<List<LeaveEmployee>> employees(String search) => _people.employees(search);
+
   Future<Map<String, dynamic>?> _self(Query q) async => (await q('''
-        SELECT e.id, e."employeeCode", e.name, o."businessUnitId"
+        SELECT e.id, e."employeeCode", e.name, e."userId", o."businessUnitId"
           FROM employees e JOIN offices o ON o.id = e."officeId"
          WHERE e."userId" = @user ORDER BY e."isActive" DESC LIMIT 1''', {'user': userId})).firstOrNull;
 
@@ -106,13 +122,14 @@ class MovementApi {
   Future<MovementOverview> overview() => _guard(() async {
         final q = db.query;
         final self = await _self(q);
-        if (self == null) return const MovementOverview(linked: false, applications: []);
+        final manages = await this.manages();
+        if (self == null) return MovementOverview(linked: false, applications: const [], manages: manages);
         final rows = await q('''
           SELECT id, "movementType", "fromDate", "toDate", "startTime", "endTime", location, reason, status, "createdAt", "decidedByName", "decidedAt"
             FROM movement_applications WHERE "employeeId" = @id
            ORDER BY "fromDate" DESC, "startTime" DESC, "createdAt" DESC LIMIT 200''', {'id': self['id']});
         final stageOf = await waitingStages(q, movementApprovalFeature, [for (final r in rows) if (r['status'] == 'Pending') r['id'] as String]);
-        return MovementOverview(linked: true, applications: [
+        return MovementOverview(linked: true, manages: manages, self: LeaveEmployee(id: self['id'] as String, code: (self['employeeCode'] as String?) ?? '', name: self['name'] as String), applications: [
           for (final r in rows)
             MovementApplication(
               id: r['id'] as String,
@@ -149,12 +166,28 @@ class MovementApi {
     return null;
   }
 
-  /// Applies for movement and tells the first approvers, as the ERP does.
-  Future<void> apply({required String type, required DateTime from, required DateTime to, required String startTime, required String endTime, required String location, required String reason}) => _guard(() async {
+  /// Applies for movement and tells the first approvers, as the ERP does. HR may name another
+  /// employee in [employeeId] (leave-movement.service.ts `resolveEmployee`); everyone else
+  /// applies for themselves.
+  Future<void> apply({required String type, required DateTime from, required DateTime to, required String startTime, required String endTime, required String location, required String reason, String? employeeId}) => _guard(() async {
+        final q = db.query;
+        final own = await _self(q);
+        final forSelf = employeeId == null || employeeId == own?['id'];
+        // HR apply for others from Leave & Movement; for oneself My Workspace › Leave is needed.
+        if (forSelf) {
+          final refusal = await workspaceRefusal(db, userId, leavePages, 'movement');
+          if (refusal != null) throw MovementException(refusal);
+        }
         final problem = problemWith(type: type, from: from, to: to, startTime: startTime, endTime: endTime, location: location, reason: reason);
         if (problem != null) throw MovementException(problem);
-        final q = db.query;
-        final self = await _requireSelf(q);
+        final Map<String, dynamic> self;
+        if (forSelf) {
+          if (own == null) throw MovementException(await manages() ? 'Select an employee.' : 'No employee record is linked to your account. Ask HR to link it (Employee › ERP Access).');
+          self = own;
+        } else {
+          if (!await manages()) throw MovementException('You can only apply for yourself.');
+          self = await _people.employeeRow(q, employeeId) ?? (throw MovementException('This employee was not found.'));
+        }
         final row = (await q('''
           INSERT INTO movement_applications (id, "employeeId", "movementType", "fromDate", "toDate", "startTime", "endTime", location, reason, "createdById", "updatedAt")
           VALUES (gen_random_uuid(), @employee, @type, @from, @to, @start, @end, @location, @reason, @user, now())
@@ -173,7 +206,7 @@ class MovementApi {
         final days = from == to ? isoDay(from) : '${isoDay(from)} to ${isoDay(to)}';
         await notifyUsers(
           q,
-          await firstApprovers(q, movementApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
+          await firstApprovers(q, movementApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: (self['userId'] as String?) ?? userId, withSuper: false),
           kind: 'movement',
           title: 'Movement application to approve: $type',
           body: '${self['name']} (${self['employeeCode']}): $type, $days, $startTime–$endTime, ${location.trim()}.',

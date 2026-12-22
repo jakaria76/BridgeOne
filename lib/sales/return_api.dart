@@ -383,8 +383,12 @@ class SalesReturnApi {
         for (final r in await _access.q('SELECT name FROM sales_return_reasons WHERE "businessUnitId" = @unit::uuid ORDER BY name', {'unit': scope.unit.id})) r['name'] as String,
       ]);
 
+  /// The reasons are kept in the ERP's Sales Setup, so adding one needs Create there.
+  Future<bool> mayAddReason() => SalesAccess.guard(() => _access.may('/configuration/sales-config/sales-setup', 'create'));
+
   /// "Manage Return Reasons": adds a reason to the unit's list (the ERP's createSetupRecord "return-reasons").
   Future<void> addReason(SalesScope scope, String name) => SalesAccess.guard(() async {
+    if (!await mayAddReason()) throw SalesException('You do not have permission to add return reasons. Ask your administrator for Create on Sales Setup.');
     final n = name.trim();
     if (n.isEmpty) throw SalesException('Enter a name.');
     if (n.length > 100) throw SalesException('Name can be at most 100 characters.');

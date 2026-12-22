@@ -1,11 +1,13 @@
 import 'package:bridge_one/access/access_api.dart';
 import 'package:bridge_one/access/access_screen.dart';
 import 'package:bridge_one/access/access_widgets.dart';
+import 'package:bridge_one/access/access_pages.dart' show accessModules;
 import 'package:bridge_one/access/app_pages.dart';
 import 'package:bridge_one/approvals/approval_sources.dart';
 import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/core/theme.dart';
+import 'package:bridge_one/sales/quotation_form_screen.dart' show SalesPrimaryButton;
 import 'package:bridge_one/screens/erp_menu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -59,7 +61,7 @@ class FakeAccess extends AccessApi {
   }
 
   @override
-  Future<NewUserOptions> newUserOptions() async => NewUserOptions(offices: const [(id: 'o1', name: 'Head Office')], designations: const ['Officer'], types: const ['Full Time'], people: const ['Karim (10001)'], withoutLogin: const [(id: 'e9', name: 'Salma (10099)', mobile: '01733333333')], roles: const [(id: 'r1', name: 'SR')], groups: const [sr], options: places, actor: actor);
+  Future<NewUserOptions> newUserOptions() async => NewUserOptions(offices: const [(id: 'o1', name: 'Head Office')], designations: const ['Officer'], departments: const ['Sales'], nextCode: '10234', types: const ['Full Time'], people: const ['Karim (10001)'], withoutLogin: const [(id: 'e9', name: 'Salma (10099)', mobile: '01733333333')], roles: const [(id: 'r1', name: 'SR')], groups: const [sr], options: places, actor: actor);
   @override
   Future<String> createUser(NewUser n) {
     created = n;
@@ -185,7 +187,12 @@ void main() {
     expect(await why(NewUser(name: 'A', phone: '01700000001', officeId: 'o', joining: day, password: 'abc', confirm: 'abc')), contains('6 characters'));
     expect(await why(NewUser(name: 'A', phone: '01700000001', officeId: 'o', joining: day, password: 'secret', confirm: 'other1')), contains('do not match'));
     expect(await why(NewUser(name: 'A', phone: '01700000001', officeId: 'o', joining: day, gross: 'x', password: 'secret', confirm: 'secret')), contains('gross'));
+    expect(await why(NewUser(name: 'A', phone: '01700000001', officeId: 'o', joining: day, gender: 'X', password: 'secret', confirm: 'secret')), contains('gender'));
+    expect(await why(NewUser(name: 'A', phone: '01700000001', officeId: 'o', joining: day, birth: DateTime(2030), password: 'secret', confirm: 'secret')), contains('date of birth'));
+    expect(await why(NewUser(name: 'A', phone: '01700000001', officeId: 'o', joining: day, birth: day, password: 'secret', confirm: 'secret')), contains('before the joining'));
     expect(db.queries, isEmpty);
+    expect(AccessApi.validPhone('017 1234-5678'), isTrue);
+    expect(AccessApi.validPhone('017'), isFalse);
   });
 
   testWidgets('a person: find, change group, pages and branch, and one Save writes it', (tester) async {
@@ -250,6 +257,59 @@ void main() {
     expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile).first).onChanged, isNull);
   });
 
+  testWidgets('a new person: the foot says what is missing, a new designation can be added, personal details are saved', (tester) async {
+    final api = FakeAccess();
+    await open(tester, api, tile: 'Add a new user');
+    expect(find.text('ID 10234'), findsOneWidget);
+    SalesPrimaryButton button() => tester.widget<SalesPrimaryButton>(find.byType(SalesPrimaryButton));
+    expect(button().onPressed, isNull);
+    expect(find.textContaining('Still needed: name, mobile no, office, password'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const ValueKey('Name')), 'Abdul Karim');
+    await tester.enterText(find.byKey(const ValueKey('Mobile no (used to log in)')), '017');
+    await tester.pumpAndSettle();
+    expect(find.text('AK'), findsOneWidget, reason: 'the initials show at the top');
+    expect(find.textContaining('Use 6 to 15 digits'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('Mobile no (used to log in)')), '01755555555');
+    await tester.pumpAndSettle();
+    expect(find.text('They sign in with this number.'), findsOneWidget);
+
+    await press(tester, find.byKey(const Key('new-designation')));
+    await tester.enterText(find.byKey(const Key('pick-search')), 'Area  Manager');
+    await tester.pumpAndSettle();
+    await press(tester, find.byKey(const Key('pick-add')));
+    expect(find.descendant(of: find.byKey(const Key('new-designation')), matching: find.text('Area Manager')), findsOneWidget);
+    await press(tester, find.byKey(const Key('new-department')));
+    await press(tester, find.text('Sales'));
+    await press(tester, find.byKey(const Key('new-office')));
+    await press(tester, find.text('Head Office'));
+    await tester.enterText(find.byKey(const ValueKey('Gross salary')), '25000');
+    await tester.pumpAndSettle();
+    expect(find.text('৳ 12,500'), findsOneWidget);
+
+    expect(find.byKey(const Key('gender-Male')), findsNothing, reason: 'Personal is closed at first');
+    await press(tester, find.byKey(const Key('section-personal')));
+    await press(tester, find.byKey(const Key('gender-Male')));
+    await press(tester, find.byKey(const Key('religion-Islam')));
+    await press(tester, find.byKey(const Key('blood-O+')));
+    await tester.enterText(find.byKey(const ValueKey('Present address')), 'Gaibandha');
+
+    await tester.enterText(find.byKey(const ValueKey('Password')), 'secret1');
+    await tester.enterText(find.byKey(const ValueKey('Confirm password')), 'secret2');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Still needed: matching passwords'), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('Confirm password')), 'secret1');
+    await tester.pumpAndSettle();
+    expect(find.text('Everything needed is filled'), findsOneWidget);
+    await press(tester, find.text('Hide stock in sales'));
+    await press(tester, find.text('Create user'));
+
+    final n = api.created!;
+    expect((n.employeeId, n.name, n.phone, n.designation, n.department, n.officeId, n.gross), (null, 'Abdul Karim', '01755555555', 'Area Manager', 'Sales', 'o1', '25000'));
+    expect((n.gender, n.religion, n.bloodGroup, n.address, n.hideStock), ('Male', 'Islam', 'O+', 'Gaibandha', true));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a new login for an employee fills their mobile and opens their access', (tester) async {
     final api = FakeAccess();
     await open(tester, api, tile: 'Add a new user', scale: 1.2);
@@ -298,8 +358,14 @@ void main() {
     expect(api.calls.last, 'members g1 +{p2} -{p1}');
   });
 
-  testWidgets('Account lists what the app has; pages only on the website keep their access', (tester) async {
-    for (final p in [...appAccountPages, ...appSalesPages, ...appRtmPages, ...appPurchasePages, ...appProductionPages, ...appInventoryPages, ...appHrmPages]) {
+  test('every module offers every page the ERP has', () {
+    for (final m in accessModules) {
+      expect(websitePages[m.id], isEmpty, reason: m.id);
+    }
+  });
+
+  testWidgets('Account lists every page of the ERP', (tester) async {
+    for (final p in [...appAccountPages, ...appSalesPages, ...appRtmPages, ...appPurchasePages, ...appProductionPages, ...appInventoryPages, ...appHrmPages, ...appConfigurationPages]) {
       expect(accessPageModule, contains(p.key), reason: 'the ERP must know the key');
     }
     tester.view
@@ -325,21 +391,19 @@ void main() {
         ),
       ),
     ));
-    expect(find.text('1 of 7 given'), findsOneWidget);
+    expect(find.text('2 of 14 given'), findsOneWidget);
     await press(tester, find.byKey(const Key('module-account')));
     for (final p in appAccountPages) {
       expect(find.text(p.label), findsOneWidget);
     }
-    expect(find.text('Chart of Accounts'), findsNothing);
-    expect(find.text('Finance & Banking'), findsNothing);
-    expect(find.textContaining('1 more page given'), findsOneWidget);
+    expect(find.textContaining('more page'), findsNothing);
     await press(tester, find.byKey(const Key('/sales/reports:view')));
     expect(grants['/sales/reports'], {'view'});
     await press(tester, find.text('Take all away'));
     expect(grants['/accounts'], isEmpty);
-    expect(grants['/accounts/banking'], {'view'}, reason: 'not listed, so not touched');
+    expect(grants['/accounts/banking'], isEmpty);
     await press(tester, find.byKey(const Key('show-Given')));
-    expect(find.byKey(const Key('module-account')), findsOneWidget);
+    expect(find.byKey(const Key('module-account')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -361,33 +425,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('RTM lists what the app has, approvals included', (tester) async {
-    expect(websitePages['rtm'], hasLength(15));
+  testWidgets('RTM lists every page, approvals included', (tester) async {
     final asked = {for (final s in approvalSources) if (s.module == 'RTM') s.href};
     expect({for (final p in appRtmPages) p.key}, containsAll(asked), reason: 'Approve must be givable for every RTM approval');
     await open(tester, FakeAccess(), tile: 'Permission groups');
     await press(tester, find.text('SR'));
     await press(tester, find.byKey(const Key('module-rtm')));
-    expect(find.descendant(of: find.byKey(const Key('module-rtm')), matching: find.text('1 of 9 given')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('module-rtm')), matching: find.text('1 of 24 given')), findsOneWidget);
     for (final p in appRtmPages) {
       expect(find.text(p.label), findsOneWidget);
     }
-    expect(find.text('Outlet Ledger'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Purchase lists what the app has, approvals included', (tester) async {
-    expect(websitePages['purchase'], {'/purchase', '/purchase/analytics', '/purchase/reports'});
+  testWidgets('Purchase lists every page, approvals included', (tester) async {
     final asked = {for (final s in approvalSources) if (s.module == 'Purchase') s.href};
     expect({for (final p in appPurchasePages) p.key}, containsAll(asked), reason: 'Approve must be givable for every Purchase approval');
     await open(tester, FakeAccess(), tile: 'Permission groups');
     await press(tester, find.text('SR'));
     await press(tester, find.byKey(const Key('module-purchase')));
-    expect(find.descendant(of: find.byKey(const Key('module-purchase')), matching: find.text('0 of 5 given')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('module-purchase')), matching: find.text('0 of 8 given')), findsOneWidget);
     for (final p in appPurchasePages) {
       expect(find.text(p.label), findsOneWidget);
     }
-    expect(find.text('Purchase Analytics'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -426,6 +486,18 @@ void main() {
     await press(tester, find.byKey(const Key('module-hrm')));
     expect(find.descendant(of: find.byKey(const Key('module-hrm')), matching: find.text('0 of 13 given')), findsOneWidget);
     for (final p in appHrmPages) {
+      expect(find.text(p.label), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Configuration lists all its pages', (tester) async {
+    expect(websitePages['configuration'], isEmpty, reason: 'every Configuration page of the ERP can be given');
+    await open(tester, FakeAccess(), tile: 'Permission groups');
+    await press(tester, find.text('SR'));
+    await press(tester, find.byKey(const Key('module-configuration')));
+    expect(find.descendant(of: find.byKey(const Key('module-configuration')), matching: find.text('0 of 19 given')), findsOneWidget);
+    for (final p in appConfigurationPages) {
       expect(find.text(p.label), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
@@ -472,5 +544,12 @@ void main() {
     await open(tester, FakeAccess(actor: const AccessActor(id: 'me', name: 'A', master: false, grants: {})));
     expect(find.textContaining('cannot manage access'), findsOneWidget);
     expect(find.text('People & their access'), findsNothing);
+    expect(find.text('Business setup (CPanel)'), findsNothing, reason: 'only master logins see the CPanel');
+  });
+
+  testWidgets('a master sees the CPanel in Team Access', (tester) async {
+    await open(tester, FakeAccess());
+    await tester.scrollUntilVisible(find.text('Business setup (CPanel)'), 200);
+    expect(find.text('Business setup (CPanel)'), findsOneWidget);
   });
 }

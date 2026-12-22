@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
-import 'package:curved_labeled_navigation_bar/curved_navigation_bar.dart';
-import 'package:curved_labeled_navigation_bar/curved_navigation_bar_item.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -11,12 +11,18 @@ import '../approvals/approval_screen.dart';
 import '../attendance/attendance_calendar_screen.dart';
 import '../attendance/attendance_details_screen.dart';
 import '../attendance/attendance_view.dart';
+import '../attendance/day_tracking.dart';
+import '../attendance/field_day.dart';
 import '../auth/auth_service.dart';
+import '../core/app_icons.dart';
 import '../core/app_settings.dart';
+import '../customers/customer_screen.dart';
 import '../core/config.dart';
 import '../core/theme.dart';
 import '../hr/directory_screen.dart';
 import '../hr/holiday_screen.dart';
+import '../hr/payroll_dashboard_screen.dart';
+import '../hr/pending_approval_screen.dart';
 import '../hr/daily_attendance_screen.dart';
 import '../rtm/outlet_screen.dart';
 import '../rtm/collection_screen.dart';
@@ -36,9 +42,15 @@ import '../sales/advance_screen.dart';
 import '../sales/collection_screen.dart';
 import '../sales/return_screen.dart';
 import '../access/access_screen.dart';
+import '../accounts/accounts_dashboard_api.dart';
 import '../accounts/accounts_dashboard_screen.dart';
+import '../core/money.dart';
 import '../accounts/daily_summary_screen.dart';
 import '../accounts/expense_screen.dart';
+import '../hr/workspace_access.dart';
+import '../rtm/rtm_dashboard_screen.dart';
+import '../rtm/rtm_reports_screen.dart';
+import '../rtm/outlet_scan.dart';
 import '../inventory/adjustment_screen.dart';
 import '../inventory/gate_screen.dart';
 import '../inventory/inventory_dashboard_screen.dart';
@@ -67,14 +79,16 @@ import '../sales/quotation_screen.dart';
 import '../sales/sales_dashboard_screen.dart';
 import '../settings/company_screen.dart';
 import '../settings/settings_screen.dart';
+import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'all_reports_screen.dart';
 import 'erp_menu.dart';
 
+part 'home_view.dart';
 part 'more_tab.dart';
 
 /// The tabs in the bottom bar.
-enum _Tab { home, sales, expense, more }
+enum _Tab { home, sales, hr, more }
 
 /// What a feature that isn't built yet will do.
 const _about = {
@@ -94,6 +108,9 @@ class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.auth});
   final AuthService auth;
 
+  /// Opens any page of the menu from outside the home (the CPanel); null while no home is shown.
+  static void Function(ErpModule module, ErpPage page)? openPage;
+
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
@@ -104,7 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
   _Tab _tab = switch (AppSettings.instance.startPage) {
     StartPage.home => _Tab.home,
     StartPage.sales => _Tab.sales,
-    StartPage.expense => _Tab.expense,
+    StartPage.hr => _Tab.hr,
     StartPage.more => _Tab.more,
   };
 
@@ -122,6 +139,27 @@ class _HomeScreenState extends State<HomeScreen> {
     // The photo set on the ERP website or another phone.
     unawaited(ProfilePhotos.sync(widget.auth.db, widget.auth.user!.id));
     unawaited(_loadPins());
+    unawaited(_syncTracking());
+    HomeScreen.openPage = _openPage;
+  }
+
+  /// After the phone restarts, or the app was closed, the tracking service is gone: start it
+  /// again if today is Day In without Day Out (and stop a day left over from yesterday).
+  Future<void> _syncTracking() async {
+    final auth = widget.auth;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android || !auth.db.configured || !seesAny(_opens, attendancePages)) return;
+    try {
+      final day = await FieldDayApi(auth.db, userId: auth.user!.id, userName: auth.user!.name, deviceId: null).today();
+      await DayTracking.sync(auth.db, day);
+    } catch (e) {
+      debugPrint('Day tracking on start: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    if (HomeScreen.openPage == _openPage) HomeScreen.openPage = null;
+    super.dispose();
   }
 
   Future<void> _loadPins() async {
@@ -153,6 +191,12 @@ class _HomeScreenState extends State<HomeScreen> {
       ..showSnackBar(SnackBar(content: Text(pinned ? '${page.title} unpinned' : '${page.title} pinned to Home'), behavior: SnackBarBehavior.floating));
   }
 
+  /// Menu's Edit: the pins this login sees, in order; pins it may not open now are kept after them.
+  void _setShownPins(List<String> shown) {
+    final hidden = [for (final k in _pins) if (!pinsFor(_pins, _opens).contains(k)) k];
+    unawaited(_savePins([...shown, ...hidden]));
+  }
+
   Future<void> _editPins() async {
     final picked = await showModalBottomSheet<List<String>>(
       context: context,
@@ -164,7 +208,21 @@ class _HomeScreenState extends State<HomeScreen> {
     if (picked != null && mounted) await _savePins(picked);
   }
 
+  /// Sales, Expense and Create (Day In) are in the bar only for a login with a page in them.
+  bool _shows(_Tab? tab) => switch (tab) {
+    _Tab.sales => _SalesTab.itemsFor(_opens).isNotEmpty,
+    _Tab.hr => pagesFor(erpHr, _opens).isNotEmpty,
+    null => _createActions.isNotEmpty,
+    _ => true,
+  };
+
+  /// The selected tab, or Home when this login does not have it.
+  _Tab get _current => _shows(_tab) ? _tab : _Tab.home;
+
   void _go(_Tab tab) => setState(() => _tab = tab);
+
+  /// Home's Manage: the Menu tab, where Quick Access is edited.
+  void _manageQuickAccess() => _go(_Tab.more);
   void _openDrawer() => _scaffold.currentState?.openDrawer();
   void _openSettings() => Navigator.of(context).push(
     MaterialPageRoute<void>(
@@ -188,6 +246,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final auth = widget.auth;
     if (module == erpHr) {
       switch (page.title) {
+        case 'Payroll Dashboard':
+          PayrollDashboardScreen.open(context, auth);
+        case 'Pending Approval':
+          PendingApprovalScreen.open(context, auth);
         case 'Attendance':
           AttendanceDetailsScreen.open(context, auth);
         case 'Daily Attendance':
@@ -221,6 +283,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (module == erpRtm) {
       switch (page.title) {
+        case 'RTM Dashboard':
+          _openRtmDashboard();
         case 'Outlet Setup':
           OutletListScreen.open(context, auth);
         case 'Retail Order':
@@ -229,6 +293,10 @@ class _HomeScreenState extends State<HomeScreen> {
           RetailCollectionScreen.open(context, auth);
         case 'Retail Delivery':
           RetailDeliveryScreen.open(context, auth);
+        case 'RTM Sales Analytics':
+          RtmSalesAnalyticsScreen.open(context, auth);
+        case 'Distributor Stock':
+          RtmStockReportScreen.open(context, auth);
         default:
           _openSoonPage(context, module.title, page);
       }
@@ -342,6 +410,10 @@ class _HomeScreenState extends State<HomeScreen> {
       AllReportsScreen.open(context, auth);
       return;
     }
+    if (page.title == 'Customer Profile') {
+      CustomerListScreen.open(context, auth);
+      return;
+    }
     if (page.title == 'Team Access') {
       TeamAccessScreen.open(context, auth);
       return;
@@ -377,6 +449,33 @@ class _HomeScreenState extends State<HomeScreen> {
     _openSoonPage(context, module.title, page);
   }
 
+  /// RTM Dashboard, with shortcuts to the RTM pages and Day In this login may open.
+  /// RTM Dashboard with every Quick Access tile; one the login may not open shows locked.
+  void _openRtmDashboard() {
+    final auth = widget.auth;
+    RtmShortcut tile(String title, IconData icon, Color color, List<String>? access, VoidCallback open) => (title: title, icon: icon, color: color, onTap: seesAny(_opens, access) ? open : null);
+    RtmDashboardScreen.open(context, auth, shortcuts: [
+      tile('Attendance', Icons.event_available_rounded, AppColors.orange, attendancePages, () => CheckInScreen.open(context, auth)),
+      tile('Retail Order', Icons.shopping_bag_rounded, AppColors.accent, ['/rtm/retail-order'], () => RetailOrderScreen.open(context, auth)),
+      tile('Delivery', Icons.local_shipping_rounded, AppColors.success, ['/rtm/delivery'], () => RetailDeliveryScreen.open(context, auth)),
+      tile('Collection', Icons.payments_rounded, AppColors.teal, ['/rtm/collection'], () => RetailCollectionScreen.open(context, auth)),
+      tile('Scan QR', Icons.qr_code_scanner_rounded, const Color(0xFF0F766E), const ['/rtm/retail-order', '/rtm/delivery', '/rtm/collection', '/rtm/outlet-setup'], () => OutletScan.start(context, auth, (
+            order: seesAny(_opens, const ['/rtm/retail-order']),
+            delivery: seesAny(_opens, const ['/rtm/delivery']),
+            collection: seesAny(_opens, const ['/rtm/collection']),
+            details: seesAny(_opens, const ['/rtm/outlet-setup']),
+          ))),
+      tile('Outlet Report', Icons.bar_chart_rounded, AppColors.violet, ['/rtm/sales-analytics'], () => RtmOutletReportScreen.open(context, auth)),
+      tile('Order Report', Icons.receipt_long_rounded, const Color(0xFF0EA5E9), ['/rtm/retail-order'], () => RtmOrderReportScreen.open(context, auth)),
+      tile('Outlet', Icons.storefront_rounded, AppColors.violet, ['/rtm/outlet-setup'], () => OutletListScreen.open(context, auth)),
+      tile('Expense/TA-DA', Icons.receipt_rounded, AppColors.orange, _tileAccess['expense'], _openExpense),
+      tile('Stock Report', Icons.inventory_2_rounded, AppColors.success, ['/rtm/distributor-stock'], () => RtmStockReportScreen.open(context, auth)),
+      tile('Sales Analytics', Icons.insights_rounded, AppColors.violet, ['/rtm/sales-analytics'], () => RtmSalesAnalyticsScreen.open(context, auth)),
+      tile('Day Closing', Icons.edit_note_rounded, AppColors.orange, attendancePages, () => CheckInScreen.open(context, auth)),
+    ]);
+  }
+
+
   /// A module's pages, as cards; a long press pins a page.
   void _openModule(ErpModule module) {
     final pages = pagesFor(module, _opens);
@@ -399,198 +498,196 @@ class _HomeScreenState extends State<HomeScreen> {
     'product-gallery' => ProductGalleryScreen.open(context, widget.auth),
     'inventory-report' => InventoryReportListScreen.open(context, widget.auth),
     'hr' => _openModule(erpHr),
-    'rtm' => _openModule(erpRtm),
+    'rtm' => seesAny(_opens, erpRtm.pages.first.access) ? _openRtmDashboard() : _openModule(erpRtm),
     'settings' => _openSettings(),
     _ => ComingSoonScreen.open(context, title: a.title, icon: a.icon, about: a.about),
   };
 
-  Widget _body() => switch (_tab) {
-    _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, pins: pinsFor(_pins, _opens), onMenu: _openDrawer, onProfile: _openProfile, onPage: _openPage, onManagePins: _editPins, onAction: _action, onSoon: _soon),
+  Widget _body() => switch (_current) {
+    _Tab.home => _Home(key: const ValueKey(_Tab.home), auth: widget.auth, pins: pinsFor(_pins, _opens), onMenu: _openDrawer, onProfile: _openProfile, onPage: _openPage, onManagePins: _manageQuickAccess, onAction: _action, onSoon: _soon),
     _Tab.sales => AnnotatedRegion<SystemUiOverlayStyle>(
       key: const ValueKey(_Tab.sales),
       value: SystemUiOverlayStyle.dark,
       child: _SalesTab(opens: _opens, onRtm: () => _openModule(erpRtm), onPage: _openPage, onRefresh: widget.auth.refreshUser),
     ),
-    _Tab.expense => AnnotatedRegion<SystemUiOverlayStyle>(key: const ValueKey(_Tab.expense), value: SystemUiOverlayStyle.dark, child: _ExpenseTab(auth: widget.auth, onRefresh: widget.auth.refreshUser)),
+    _Tab.hr => AnnotatedRegion<SystemUiOverlayStyle>(
+      key: const ValueKey(_Tab.hr),
+      value: SystemUiOverlayStyle.dark,
+      child: _HrTab(pages: pagesFor(erpHr, _opens), onPage: (p) => _openPage(erpHr, p), onRefresh: widget.auth.refreshUser),
+    ),
     _Tab.more => AnnotatedRegion<SystemUiOverlayStyle>(
       key: const ValueKey(_Tab.more),
       value: SystemUiOverlayStyle.dark,
-      child: _MoreTab(opens: _opens, pins: pinsFor(_pins, _opens), onPage: _openPage, onModule: _openModule, onTogglePin: _togglePin, onEditPins: _editPins, onSettings: _openSettings, onSignOut: () => _confirmSignOut(context, widget.auth), onRefresh: () => Future.wait([widget.auth.refreshUser(), _loadPins()])),
+      child: _MoreTab(auth: widget.auth, opens: _opens, pins: pinsFor(_pins, _opens), onPage: _openPage, onTogglePin: _togglePin, onSetPins: _setShownPins, onProfile: _openProfile, onSettings: _openSettings, onSignOut: () => _confirmSignOut(context, widget.auth), onRefresh: () => Future.wait([widget.auth.refreshUser(), _loadPins()])),
     ),
   };
 
+  /// What the + button offers this login: Day In, Retail Order, Outlet Setup.
+  ({_CreateAction? left, _CreateAction? centre, _CreateAction? right}) get _createChoices => (
+    centre: seesAny(_opens, attendancePages) ? _dayIn : null,
+    left: seesAny(_opens, const ['/rtm/retail-order']) ? _retailOrder : null,
+    right: seesAny(_opens, const ['/rtm/outlet-setup']) ? _outletSetup : null,
+  );
+
+  List<_CreateAction> get _createActions => [?_createChoices.left, ?_createChoices.centre, ?_createChoices.right];
+
   /// The + button: the screen dims and quick actions rise above a close (×) button.
   Future<void> _create() async {
+    final choices = _createChoices;
     final action = await showGeneralDialog<String>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Close',
       barrierColor: const Color(0x990F172A),
       transitionDuration: const Duration(milliseconds: 280),
-      pageBuilder: (dialog, _, _) => const _QuickActions(),
+      pageBuilder: (dialog, _, _) => _QuickActions(left: choices.left, centre: choices.centre, right: choices.right),
       transitionBuilder: (_, animation, _, child) => FadeTransition(
         opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
         child: child,
       ),
     );
     if (!mounted) return;
-    if (action == 'check-in') await CheckInScreen.open(context, widget.auth);
+    switch (action) {
+      case 'check-in':
+        await CheckInScreen.open(context, widget.auth);
+      case 'retail-order':
+        await RetailOrderScreen.open(context, widget.auth);
+      case 'outlet-setup':
+        await OutletListScreen.open(context, widget.auth);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final slots = [for (final s in _slots) if (_shows(s.tab)) s];
     return Scaffold(
+      extendBody: true,
       key: _scaffold,
       drawer: _SideMenu(auth: widget.auth, onProfile: _openProfile, onSettings: _openSettings, onPage: _openPage, onSignOut: () => _confirmSignOut(context, widget.auth)),
       body: AnimatedSwitcher(duration: const Duration(milliseconds: 260), switchInCurve: Curves.easeOutCubic, switchOutCurve: Curves.easeInCubic, child: _body()),
-      bottomNavigationBar: _CurvedBar(tab: _tab, onTab: _go, onCreate: _create),
+      bottomNavigationBar: _FloatingBar(key: ValueKey(slots.length), slots: slots, tab: _current, onTab: _go, onCreate: _create),
     );
   }
 }
 
-// ── Curved bottom bar ───────────────────────────────────────────────────────
+// ── Bottom bar ───────────────────────────────────────────────────────
 
-/// One slot in the curved bar. [tab] is null for "Create", which opens a sheet instead.
+/// One slot in the bottom bar. [tab] is null for "Create", which opens a sheet instead.
 class _Slot {
-  const _Slot(this.label, this.icon, this.selectedIcon, [this.tab]);
+  const _Slot(this.label, this.icon, this.selectedIcon, this.colors, [this.tab]);
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+
+  /// The icon's gradient, light to deep.
+  final List<Color> colors;
   final _Tab? tab;
 }
 
-const _slots = [_Slot('Dashboard', Icons.home_outlined, Icons.home_rounded, _Tab.home), _Slot('Sales', Icons.storefront_outlined, Icons.storefront_rounded, _Tab.sales), _Slot('Create', Icons.add_rounded, Icons.add_rounded), _Slot('Expense', Icons.description_outlined, Icons.description_rounded, _Tab.expense), _Slot('More', Icons.apps_rounded, Icons.apps_rounded, _Tab.more)];
+const _slots = [
+  _Slot('Home', Icons.home_rounded, Icons.home_rounded, [Color(0xFF60A5FA), Color(0xFF2563EB)], _Tab.home),
+  _Slot('Sales', Icons.storefront_rounded, Icons.storefront_rounded, [Color(0xFFFBBF24), Color(0xFFEA580C)], _Tab.sales),
+  _Slot('Create', Icons.add_rounded, Icons.add_rounded, [Color(0xFF60A5FA), Color(0xFF2563EB)]),
+  _Slot('HR', Icons.groups_rounded, Icons.groups_rounded, [Color(0xFFA78BFA), Color(0xFF7C3AED)], _Tab.hr),
+  _Slot('Menu', Icons.apps_rounded, Icons.apps_rounded, [Color(0xFFF472B6), Color(0xFFDB2777)], _Tab.more),
+];
 
-/// The curved, labelled bottom bar (curved_labeled_navigation_bar): the selected tab's icon
-/// rises into a blue circle in the curve. The package has a fixed height, so the phone's own
-/// navigation inset (3-button bar or gesture bar) is added below it here.
-class _CurvedBar extends StatelessWidget {
-  const _CurvedBar({required this.tab, required this.onTab, required this.onCreate});
-  final _Tab tab;
-  final ValueChanged<_Tab> onTab;
-  final VoidCallback onCreate;
+/// One choice of the + button.
+typedef _CreateAction = ({String id, String label, IconData icon, List<Color> colors});
+
+const _dayIn = (id: 'check-in', label: 'Day In', icon: Icons.fingerprint_rounded, colors: [Color(0xFF34D399), Color(0xFF059669)]);
+const _retailOrder = (id: 'retail-order', label: 'Retail Order', icon: Icons.shopping_bag_rounded, colors: [Color(0xFF60A5FA), Color(0xFF2563EB)]);
+const _outletSetup = (id: 'outlet-setup', label: 'Outlet Setup', icon: Icons.storefront_rounded, colors: [Color(0xFFF472B6), Color(0xFFC026D3)]);
+
+/// What the + button offers, over a dimmed screen: Day In in the middle, raised, with Retail
+/// Order and Outlet Setup on either side. The × sits where the + was; a tap anywhere else
+/// closes it too. Pops the chosen action's id.
+class _QuickActions extends StatelessWidget {
+  const _QuickActions({this.left, this.centre, this.right});
+  final _CreateAction? left, centre, right;
 
   @override
   Widget build(BuildContext context) {
-    final index = _slots.indexWhere((s) => s.tab == tab);
     final inset = MediaQuery.viewPaddingOf(context).bottom;
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        boxShadow: [BoxShadow(color: Color(0x140F172A), blurRadius: 20, offset: Offset(0, -4))],
-      ),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: inset),
-        child: CurvedNavigationBar(
-          index: index,
-          height: 72,
-          color: AppColors.surface,
-          backgroundColor: AppColors.canvas,
-          buttonBackgroundColor: AppColors.accent,
-          animationCurve: Curves.easeOutCubic,
-          animationDuration: const Duration(milliseconds: 420),
-          iconPadding: 13,
-          // "Create" opens its sheet and leaves the selected tab where it is.
-          letIndexChange: (i) {
-            final slot = _slots[i];
-            if (slot.tab == null) {
-              onCreate();
-              return false;
-            }
-            return true;
-          },
-          onTap: (i) => onTab(_slots[i].tab!),
-          items: [
-            for (final (i, s) in _slots.indexed)
-              CurvedNavigationBarItem(
-                child: Semantics(
-                  label: s.label,
-                  selected: i == index,
-                  button: true,
-                  child: Icon(i == index ? s.selectedIcon : s.icon, size: s.tab == null ? 28 : 24, color: i == index ? Colors.white : (s.tab == null ? AppColors.accent : AppColors.inkMuted)),
-                ),
-                label: s.label,
-                labelStyle: TextStyle(fontSize: 12, fontWeight: i == index ? FontWeight.w700 : FontWeight.w500, color: i == index ? AppColors.accent : AppColors.inkMuted),
+    final width = MediaQuery.sizeOf(context).width;
+    // The × centre, then each choice's centre from it.
+    final base = inset + _createCentre;
+    Widget choice(_CreateAction a, double dx, double rise, int order) => Positioned(
+      left: width / 2 + dx - 60,
+      width: 120,
+      bottom: base + rise - 32,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: Duration(milliseconds: 360 + order * 60),
+        curve: Curves.easeOutBack,
+        builder: (_, t, child) => Opacity(
+          opacity: t.clamp(0, 1),
+          child: Transform.translate(
+            offset: Offset(-dx * (1 - t), rise * (1 - t)),
+            child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
+          ),
+        ),
+        child: Semantics(
+          button: true,
+          label: a.label,
+          child: GestureDetector(
+            onTap: () => Navigator.pop(context, a.id),
+            child: ExcludeSemantics(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: RadialGradient(center: const Alignment(-0.3, -0.4), radius: 0.95, colors: [Color.lerp(a.colors.first, Colors.white, 0.25)!, ...a.colors]),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 3),
+                      boxShadow: [BoxShadow(color: a.colors.last.withValues(alpha: 0.5), blurRadius: 20, offset: const Offset(0, 8))],
+                    ),
+                    child: Icon(a.icon, color: Colors.white, size: 30),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    a.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700, decoration: TextDecoration.none, shadows: [Shadow(color: Color(0x66000000), blurRadius: 6)]),
+                  ),
+                ],
               ),
-          ],
+            ),
+          ),
         ),
       ),
     );
-  }
-}
 
-/// What the + button offers, over a dimmed screen. The × sits where the + was;
-/// a tap anywhere else closes it too. Pops the chosen action's id.
-class _QuickActions extends StatelessWidget {
-  const _QuickActions();
-
-  @override
-  Widget build(BuildContext context) {
-    final inset = MediaQuery.viewPaddingOf(context).bottom;
     return Stack(
       children: [
+        if (left case final a?) choice(a, -112, 96, 1),
+        if (centre case final a?) choice(a, 0, 150, 0),
+        if (right case final a?) choice(a, 112, 96, 2),
         Positioned(
-          left: 0,
-          right: 0,
-          bottom: inset + 23,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: 1),
-                duration: const Duration(milliseconds: 380),
-                curve: Curves.easeOutBack,
-                builder: (_, t, child) => Opacity(
-                  opacity: t.clamp(0, 1),
-                  child: Transform.translate(
-                    offset: Offset(0, 40 * (1 - t)),
-                    child: Transform.scale(scale: 0.7 + 0.3 * t, child: child),
-                  ),
-                ),
-                child: Semantics(
-                  button: true,
-                  label: 'Day In',
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context, 'check-in'),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 72,
-                          height: 72,
-                          decoration: BoxDecoration(
-                            color: AppColors.orange,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 3),
-                            boxShadow: [BoxShadow(color: AppColors.orange.withValues(alpha: 0.45), blurRadius: 22, offset: const Offset(0, 8))],
-                          ),
-                          child: const Icon(Icons.location_on_rounded, color: Colors.white, size: 34),
-                        ),
-                        const SizedBox(height: 10),
-                        const Text(
-                          'Day In',
-                          style: TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w600, decoration: TextDecoration.none),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+          left: width / 2 - 28,
+          bottom: base - 28,
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            child: Ink(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const RadialGradient(center: Alignment(-0.3, -0.4), radius: 0.95, colors: [Color(0xFFFCA5A5), Color(0xFFF87171), Color(0xFFDC2626)]),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
+                boxShadow: [BoxShadow(color: const Color(0xFFDC2626).withValues(alpha: 0.45), blurRadius: 18, offset: const Offset(0, 7))],
               ),
-              const SizedBox(height: 34),
-              Material(
-                color: AppColors.accent,
-                shape: const CircleBorder(),
-                elevation: 4,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: () => Navigator.pop(context),
-                  child: const SizedBox(
-                    width: 56,
-                    height: 56,
-                    child: Icon(Icons.close_rounded, color: Colors.white, size: 28, semanticLabel: 'Close'),
-                  ),
-                ),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => Navigator.pop(context),
+                child: const Icon(Icons.close_rounded, color: Colors.white, size: 28, semanticLabel: 'Close'),
               ),
-            ],
+            ),
           ),
         ),
       ],
@@ -699,6 +796,8 @@ class _SideMenu extends StatelessWidget {
           const Divider(),
           Expanded(
             child: ListView(
+              // Opens where it was left.
+              key: const PageStorageKey('sidebar'),
               padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
               children: [_ModuleMenu(auth: auth, onSettings: onSettings, onPage: onPage, onProfile: onProfile)],
             ),
@@ -756,7 +855,7 @@ class _ModuleMenu extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const _Section('Modules'),
-        for (final (m, pages) in menuFor(user.opens)) _MenuGroup(icon: m.icon, color: m.color, title: m.title, options: [for (final page in pages) (page.title, page.icon, then(() => onPage(m, page)))]),
+        for (final (m, pages) in menuFor(user.opens)) _MenuGroup(id: '${user.id}/${m.title}', icon: m.icon, color: m.color, title: m.title, options: [for (final page in pages) (page.title, page.icon, then(() => onPage(m, page)))]),
         const _Section('Account'),
         _MenuTile(icon: Icons.person_outline, title: 'My profile', onTap: then(onProfile)),
         _MenuTile(icon: Icons.lock_outline, title: 'Change password', onTap: then(() => ChangePasswordScreen.open(context, auth))),
@@ -839,9 +938,12 @@ class _MenuTile extends StatelessWidget {
   }
 }
 
-/// A module in the sidebar that opens in place to show its options.
+/// A module in the sidebar that opens in place to show its options, and stays open the next
+/// time the sidebar is opened until it is closed.
 class _MenuGroup extends StatefulWidget {
-  const _MenuGroup({required this.icon, required this.color, required this.title, required this.options});
+  const _MenuGroup({required this.id, required this.icon, required this.color, required this.title, required this.options});
+  /// Which user's module this is, so one user's open modules do not open for another.
+  final String id;
   final IconData icon;
   final Color color;
   final String title;
@@ -852,7 +954,12 @@ class _MenuGroup extends StatefulWidget {
 }
 
 class _MenuGroupState extends State<_MenuGroup> {
-  bool _open = false;
+  /// The modules left open; the sidebar is built anew each time it opens.
+  static final _opened = <String>{};
+
+  bool get _open => _opened.contains(widget.id);
+
+  void _toggle() => setState(() => _open ? _opened.remove(widget.id) : _opened.add(widget.id));
 
   @override
   Widget build(BuildContext context) {
@@ -873,18 +980,13 @@ class _MenuGroupState extends State<_MenuGroup> {
               Semantics(
                 expanded: _open,
                 child: InkWell(
-                  onTap: () => setState(() => _open = !_open),
+                  onTap: _toggle,
                   child: Container(
                     constraints: const BoxConstraints(minHeight: 50),
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     child: Row(
                       children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(color: widget.color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(11)),
-                          child: Icon(widget.icon, color: widget.color, size: 21),
-                        ),
+                        AppIcon(widget.title, fallback: widget.icon, color: widget.color, size: 34),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
@@ -920,8 +1022,8 @@ class _MenuGroupState extends State<_MenuGroup> {
                                 padding: const EdgeInsets.fromLTRB(20, 6, 12, 6),
                                 child: Row(
                                   children: [
-                                    Icon(icon, size: 20, color: AppColors.inkMuted),
-                                    const SizedBox(width: 14),
+                                    AppIcon(title, fallback: icon, color: widget.color, size: 26),
+                                    const SizedBox(width: 12),
                                     Expanded(
                                       child: Text(title, style: const TextStyle(fontSize: 15, color: AppColors.inkSoft)),
                                     ),
@@ -961,6 +1063,7 @@ _Action _pinAction(String key) {
   return _Action(key, p.title, m.title, m.icon, m.color, p.about ?? '');
 }
 
+
 const _allMenu = [
   _Action('sales-report', 'Sales Report', 'All Sales Report', Icons.bar_chart_rounded, AppColors.accent, 'Sales reports.'),
   _Action('inventory-report', 'Inventory Report', 'All Inventory', Icons.inventory_2_rounded, AppColors.success, 'Stock and movement reports.'),
@@ -975,358 +1078,16 @@ const _allMenu = [
 
 /// What opens an All Menu tile; the tiles not named are open to every login.
 final _tileAccess = <String, List<String>>{
+  'expense': ['/accounts/expenses'],
+  // The ERP has no CRM permission to give, so only the master sees it.
+  'crm': [],
   'sales-report': ['/sales/reports'],
   'inventory-report': ['/inventory/inventory-reports'],
   'product-gallery': ['/sales/orders'],
   'rtm': [for (final p in erpRtm.pages) ...?p.access],
+  'contact': workspacePages,
+  'hr': [for (final p in erpHr.pages) ...?p.access],
 };
-
-class _Home extends StatefulWidget {
-  const _Home({super.key, required this.auth, required this.pins, required this.onMenu, required this.onProfile, required this.onPage, required this.onManagePins, required this.onAction, required this.onSoon});
-  final AuthService auth;
-  final List<String> pins;
-  final VoidCallback onMenu;
-  final VoidCallback onProfile;
-  final void Function(ErpModule module, ErpPage page) onPage;
-  final VoidCallback onManagePins;
-  final ValueChanged<_Action> onAction;
-  final void Function(String title, IconData icon) onSoon;
-
-  @override
-  State<_Home> createState() => _HomeState();
-}
-
-class _HomeState extends State<_Home> {
-  late DateTime _now = DateTime.now();
-  Timer? _clock;
-
-  @override
-  void initState() {
-    super.initState();
-    _clock = Timer.periodic(const Duration(seconds: 30), (_) => setState(() => _now = DateTime.now()));
-  }
-
-  @override
-  void dispose() {
-    _clock?.cancel();
-    super.dispose();
-  }
-
-  /// Pull to refresh: the user's name, office and photo again from the ERP.
-  Future<void> _refresh() async {
-    final auth = widget.auth;
-    await Future.wait([auth.refreshUser(), ProfilePhotos.sync(auth.db, auth.user!.id)]);
-    if (mounted) setState(() => _now = DateTime.now());
-  }
-
-  void _openPin(_Action a) {
-    final (m, p) = findPin(a.id)!;
-    widget.onPage(m, p);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final quick = [for (final key in widget.pins) _pinAction(key)];
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
-      child: DecoratedBox(
-        decoration: const BoxDecoration(gradient: _pageGradient),
-        child: Column(
-          children: [
-            _HomeHeader(auth: widget.auth, now: _now, onMenu: widget.onMenu, onProfile: widget.onProfile, onBell: () => NotificationScreen.open(context, widget.auth)),
-            Expanded(
-              child: LogoRefresh(
-                onRefresh: _refresh,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 22, 20, 32),
-                  children: [
-                    _SectionTitle(
-                      'Quick Actions',
-                      action: TextButton(
-                        onPressed: widget.onManagePins,
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(44, 44),
-                          foregroundColor: AppColors.accentStrong,
-                          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                        ),
-                        child: const Text('Manage'),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (quick.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text('No quick actions. Tap Manage to add some.', style: TextStyle(color: AppColors.inkMuted.withValues(alpha: 0.9))),
-                      )
-                    else
-                      _TileGrid(actions: quick, onTap: _openPin, delay: 60),
-                    const SizedBox(height: 26),
-                    const _SectionTitle('All Menu'),
-                    const SizedBox(height: 14),
-                    _TileGrid(actions: [for (final a in _allMenu) if (seesAny(widget.auth.user?.opens, _tileAccess[a.id])) a], onTap: widget.onAction, delay: 160),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The blue band at the top: menu, company, notifications, and who is signed in.
-class _HomeHeader extends StatelessWidget {
-  const _HomeHeader({required this.auth, required this.now, required this.onMenu, required this.onProfile, required this.onBell});
-  final AuthService auth;
-  final DateTime now;
-  final VoidCallback onMenu;
-  final VoidCallback onProfile;
-  final VoidCallback onBell;
-
-  @override
-  Widget build(BuildContext context) {
-    final user = auth.user!;
-    final company = user.businessUnit ?? user.company ?? 'Bridge One';
-    final address = user.officeAddress ?? user.office;
-    final white = Colors.white.withValues(alpha: 0.92);
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF3346E0), Color(0xFF5B3EE6)]),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(18)),
-        boxShadow: [BoxShadow(color: Color(0x333346E0), blurRadius: 18, offset: Offset(0, 6))],
-      ),
-      padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
-            child: Row(
-              children: [
-                _GlassButton(icon: Icons.menu_rounded, label: 'Menu', onTap: onMenu),
-                const SizedBox(width: 14),
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
-                  child: const Icon(Icons.apartment_rounded, color: AppColors.accentStrong, size: 24),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    company,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _GlassButton(icon: Icons.notifications_none_rounded, label: 'Notifications', onTap: onBell),
-              ],
-            ),
-          ),
-          Divider(height: 1, color: Colors.white.withValues(alpha: 0.18)),
-          Semantics(
-            button: true,
-            label: 'Profile',
-            child: InkWell(
-              onTap: onProfile,
-              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(18)),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 12, 18),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                      child: ProfileAvatar(
-                        userId: user.id,
-                        initials: user.initials,
-                        size: 70,
-                        background: const LinearGradient(colors: [AppColors.accentSoft, AppColors.accentSoft]),
-                        foreground: AppColors.accentStrong,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            user.employeeName ?? user.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(user.phone, style: TextStyle(fontSize: 15, color: white)),
-                          if (address != null && address.isNotEmpty)
-                            Text(
-                              address,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 14.5, color: white),
-                            ),
-                          const SizedBox(height: 2),
-                          Row(
-                            children: [
-                              Icon(_greetingIcon(now), size: 17, color: white),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  '${_greeting(now)}  ·  ${_shortDate(now)}  ·  ${_time(now)}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 14.5, color: white),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 30),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A see-through square button on the blue header.
-class _GlassButton extends StatelessWidget {
-  const _GlassButton({required this.icon, required this.label, required this.onTap});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.white.withValues(alpha: 0.16),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
-    ),
-    child: InkWell(
-      customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      onTap: onTap,
-      child: SizedBox(
-        width: 48,
-        height: 48,
-        child: Icon(icon, color: Colors.white, size: 26, semanticLabel: label),
-      ),
-    ),
-  );
-}
-
-class _SectionTitle extends StatelessWidget {
-  const _SectionTitle(this.text, {this.action});
-  final String text;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Expanded(
-        child: Text(
-          text,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, color: AppColors.ink),
-        ),
-      ),
-      ?action,
-    ],
-  );
-}
-
-/// Three tiles a row.
-class _TileGrid extends StatelessWidget {
-  const _TileGrid({required this.actions, required this.onTap, required this.delay});
-  final List<_Action> actions;
-  final ValueChanged<_Action> onTap;
-  final int delay;
-
-  @override
-  Widget build(BuildContext context) {
-    final scale = MediaQuery.textScalerOf(context).scale(1);
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.zero,
-      itemCount: actions.length,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, mainAxisSpacing: 14, crossAxisSpacing: 14, mainAxisExtent: 112 + 52 * scale),
-      itemBuilder: (_, i) => FadeIn(
-        delay: Duration(milliseconds: delay + i * 35),
-        child: _ActionTile(action: actions[i], onTap: () => onTap(actions[i])),
-      ),
-    );
-  }
-}
-
-class _ActionTile extends StatelessWidget {
-  const _ActionTile({required this.action, required this.onTap});
-  final _Action action;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = action.color;
-    final light = Color.lerp(c, Colors.white, 0.3)!;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: const [BoxShadow(color: Color(0x1A0F172A), blurRadius: 14, offset: Offset(0, 6))],
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomCenter, colors: [Color.lerp(c, Colors.white, 0.84)!, Colors.white]),
-        border: Border.all(color: Colors.white, width: 1.2),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 18, 8, 12),
-            child: Column(
-              children: [
-                Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(15),
-                    gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [light, c]),
-                    boxShadow: [BoxShadow(color: c.withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 4))],
-                  ),
-                  child: Icon(action.icon, color: Colors.white, size: 28),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  action.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink, height: 1.2),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  action.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, color: AppColors.inkMuted),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// Edit pins: pick which pages Home and More keep at hand, in the order picked.
 class _ManagePins extends StatefulWidget {
@@ -1435,16 +1196,16 @@ const _salesItems = [
   _SalesItem('Sales Delivery', Icons.local_shipping_rounded, AppColors.success, 'Goods delivered against sales orders.'),
   _SalesItem('Sales Return', Icons.keyboard_return_rounded, AppColors.accent, 'Goods returned by customers.'),
   _SalesItem('Sales Collection', Icons.local_atm_rounded, _amber, 'Money collected from customers against their dues.'),
-  _SalesItem('Field Collection', Icons.monetization_on_rounded, _amber, 'Money collected from customers in the field.'),
   _SalesItem('Advance Collection', Icons.bolt_rounded, _amber, 'Money taken from customers in advance.'),
-  _SalesItem('Item', Icons.inventory_2_rounded, AppColors.success, 'Items you can sell, with their prices and stock.'),
+  _SalesItem('Field Collection', Icons.monetization_on_rounded, _amber, 'Money collected from customers in the field.'),
+  _SalesItem('Item List', Icons.inventory_2_rounded, AppColors.success, 'Items you can sell, with their prices and stock.'),
   _SalesItem('RTM', Icons.storefront_rounded, _pink, ''),
 ];
 
 /// The soft background the Sales tab and its pages share.
 const _pageGradient = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF1ECFB), Color(0xFFF5F1F6), Color(0xFFE5EDFB)]);
 
-/// Sales in the bottom bar: its pages as cards. RTM opens its own list.
+/// Sales in the bottom bar: its pages in one card, as a list or a grid. RTM opens its own list.
 class _SalesTab extends StatelessWidget {
   const _SalesTab({required this.opens, required this.onRtm, required this.onPage, required this.onRefresh});
   final Set<String>? opens;
@@ -1452,12 +1213,17 @@ class _SalesTab extends StatelessWidget {
   final RefreshCallback onRefresh;
   final VoidCallback onRtm;
 
+  /// Shorter names under the icons in the grid.
+  static const _gridNames = {'Sales Quotation': 'Quotation', 'Sales Order': 'Order', 'Sales Delivery': 'Delivery', 'Sales Return': 'Return', 'Advance Collection': 'Advance'};
+
   static List<String>? _access(_SalesItem item) => switch (item.title) {
     'RTM' => _tileAccess['rtm'],
     'Field Collection' => const ['/sales/collections'],
-    'Item' => const ['/configuration/entity-master-data/item-profile'],
     _ => erpSales.pages.where((p) => p.title == item.title).firstOrNull?.access,
   };
+
+  /// What a login that may open [opens] sees here.
+  static List<_SalesItem> itemsFor(Set<String>? opens) => [for (final s in _salesItems) if (seesAny(opens, _access(s))) s];
 
   void _open(BuildContext context, _SalesItem item) {
     if (item.title == 'RTM') return onRtm();
@@ -1469,8 +1235,15 @@ class _SalesTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shown = [for (final s in _salesItems) if (seesAny(opens, _access(s))) s];
-    return _CardList(title: 'Sales', items: [for (final s in shown) (s.title, s.icon, s.color)], onTap: (i) => _open(context, shown[i]), onRefresh: onRefresh);
+    final shown = itemsFor(opens);
+    return _PageListTab(
+      title: 'Sales',
+      onRefresh: onRefresh,
+      rows: [
+        for (final s in shown)
+          _MenuRow(title: s.title, gridTitle: _gridNames[s.title], icon: s.title, fallback: s.icon, color: s.color, onTap: () => _open(context, s)),
+      ],
+    );
   }
 }
 
@@ -1583,7 +1356,6 @@ class _ListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final light = Color.lerp(color, Colors.white, 0.3)!;
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
@@ -1605,16 +1377,7 @@ class _ListCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 9, 12, 9),
               child: Row(
                 children: [
-                  Container(
-                    width: 42,
-                    height: 42,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [light, color]),
-                      boxShadow: [BoxShadow(color: color.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 3))],
-                    ),
-                    child: Icon(icon, color: Colors.white, size: 22),
-                  ),
+                  AppIcon(title, fallback: icon, color: color, size: 44),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Text(
@@ -1640,18 +1403,20 @@ void _openSoonPage(BuildContext context, String moduleTitle, ErpPage page) => Co
 
 const _expenseItems = [_SalesItem('Expense', Icons.attach_money_rounded, _amber, 'Your expenses, for approval and payment.'), _SalesItem('Advance', Icons.money_rounded, _amber, 'Money taken in advance, and how it is settled.')];
 
-/// Expense in the bottom bar: expenses and advances as cards.
-class _ExpenseTab extends StatelessWidget {
-  const _ExpenseTab({required this.auth, required this.onRefresh});
-  final AuthService auth;
+/// HR in the bottom bar: the HR pages this login may open, in one card, as a list or a grid.
+class _HrTab extends StatelessWidget {
+  const _HrTab({required this.pages, required this.onPage, required this.onRefresh});
+  final List<ErpPage> pages;
+  final ValueChanged<ErpPage> onPage;
   final RefreshCallback onRefresh;
 
   @override
-  Widget build(BuildContext context) => _CardList(
-    title: 'Expense',
+  Widget build(BuildContext context) => _PageListTab(
+    title: 'HR',
     onRefresh: onRefresh,
-    items: [for (final e in _expenseItems) (e.title, e.icon, e.color)],
-    onTap: (i) => ExpenseListScreen.open(context, auth, advance: i == 1),
+    rows: [
+      for (final p in pages) _MenuRow(title: p.title, gridTitle: _MoreTabState._gridName(erpHr, p), icon: p.title, fallback: p.icon, color: erpHr.color, onTap: () => onPage(p)),
+    ],
   );
 }
 
@@ -1676,18 +1441,4 @@ Future<void> _confirmSignOut(BuildContext context, AuthService auth) async {
 
 String _greeting(DateTime t) => t.hour < 12 ? 'Good morning' : (t.hour < 17 ? 'Good afternoon' : 'Good evening');
 
-IconData _greetingIcon(DateTime t) => t.hour < 12 ? Icons.wb_sunny_outlined : (t.hour < 17 ? Icons.wb_cloudy_outlined : Icons.nights_stay_outlined);
-
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/// "17 Dec".
-String _shortDate(DateTime t) {
-  final l = t.toLocal();
-  return '${l.day} ${_months[l.month - 1]}';
-}
-
-String _time(DateTime t) {
-  final l = t.toLocal();
-  final hour = l.hour % 12 == 0 ? 12 : l.hour % 12;
-  return '$hour:${l.minute.toString().padLeft(2, '0')} ${l.hour < 12 ? 'AM' : 'PM'}';
-}

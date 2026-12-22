@@ -6,8 +6,11 @@ import 'package:flutter/services.dart';
 import '../core/money.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
+import '../customers/add_customer_dialog.dart';
+import '../customers/customer_api.dart';
 import '../widgets/animated_logo.dart';
 import 'quotation_api.dart';
+import 'quotation_dialogs.dart';
 import 'quotation_screen.dart';
 
 /// A line being entered: the item, and the figures as typed.
@@ -23,9 +26,12 @@ class _Line {
 /// Sales › Create Sales Quotation in three steps: the customer, the items, then a review of
 /// what will be saved (offers applied) before Save. Returns the saved quotation.
 class QuotationFormScreen extends StatefulWidget {
-  const QuotationFormScreen({super.key, required this.api, required this.scope});
+  const QuotationFormScreen({super.key, required this.api, required this.scope, this.customers});
   final QuotationApi api;
   final SalesScope scope;
+
+  /// Saves a customer added from the form (the same login's, unless a test gives its own).
+  final CustomerApi? customers;
 
   static Future<({String id, String number})?> open(BuildContext context, {required QuotationApi api, required SalesScope scope}) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => QuotationFormScreen(api: api, scope: scope)));
@@ -46,6 +52,16 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
   var _includingVat = false;
   final _mobile = TextEditingController();
   final _address = TextEditingController();
+  final _person = TextEditingController();
+  final _contactNo = TextEditingController();
+  final _remarksBody = TextEditingController();
+  final _remarksFooter = TextEditingController();
+  var _type = QuotationApi.types.first;
+  var _terms = const <QuotationTerm>[];
+
+  /// Set when this login may create customers: the add-customer icon shows.
+  late final _customers = widget.customers ?? CustomerApi(_api.db, userId: _api.userId);
+  SalesScope? _customerScope;
   final _subject = TextEditingController();
   final _reference = TextEditingController();
   final _lines = <_Line>[];
@@ -58,11 +74,12 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
   void initState() {
     super.initState();
     _loadMasters();
+    _loadCustomerAccess();
   }
 
   @override
   void dispose() {
-    for (final c in [_mobile, _address, _subject, _reference]) {
+    for (final c in [_mobile, _address, _person, _contactNo, _subject, _reference, _remarksBody, _remarksFooter]) {
       c.dispose();
     }
     super.dispose();
@@ -72,26 +89,45 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
     setState(() => _error = null);
     try {
       final m = await _api.masters(widget.scope);
-      if (mounted) setState(() => _masters = m);
+      if (mounted) {
+        setState(() {
+          _masters = m;
+          _terms = m.terms;
+        });
+      }
     } on SalesException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
   }
 
-  QuotationInput get _input => QuotationInput(
+  Future<void> _loadCustomerAccess() async {
+    try {
+      final scope = await _customers.scope();
+      if (mounted && scope.may('create') && scope.unit.id == widget.scope.unit.id) setState(() => _customerScope = scope);
+    } on SalesException {
+      // No Customer Profile access: the form works without adding customers.
+    }
+  }
+
+  QuotationInput get _input => _inputWith([for (final l in _lines) l.input]);
+
+  QuotationInput _inputWith(List<QuotationLineInput> lines) => QuotationInput(
         officeId: _officeId ?? '',
         customerId: _customer?.id ?? '',
         quotationDate: _api.today,
         validTill: _validTill,
         contactMobile: _mobile.text,
         billingAddress: _address.text,
-        billingContactNo: _customer?.contactNo ?? '',
-        billingContactPerson: _customer?.contactPerson ?? '',
+        billingContactNo: _contactNo.text,
+        billingContactPerson: _person.text,
         subject: _subject.text,
         reference: _reference.text,
+        quotationType: _type,
+        remarksBody: _remarksBody.text,
+        remarksFooter: _remarksFooter.text,
         includingVat: _includingVat,
-        terms: _masters?.terms ?? const [],
-        lines: [for (final l in _lines) l.input],
+        terms: _terms,
+        lines: lines,
       );
 
   QuotationTotals get _running => quotationTotals([for (final l in _lines) l.input], includingVat: _includingVat);
@@ -106,17 +142,7 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
       if (_officeId == null) return _toast('Office is required.');
       if (_customer == null) return _toast('Select a customer.');
       if (_validTill.isBefore(_api.today)) return _toast('Valid Till Date cannot be before the Create Date.');
-      final head = QuotationApi.validate(QuotationInput(
-        officeId: _officeId!,
-        customerId: _customer!.id,
-        quotationDate: _api.today,
-        validTill: _validTill,
-        contactMobile: _mobile.text,
-        billingAddress: _address.text,
-        subject: _subject.text,
-        reference: _reference.text,
-        lines: const [QuotationLineInput(itemId: '-', qty: 1, rate: 1)],
-      ));
+      final head = QuotationApi.validate(_inputWith(const [QuotationLineInput(itemId: '-', qty: 1, rate: 1)]));
       if (head != null) return _toast(head);
       setState(() => _step = 1);
     } else if (_step == 1) {
@@ -181,11 +207,35 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
 
   Future<void> _pickCustomer() async {
     final picked = await showDialog<QuotationCustomer>(context: context, builder: (_) => _CustomerPicker(api: _api, scope: widget.scope));
-    if (picked == null || !mounted) return;
+    if (picked != null && mounted) await _select(picked);
+  }
+
+  Future<void> _addCustomer() async {
+    final office = _officeId, scope = _customerScope;
+    if (scope == null) return;
+    if (office == null) return _toast('Office is required.');
+    final saved = await AddCustomerDialog.open(context, api: _customers, scope: scope, officeId: office);
+    if (saved == null || !mounted) return;
+    try {
+      final customer = await _api.customer(widget.scope, saved.id);
+      if (!mounted) return;
+      if (customer == null) return _toast('Customer ${saved.code} is saved, but it is outside your sales area.');
+      _toast('Customer ${customer.name} added and selected.');
+      await _select(customer);
+    } on SalesException {
+      if (mounted) _toast('Customer ${saved.code} is saved. Pick it from Select Customer.');
+    }
+  }
+
+  /// Puts [picked] on the quotation with its own mobile, address and billing contact.
+  Future<void> _select(QuotationCustomer picked) async {
+    if (picked.id == _customer?.id) return;
     setState(() {
       _customer = picked;
       _mobile.text = picked.phone ?? '';
-      if (_address.text.trim().isEmpty) _address.text = picked.address ?? '';
+      _address.text = picked.address ?? '';
+      _person.text = picked.contactPerson ?? '';
+      _contactNo.text = picked.contactNo ?? '';
     });
     // This customer's rates on the lines entered so far, as the ERP form does.
     if (_lines.isNotEmpty && _officeId != null) {
@@ -202,6 +252,29 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
         // Keep the rates typed.
       }
     }
+  }
+
+  void _shippingDetails() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => QuotationShippingDialog(api: _api, scope: widget.scope, customerId: _customer!.id, address: _address, person: _person, contactNo: _contactNo, mobile: _mobile),
+    );
+  }
+
+  void _otherOptions() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => QuotationOptionsDialog(
+        subject: _subject,
+        reference: _reference,
+        remarksBody: _remarksBody,
+        remarksFooter: _remarksFooter,
+        type: _type,
+        terms: _terms,
+        onType: (v) => _type = v,
+        onTerms: (v) => _terms = v,
+      ),
+    );
   }
 
   Future<void> _pickValidTill() async {
@@ -328,19 +401,45 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
         Row(children: [
           Expanded(
             child: SalesTapField(
-              label: 'Customer',
+              label: 'Select Customer',
               required: true,
+              compact: true,
               value: _customer?.label,
               placeholder: 'Select Customer',
               icon: Icons.keyboard_arrow_down_rounded,
               onTap: _pickCustomer,
             ),
           ),
-          const SizedBox(width: 10),
+          if (_customerScope != null)
+            IconButton(
+              tooltip: 'Add Customer',
+              onPressed: _addCustomer,
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.group_add_rounded, color: AppColors.accent, size: 28),
+            )
+          else
+            const SizedBox(width: 10),
           Expanded(
-            child: SalesTapField(label: 'Valid Till Date', required: true, value: quotationDate(_validTill), icon: Icons.calendar_month_rounded, onTap: _pickValidTill),
+            child: SalesTapField(label: 'Valid Till Date', required: true, compact: true, value: quotationDate(_validTill), icon: Icons.calendar_month_rounded, onTap: _pickValidTill),
           ),
         ]),
+        if (_customer != null) ...[
+          const SizedBox(height: 12),
+          Material(
+            color: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(12),
+            child: Row(children: [
+              for (final (label, onTap) in [('Shipping Details', _shippingDetails), ('Other Options', _otherOptions)])
+                Expanded(
+                  child: TextButton(
+                    onPressed: onTap,
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+                    child: Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.accentStrong)),
+                  ),
+                ),
+            ]),
+          ),
+        ],
         const SizedBox(height: 6),
         CheckboxListTile(
           value: _includingVat,
@@ -350,14 +449,7 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
           title: const Text('Including VAT', style: TextStyle(fontSize: 16, color: AppColors.inkSoft)),
           subtitle: const Text('Unit prices already include VAT.', style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
         ),
-        const SizedBox(height: 6),
-        TextField(controller: _mobile, keyboardType: TextInputType.phone, decoration: salesFieldDecoration('Mobile no.')),
-        const SizedBox(height: 12),
-        TextField(controller: _address, maxLines: 2, minLines: 1, decoration: salesFieldDecoration('Billing Address')),
-        const SizedBox(height: 12),
-        TextField(controller: _subject, decoration: salesFieldDecoration('Subject')),
-        const SizedBox(height: 12),
-        TextField(controller: _reference, decoration: salesFieldDecoration('Reference')),
+        const Divider(color: AppColors.line),
       ],
     );
   }
@@ -476,11 +568,21 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
         QuotationCard(
           title: 'Customer',
           child: Text(
-            [_customer!.label, 'Valid till ${quotationDate(_validTill)}', if (_subject.text.trim().isNotEmpty) 'Subject: ${_subject.text.trim()}', _includingVat ? 'Prices include VAT' : 'Prices exclude VAT'].join('\n'),
+            [
+              _customer!.label,
+              'Valid till ${quotationDate(_validTill)}',
+              for (final (label, c) in [
+                ('Billing Address', _address), ('Billing Contact Person', _person), ('Billing Contact No', _contactNo), ('Mobile', _mobile), ('Subject', _subject), ('Reference', _reference),
+                ('Remarks above the items', _remarksBody), ('Remarks below the items', _remarksFooter),
+              ])
+                if (c.text.trim().isNotEmpty) '$label: ${c.text.trim()}',
+              'Type: $_type',
+              _includingVat ? 'Prices include VAT' : 'Prices exclude VAT',
+            ].join('\n'),
             style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
           ),
         ),
-        if (_masters!.terms.isNotEmpty) ...[const SizedBox(height: 12), QuotationCard(title: 'Terms & Conditions', child: QuotationTermsList(terms: _masters!.terms))],
+        if (_terms.isNotEmpty) ...[const SizedBox(height: 12), QuotationCard(title: 'Terms & Conditions', child: QuotationTermsList(terms: _terms))],
         const SizedBox(height: 12),
         const Text('Saved as Pending: it waits for approval in the ERP before it can become a sales order.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
       ],

@@ -145,9 +145,14 @@ class SalesDeliveryApi {
              d."refProjectOutlet", d."paymentMethod"::text AS "paymentMethod", d."paymentTermDays", d."priceIncludesVat", d."salesType"::text AS "salesType", d.terms, d.remarks,
              d."totalQty"::float8 AS qty, d."itemsTotal"::float8 AS items, d."itemsBase"::float8 AS base, d."vatAmount"::float8 AS vat, d."aitAmount"::float8 AS ait,
              d."discountAmount"::float8 AS discount, d."deliveryCharge"::float8 AS delivery, d."unloadingCharge"::float8 AS unloading, d."totalAmount"::float8 AS total, d."paidAmount"::float8 AS paid,
-             (SELECT COALESCE(SUM(r."totalAmount"), 0) FROM sales_returns r WHERE r."deliveryId" = d.id AND r.status::text = 'SUBMITTED')::float8 AS returned
+             (SELECT COALESCE(SUM(r."totalAmount"), 0) FROM sales_returns r WHERE r."deliveryId" = d.id AND r.status::text = 'SUBMITTED')::float8 AS returned,
+             d."vatChallanNo", d."refInvoice", d."referredBy", d."buyerName", d."buyerMobile", d."vehicleNo", d."driverName", d."driverPhone", d."transporterName", d."securityCode",
+             de.name AS "driverEmployee", to_char(d."deliveredAt" AT TIME ZONE 'Asia/Dhaka', 'HH24:MI') AS "deliveryTime",
+             COALESCE(v."vehicleSize", d."vehicleSize") AS "vehicleSize", COALESCE(v."vehicleName", d."vehicleName") AS "vehicleName",
+             COALESCE(v."serviceProvider", d."serviceProvider") AS "serviceProvider"
         FROM sales_deliveries d JOIN customers c ON c.id = d."customerId" JOIN offices o ON o.id = d."officeId" LEFT JOIN warehouses w ON w.id = d."warehouseId"
         LEFT JOIN sales_orders so ON so.id = d."salesOrderId" LEFT JOIN sales_persons sp ON sp.id = d."salesPersonId"
+        LEFT JOIN vehicles v ON v.id = d."vehicleId" LEFT JOIN employees de ON de.id = d."driverEmployeeId"
        WHERE d.id = @id::uuid AND d."businessUnitId" = @unit::uuid AND ${scope.areaSql('c')}''',
       {'id': id, 'unit': scope.unit.id, ...scope.areaParams},
     );
@@ -186,6 +191,15 @@ class SalesDeliveryApi {
       salesType: h['salesType'] as String,
       terms: h['terms'] as String?,
       remarks: h['remarks'] as String?,
+      deliveryTime: h['deliveryTime'] as String?,
+      vatChallanNo: h['vatChallanNo'] as String?,
+      refInvoice: h['refInvoice'] as String?,
+      referredBy: h['referredBy'] as String?,
+      buyer: [h['buyerName'], h['buyerMobile']].whereType<String>().where((v) => v.trim().isNotEmpty).join(' · '),
+      vehicle: [h['vehicleNo'], h['vehicleName'], h['vehicleSize']].whereType<String>().where((v) => v.trim().isNotEmpty).join(' · '),
+      driver: [h['driverEmployee'] ?? h['driverName'], h['driverPhone']].whereType<String>().where((v) => v.trim().isNotEmpty).join(' · '),
+      transporter: [h['transporterName'], h['serviceProvider']].whereType<String>().where((v) => v.trim().isNotEmpty).join(' · '),
+      securityCode: h['securityCode'] as String?,
       totals: OrderTotals(
         lines: const [],
         totalQty: (h['qty'] as num).toDouble(),
@@ -241,8 +255,41 @@ class SalesDeliveryApi {
        ORDER BY t."sortOrder", t."createdAt"''',
       p,
     );
+    final vehicles = await _access.q(
+      '''
+      SELECT v.id::text AS id, v."vehicleNumber" AS number, v."vehicleSize" AS size, v."vehicleName" AS name, v."chassisNumber" AS chassis, v."serviceProvider" AS provider,
+             v."contactNumber" AS contact, v."driverEmployeeId"::text AS "driverId", e.name AS "driverEmployee", v."driverName", v."driverContact", v."securityCode"
+        FROM vehicles v LEFT JOIN employees e ON e.id = v."driverEmployeeId"
+       WHERE v."businessUnitId" = @unit::uuid AND v."isActive" ORDER BY v."vehicleNumber"''',
+      p,
+    );
+    final drivers = await _access.q(
+      '''
+      SELECT e.id::text AS id, e.name, COALESCE(NULLIF(e.mobile, ''), e."officialContact") AS mobile, e."employeeCode" AS code
+        FROM employees e JOIN offices o ON o.id = e."officeId"
+       WHERE o."businessUnitId" = @unit::uuid AND e."isActive" ORDER BY e.name''',
+      p,
+    );
     return DeliveryMasters(
       base: base,
+      vehicles: [
+        for (final v in vehicles)
+          DeliveryVehicle(
+            id: v['id'] as String,
+            number: v['number'] as String,
+            size: v['size'] as String?,
+            name: v['name'] as String?,
+            chassisNumber: v['chassis'] as String?,
+            serviceProvider: v['provider'] as String?,
+            contactNumber: v['contact'] as String?,
+            driverEmployeeId: v['driverId'] as String?,
+            driverEmployeeName: v['driverEmployee'] as String?,
+            driverName: v['driverName'] as String?,
+            driverContact: v['driverContact'] as String?,
+            securityCode: v['securityCode'] as String?,
+          ),
+      ],
+      drivers: [for (final d in drivers) (id: d['id'] as String, name: d['name'] as String, mobile: d['mobile'] as String?, code: d['code'] as String?)],
       priceLists: [for (final l in lists) (id: l['id'] as String, name: l['name'] as String, isDefault: l['isDefault'] == true)],
       territories: o.territories,
       salesPersons: o.salesPersons,
@@ -254,6 +301,9 @@ class SalesDeliveryApi {
   Future<List<OrderCustomer>> customers(SalesScope scope, {String search = '', String? territoryId}) => _orders.customers(scope, search: search, territoryId: territoryId);
 
   Future<CustomerCredit> credit(SalesScope scope, String customerId) => _orders.credit(scope, customerId);
+
+  /// One customer of the sales area (after Add Customer), as the picker gives it.
+  Future<OrderCustomer?> customer(SalesScope scope, String id) => _orders.customer(scope, id);
 
   /// The default rate of each item for the customer at the price type (Sales Config), still editable on the delivery.
   Future<Map<String, ResolvedPrice>> rates(SalesScope scope, {required String officeId, required String customerId, String? priceListId, required List<String> itemIds}) =>
@@ -350,6 +400,10 @@ class SalesDeliveryApi {
 
   // ── Save ───────────────────────────────────────────────────────────────────
 
+  /// The ERP's PHONE and "HH:MM" patterns.
+  static final phonePattern = RegExp(r'^\+?[0-9()\-\s]{5,30}$');
+  static final timePattern = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+
   /// The ERP's deliveryInputSchema checks, with its messages.
   static String? validate(DeliveryInput input) {
     if (input.officeId.isEmpty) return 'Select an office.';
@@ -362,9 +416,27 @@ class SalesDeliveryApi {
       ('Ref project/outlet', input.refProjectOutlet, 150),
       ('Remarks', input.remarks, 500),
       ('Terms and conditions', input.terms, 4000),
+      ('Challan no', input.challanNo, 30),
+      ('VAT challan no', input.vatChallanNo, 40),
+      ('Ref invoice', input.refInvoice, 60),
+      ('Referred by', input.referredBy, 150),
+      ('Name', input.buyerName, 150),
+      ('Vehicle no', input.transport.vehicleNo, 40),
+      ('Vehicle size', input.transport.vehicleSize, 50),
+      ('Vehicle name', input.transport.vehicleName, 100),
+      ('Chassis number', input.transport.chassisNumber, 60),
+      ('Service provider', input.transport.serviceProvider, 150),
+      ('Driver name', input.transport.driverName, 100),
+      ('Transporter', input.transport.transporterName, 150),
+      ('Security code', input.transport.securityCode, 40),
     ]) {
       if (value.trim().length > max) return '$label must be at most $max characters.';
     }
+    for (final (label, value) in [('Mobile no', input.buyerMobile), ('Driver mobile', input.transport.driverPhone), ('Vehicle contact number', input.transport.vehicleContact)]) {
+      final v = value.trim();
+      if (v.isNotEmpty && (v.length > 30 || !phonePattern.hasMatch(v))) return 'Enter a valid ${label.toLowerCase()}.';
+    }
+    if (input.deliveryTime case final time? when !timePattern.hasMatch(time)) return 'Use a time like 09:30.';
     if (input.paymentTermDays < 0 || input.paymentTermDays > 365) return 'Payment term days must be from 0 to 365.';
     for (final (label, v) in [('Discount', input.discountAmount), ('Delivery charge', input.deliveryCharge), ('Unloading charge', input.unloadingCharge), ('Payment amount', input.paidAmount)]) {
       if (v < 0) return '$label cannot be negative.';
@@ -394,7 +466,9 @@ class SalesDeliveryApi {
     return inTx((t) async {
       final unit = scope.unit.id;
       final number = await _number(t, unit, input.officeId, 'SALES_DELIVERY', 'SD', input.deliveryDate);
-      final challanNo = await _number(t, unit, input.officeId, 'DELIVERY_CHALLAN', 'CH', input.deliveryDate);
+      final challanNo = _text(input.challanNo) ?? await _number(t, unit, input.officeId, 'DELIVERY_CHALLAN', 'CH', input.deliveryDate);
+      final tr = input.transport;
+      final others = tr.vehicleId == null;
       final h = p.totals;
       final id = (await t(
         '''
@@ -402,12 +476,16 @@ class SalesDeliveryApi {
                "deliveryDate", "deliveredAt", "dueDate", status, confirmation, "shipToAddressId", "shippingAddress", "billingAddress", "contactPerson",
                "refCustomerPo", "refCustomerPoDate", "refProjectOutlet", "paymentMethod", "paymentTermDays", "priceIncludesVat", "salesType",
                "totalQty", "itemsTotal", "itemsBase", "vatAmount", "aitAmount", "discountAmount", "deliveryCharge", "unloadingCharge", "totalAmount", "paidAmount",
-               terms, remarks, "createdBy", "updatedBy", "updatedAt")
+               terms, remarks, "vatChallanNo", "refInvoice", "referredBy", "buyerName", "buyerMobile", "vehicleId", "vehicleNo", "vehicleSize", "vehicleName",
+               "chassisNumber", "serviceProvider", "vehicleContact", "driverEmployeeId", "driverName", "driverPhone", "transporterName", "securityCode",
+               "createdBy", "updatedBy", "updatedAt")
         VALUES (gen_random_uuid(), @unit::uuid, @number, @challan, @office::uuid, @warehouse::uuid, @order::uuid, @customer::uuid, @person::uuid, @type::"DeliveryType",
-               @date::date, now(), @due::date, 'SUBMITTED', 'PENDING', @shipTo::uuid, @shipping, @billing, @contact,
+               @date::date, (@date::date + @time::time) AT TIME ZONE 'Asia/Dhaka', @due::date, 'SUBMITTED', 'PENDING', @shipTo::uuid, @shipping, @billing, @contact,
                @po, @poDate::date, @project, @method::"PaymentMethod", @termDays, @vat, @salesType::"SalesOrderType",
                @qty, @items, @base, @vatAmt, @ait, @discount, @delivery, @unloading, @total, @paid,
-               @terms, @remarks, @by, @by, now())
+               @terms, @remarks, @vatChallan, @refInvoice, @referredBy, @buyerName, @buyerMobile, @vehicle::uuid, @vehicleNo, @vehicleSize, @vehicleName,
+               @chassis, @provider, @vehicleContact, @driver::uuid, @driverName, @driverPhone, @transporter, @security,
+               @by, @by, now())
         RETURNING id::text AS id''',
         {
           'unit': unit,
@@ -444,6 +522,25 @@ class SalesDeliveryApi {
           'paid': round2(input.paidAmount),
           'terms': _text(input.terms),
           'remarks': _text(input.remarks),
+          'time': input.deliveryTime,
+          'vatChallan': _text(input.vatChallanNo),
+          'refInvoice': _text(input.refInvoice),
+          'referredBy': _text(input.referredBy),
+          'buyerName': _text(input.buyerName),
+          'buyerMobile': _text(input.buyerMobile),
+          'vehicle': tr.vehicleId,
+          'vehicleNo': p.vehicleNo,
+          // An "Others" vehicle keeps its typed details; a registered one reads them from the vehicle list.
+          'vehicleSize': others ? _text(tr.vehicleSize) : null,
+          'vehicleName': others ? _text(tr.vehicleName) : null,
+          'chassis': others ? _text(tr.chassisNumber) : null,
+          'provider': others ? _text(tr.serviceProvider) : null,
+          'vehicleContact': others ? _text(tr.vehicleContact) : null,
+          'driver': tr.driverEmployeeId,
+          'driverName': _text(tr.driverName),
+          'driverPhone': _text(tr.driverPhone),
+          'transporter': _text(tr.transporterName),
+          'security': _text(tr.securityCode),
           'by': userId,
         },
       ))
@@ -663,6 +760,23 @@ class SalesDeliveryApi {
     if (input.salesPersonId != null && (await q('SELECT 1 FROM sales_persons WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid', {'id': input.salesPersonId, 'unit': unit})).isEmpty) {
       throw SalesException('Sales force does not belong to the office\'s business unit.');
     }
+    final challan = _text(input.challanNo);
+    if (challan != null && (await q('SELECT 1 FROM sales_deliveries WHERE "businessUnitId" = @unit::uuid AND "challanNo" = @challan', {'unit': unit, 'challan': challan})).isNotEmpty) {
+      throw SalesException('Challan no $challan is already used.');
+    }
+    var vehicleNo = _text(input.transport.vehicleNo);
+    if (input.transport.vehicleId case final vehicleId?) {
+      final v = (await q('SELECT "vehicleNumber" AS number FROM vehicles WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid AND "isActive"', {'id': vehicleId, 'unit': unit})).firstOrNull;
+      if (v == null) throw SalesException('Vehicle does not belong to the office\'s business unit.');
+      vehicleNo = v['number'] as String;
+    }
+    if (input.transport.driverEmployeeId case final driverId?) {
+      final ok = await q(
+        'SELECT 1 FROM employees e JOIN offices o ON o.id = e."officeId" WHERE e.id = @id::uuid AND e."isActive" AND o."businessUnitId" = @unit::uuid',
+        {'id': driverId, 'unit': unit},
+      );
+      if (ok.isEmpty) throw SalesException('Driver must be an active employee of this business unit.');
+    }
     final useOrderAddress = input.shipToAddressId == null && input.shippingAddress.trim().isEmpty && orderDefaults != null;
     final shipToAddressId = useOrderAddress ? orderDefaults.shipToAddressId : input.shipToAddressId;
     var shippingAddress = useOrderAddress ? orderDefaults.shippingAddress : _text(input.shippingAddress);
@@ -683,6 +797,7 @@ class SalesDeliveryApi {
       priceIncludesVat: priceIncludesVat,
       lines: lines,
       totals: totals,
+      vehicleNo: vehicleNo,
     );
   }
 
@@ -797,6 +912,15 @@ class DeliveryDetail {
     required this.salesType,
     this.terms,
     this.remarks,
+    this.deliveryTime,
+    this.vatChallanNo,
+    this.refInvoice,
+    this.referredBy,
+    this.buyer = '',
+    this.vehicle = '',
+    this.driver = '',
+    this.transporter = '',
+    this.securityCode,
     required this.totals,
     required this.paid,
     required this.returned,
@@ -805,6 +929,10 @@ class DeliveryDetail {
   });
   final String id, number, type, confirmation, office, customer, customerCode, paymentMethod, salesType;
   final String? challanNo, warehouse, orderNumber, customerPhone, salesPerson, shippingAddress, contactPerson, refCustomerPo, refProjectOutlet, terms, remarks;
+  final String? deliveryTime, vatChallanNo, refInvoice, referredBy, securityCode;
+
+  /// Joined for the detail: buyer name · mobile, vehicle no · name · size, driver · mobile, transporter · provider ('' = none).
+  final String buyer, vehicle, driver, transporter;
   final DateTime date, dueDate;
   final DateTime? refCustomerPoDate;
   final int paymentTermDays;
@@ -814,8 +942,41 @@ class DeliveryDetail {
   final List<DeliveryLineView> lines;
 }
 
+/// A registered vehicle (Configuration › Vehicle) with its usual driver.
+class DeliveryVehicle {
+  const DeliveryVehicle({
+    required this.id,
+    required this.number,
+    this.size,
+    this.name,
+    this.chassisNumber,
+    this.serviceProvider,
+    this.contactNumber,
+    this.driverEmployeeId,
+    this.driverEmployeeName,
+    this.driverName,
+    this.driverContact,
+    this.securityCode,
+  });
+  final String id, number;
+  final String? size, name, chassisNumber, serviceProvider, contactNumber, driverEmployeeId, driverEmployeeName, driverName, driverContact, securityCode;
+}
+
 class DeliveryMasters {
-  const DeliveryMasters({required this.base, required this.priceLists, required this.territories, required this.salesPersons, required this.warehouses, required this.terms});
+  const DeliveryMasters({
+    required this.base,
+    required this.priceLists,
+    required this.territories,
+    required this.salesPersons,
+    required this.warehouses,
+    required this.terms,
+    this.vehicles = const [],
+    this.drivers = const [],
+  });
+  final List<DeliveryVehicle> vehicles;
+
+  /// Active employees of the unit, who may drive (the ERP's requireDriver).
+  final List<({String id, String name, String? mobile, String? code})> drivers;
   final QuotationMasters base;
   final List<({String id, String name, bool isDefault})> priceLists;
   final List<({String id, String name})> territories;
@@ -929,8 +1090,23 @@ class DeliveryInput {
     this.paidAmount = 0,
     this.orderLines = const [],
     this.lines = const [],
+    this.deliveryTime,
+    this.challanNo = '',
+    this.vatChallanNo = '',
+    this.refInvoice = '',
+    this.referredBy = '',
+    this.buyerName = '',
+    this.buyerMobile = '',
+    this.transport = const DeliveryTransport(),
   });
   final String officeId, warehouseId;
+
+  /// "HH:MM" the goods left; null = not given.
+  final String? deliveryTime;
+
+  /// Blank [challanNo] = the next challan number.
+  final String challanNo, vatChallanNo, refInvoice, referredBy, buyerName, buyerMobile;
+  final DeliveryTransport transport;
 
   /// Set for a delivery against an approved order; [customerId] for a direct one.
   final String? salesOrderId, customerId, salesPersonId, shipToAddressId;
@@ -949,6 +1125,65 @@ class DeliveryInput {
 
   /// Lines priced on the delivery (direct, or products added to an order delivery).
   final List<OrderLineInput> lines;
+
+  /// The same delivery with another payment amount (the review prices it with 0).
+  DeliveryInput withPaid(double paid) => DeliveryInput(
+        officeId: officeId,
+        warehouseId: warehouseId,
+        salesOrderId: salesOrderId,
+        customerId: customerId,
+        deliveryDate: deliveryDate,
+        salesPersonId: salesPersonId,
+        shipToAddressId: shipToAddressId,
+        shippingAddress: shippingAddress,
+        contactPerson: contactPerson,
+        refCustomerPo: refCustomerPo,
+        refCustomerPoDate: refCustomerPoDate,
+        refProjectOutlet: refProjectOutlet,
+        remarks: remarks,
+        terms: terms,
+        salesType: salesType,
+        paymentMethod: paymentMethod,
+        paymentTermDays: paymentTermDays,
+        priceIncludesVat: priceIncludesVat,
+        discountAmount: discountAmount,
+        deliveryCharge: deliveryCharge,
+        unloadingCharge: unloadingCharge,
+        paidAmount: paid,
+        orderLines: orderLines,
+        lines: lines,
+        deliveryTime: deliveryTime,
+        challanNo: challanNo,
+        vatChallanNo: vatChallanNo,
+        refInvoice: refInvoice,
+        referredBy: referredBy,
+        buyerName: buyerName,
+        buyerMobile: buyerMobile,
+        transport: transport,
+      );
+}
+
+/// The delivery's Vehicle card: a registered vehicle ([vehicleId], its number copied), a typed
+/// number, or an "Others" vehicle with every detail typed; then the driver and security code.
+class DeliveryTransport {
+  const DeliveryTransport({
+    this.vehicleId,
+    this.vehicleNo = '',
+    this.vehicleSize = '',
+    this.vehicleName = '',
+    this.chassisNumber = '',
+    this.serviceProvider = '',
+    this.vehicleContact = '',
+    this.driverEmployeeId,
+    this.driverName = '',
+    this.driverPhone = '',
+    this.transporterName = '',
+    this.securityCode = '',
+  });
+  final String? vehicleId, driverEmployeeId;
+  final String vehicleNo, vehicleSize, vehicleName, chassisNumber, serviceProvider, vehicleContact, driverName, driverPhone, transporterName, securityCode;
+
+  bool get isEmpty => vehicleId == null && driverEmployeeId == null && [vehicleNo, vehicleSize, vehicleName, chassisNumber, serviceProvider, vehicleContact, driverName, driverPhone, transporterName, securityCode].every((v) => v.trim().isEmpty);
 }
 
 class PreparedDeliveryLine extends OrderLineInput {
@@ -983,9 +1218,13 @@ class PreparedDelivery {
     required this.priceIncludesVat,
     required this.lines,
     required this.totals,
+    this.vehicleNo,
   });
   final String customerId;
   final String? salesPersonId, contactPerson, shipToAddressId, shippingAddress, billingAddress;
+
+  /// The registered vehicle's number, else the one typed.
+  final String? vehicleNo;
   final bool priceIncludesVat;
   final List<PreparedDeliveryLine> lines;
   final OrderTotals totals;

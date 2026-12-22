@@ -1,5 +1,6 @@
 
 import '../core/database.dart';
+import 'workspace_access.dart';
 import '../core/device.dart';
 import '../core/device_rules.dart';
 import 'approvals.dart';
@@ -196,6 +197,8 @@ class RegistrationApi {
   /// Registers this phone for the employee, waiting for approval. One phone per employee,
   /// and a phone belongs to one employee.
   Future<void> registerThisPhone() => _guard(() async {
+        final refusal = await workspaceRefusal(db, userId, attendancePages, 'attendance');
+        if (refusal != null) throw RegistrationException(refusal);
         final q = db.query;
         final self = await _requireSelf(q);
         final employeeId = self['id'] as String;
@@ -232,6 +235,8 @@ class RegistrationApi {
 
   /// Registers a place to give attendance from, waiting for approval.
   Future<void> addPlace({required String name, required double latitude, required double longitude, required int radiusM, required bool homeOffice}) => _guard(() async {
+        final refusal = await workspaceRefusal(db, userId, attendancePages, 'attendance');
+        if (refusal != null) throw RegistrationException(refusal);
         name = name.trim();
         if (name.isEmpty) throw RegistrationException('Enter the location name.');
         if (name.length > 150) name = name.substring(0, 150);

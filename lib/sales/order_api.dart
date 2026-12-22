@@ -1,6 +1,10 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
+import '../approvals/approval_engine.dart' show featureAliases;
+import '../core/cloudinary.dart';
 import '../core/database.dart';
+import '../rtm/outlet_api.dart' show OutletFile;
 import 'quotation_api.dart' show QuotationItem, QuotationMasters, QuotationApi, Category;
 import 'sales_access.dart';
 import 'sales_pricing.dart';
@@ -14,7 +18,7 @@ export 'sales_pricing.dart' show ResolvedPrice, round2;
 /// (lib/sequence.ts salesOrderNumber): an order saved here goes to Multilayer Approval as
 /// Pending, held for credit exactly as the website would hold it.
 class SalesOrderApi {
-  SalesOrderApi(this.db, {required this.userId, Query? query, this.now})
+  SalesOrderApi(this.db, {required this.userId, Query? query, this.now, this.store})
       : _access = SalesAccess(db, userId: userId, query: query),
         _tx = query;
   final Database db;
@@ -27,8 +31,14 @@ class SalesOrderApi {
   /// A fixed "now" for checks; the clock otherwise.
   final DateTime? now;
 
+  /// Where attachments go (the ERP's file store); null when the app has no Cloudinary settings.
+  final CloudinaryStore? store;
+
   static const page = '/sales/orders';
   static const listLimit = 1000;
+
+  /// Pending orders (rejected ones too) may be edited; editing sends them to approval again.
+  static const editableStatuses = ['DRAFT', 'PENDING_APPROVAL'];
   static const maxLines = 300;
   static const maxAmount = 999999999999.0;
 
@@ -274,8 +284,8 @@ class SalesOrderApi {
     );
     final terms = await _access.q(
       '''
-      SELECT t.content FROM terms_conditions t
-       WHERE t."businessUnitId" = @unit::uuid AND t.domain::text = 'SALES' AND t."isDefault"
+      SELECT t.content, t."isDefault" FROM terms_conditions t
+       WHERE t."businessUnitId" = @unit::uuid AND t.domain::text = 'SALES'
          AND EXISTS (SELECT 1 FROM term_applicability a WHERE a."termId" = t.id AND a."documentType"::text = 'SALES_ORDER')
        ORDER BY t."sortOrder"''',
       unit,
@@ -286,25 +296,32 @@ class SalesOrderApi {
       priceTypes: priceTypes,
       territories: [for (final t in territories) (id: t['id'] as String, name: t['name'] as String)],
       salesPersons: [for (final s in persons) (id: s['id'] as String, name: s['name'] as String, designation: s['designation'] as String?)],
-      terms: [for (final (i, t) in terms.indexed) '${i + 1}. ${t['content']}'].join('\n'),
+      terms: [for (final (i, t) in terms.where((t) => t['isDefault'] == true).indexed) '${i + 1}. ${t['content']}'].join('\n'),
+      termChoices: [for (final t in terms) (text: (t['content'] as String).trim(), isDefault: t['isDefault'] == true)],
     );
   });
 
   /// Active customers of the unit in this login's sales area (in [territoryId] when given), A–Z:
   /// the first 50, or those whose name, code or phone has [search]. Each brings its sales force
   /// (its own, else its base point's in Sales Setup), ship-to addresses and credit days.
-  Future<List<OrderCustomer>> customers(SalesScope scope, {String search = '', String? territoryId}) => SalesAccess.guard(() async {
+  Future<List<OrderCustomer>> customers(SalesScope scope, {String search = '', String? territoryId}) => _customers(scope, search: search, territoryId: territoryId);
+
+  /// One customer as the picker gives it; null when it is off or outside this login's sales area.
+  Future<OrderCustomer?> customer(SalesScope scope, String id) async => (await _customers(scope, id: id)).firstOrNull;
+
+  Future<List<OrderCustomer>> _customers(SalesScope scope, {String search = '', String? territoryId, String? id, bool activeOnly = true}) => SalesAccess.guard(() async {
     final term = search.trim();
     final rows = await _access.q(
       '''
       SELECT c.id::text AS id, c.code, c.name, c.phone, c."billingContactNo", c."contactPerson", c.address, c."creditDays", c."creditLimit"::float8 AS "creditLimit",
              c."salesPersonId"::text AS "salesPersonId", c."basePointId"::text AS "basePointId", a.name AS territory
         FROM customers c LEFT JOIN sales_areas a ON a.id = c."territoryId"
-       WHERE c."businessUnitId" = @unit::uuid AND c."isActive" AND ${scope.areaSql('c')}
+       WHERE c."businessUnitId" = @unit::uuid ${activeOnly ? 'AND c."isActive"' : ''} AND ${scope.areaSql('c')}
+             ${id == null ? '' : 'AND c.id = @id::uuid'}
              ${territoryId == null ? '' : 'AND c."territoryId" = @territory::uuid'}
              ${term.isEmpty ? '' : 'AND (c.name ILIKE @term OR c.code ILIKE @term OR c.phone ILIKE @term)'}
        ORDER BY c.name LIMIT 50''',
-      {'unit': scope.unit.id, 'term': '%$term%', 'territory': territoryId, ...scope.areaParams},
+      {'unit': scope.unit.id, 'term': '%$term%', 'territory': territoryId, 'id': ?id, ...scope.areaParams},
     );
     if (rows.isEmpty) return const [];
     final addresses = await _access.q(
@@ -467,7 +484,241 @@ class SalesOrderApi {
 
   /// What placing [input] would store: offers applied, minimum prices checked, totals, and the
   /// credit hold it would get. Throws a [SalesException] the way the ERP would.
-  Future<PreparedOrder> preview(SalesScope scope, OrderInput input) => SalesAccess.guard(() => _prepare(_access.q, scope, input));
+  Future<PreparedOrder> preview(SalesScope scope, OrderInput input, {String? orderId}) => SalesAccess.guard(() => _prepare(_access.q, scope, input, orderId: orderId));
+
+  /// A pending order as its form edits it (the ERP's fromOrder), with the version the edit starts from.
+  Future<OrderForEdit?> forEdit(SalesScope scope, String id) => SalesAccess.guard(() async {
+    final h = await _access.one(
+      '''
+      SELECT s.id::text AS id, s.number, s.status::text AS status, s."officeId"::text AS "officeId", s."customerId"::text AS "customerId", s."salesPersonId"::text AS "salesPersonId",
+             s."quotationId"::text AS "quotationId", q.number AS quotation, s."priceListId"::text AS "priceListId", s."shipToAddressId"::text AS "shipToAddressId",
+             s."orderType"::text AS "orderType", s."paymentMethod"::text AS "paymentMethod", s."orderDate"::text AS date, s."expectedDeliveryDate"::text AS "deliveryDate",
+             s."priceIncludesVat", s."isForeign", s."shippingAddress", s."contactPerson", s."referredBy", s."refCustomerPo", s."refInvoice", s."refProjectOutlet",
+             s."refCustomerPoDate"::text AS "poDate", s."refCustomerPoAmount"::float8 AS "poAmount",
+             s."paymentTermDays", s."dueLimit"::float8 AS "dueLimit", s.remarks, s.terms, s."discountAmount"::float8 AS discount, s."deliveryCharge"::float8 AS delivery,
+             s."unloadingCharge"::float8 AS unloading, s."updatedAt"::text AS version
+        FROM sales_orders s JOIN customers c ON c.id = s."customerId" LEFT JOIN sales_quotations q ON q.id = s."quotationId"
+       WHERE s.id = @id::uuid AND s."businessUnitId" = @unit::uuid AND ${scope.areaSql('c')}''',
+      {'id': id, 'unit': scope.unit.id, ...scope.areaParams},
+    );
+    if (h == null || !scope.canSeeOffice(h['officeId'] as String)) return null;
+    final customer = (await _customers(scope, id: h['customerId'] as String, activeOnly: false)).firstOrNull;
+    if (customer == null) return null;
+    final lines = await _access.q(
+      '''
+      SELECT l."itemId"::text AS id, i.code, i.name, l.uom, i."itemType", l.qty::float8 AS qty, l."unitPrice"::float8 AS rate, l."discountPercent"::float8 AS disc,
+             l."vatPercent"::float8 AS vat, l."aitPercent"::float8 AS ait
+        FROM sales_order_lines l JOIN items i ON i.id = l."itemId" WHERE l."orderId" = @id::uuid ORDER BY l."lineNo"''',
+      {'id': id},
+    );
+    String text(String k) => h[k] as String? ?? '';
+    final files = await _access.q('SELECT id::text AS id, "originalName" AS name, "mimeType" AS mime, size FROM sales_order_attachments WHERE "orderId" = @id::uuid ORDER BY "createdAt"', {'id': id});
+    return OrderForEdit(
+      attachments: [for (final f in files) (id: f['id'] as String, name: f['name'] as String, mimeType: f['mime'] as String, size: f['size'] as int)],
+      id: id,
+      number: h['number'] as String,
+      status: h['status'] as String,
+      version: h['version'] as String,
+      customer: customer,
+      quotationNumber: h['quotation'] as String?,
+      items: [
+        for (final l in lines)
+          QuotationItem(id: l['id'] as String, code: l['code'] as String, name: l['name'] as String, uom: l['uom'] as String, itemType: l['itemType'] as String?, salesRate: (l['rate'] as num).toDouble(), vatPercent: (l['vat'] as num).toDouble()),
+      ],
+      input: OrderInput(
+        officeId: h['officeId'] as String,
+        customerId: h['customerId'] as String,
+        salesPersonId: h['salesPersonId'] as String?,
+        quotationId: h['quotationId'] as String?,
+        priceListId: h['priceListId'] as String?,
+        shipToAddressId: h['shipToAddressId'] as String?,
+        orderType: h['orderType'] as String,
+        paymentMethod: h['paymentMethod'] as String,
+        orderDate: DateTime.parse(h['date'] as String),
+        expectedDeliveryDate: DateTime.parse(h['deliveryDate'] as String),
+        priceIncludesVat: h['priceIncludesVat'] == true,
+        isForeign: h['isForeign'] == true,
+        // A picked ship-to address is the customer's; the typed one only when none is picked.
+        shippingAddress: h['shipToAddressId'] == null ? text('shippingAddress') : '',
+        contactPerson: text('contactPerson'),
+        referredBy: text('referredBy'),
+        refCustomerPo: text('refCustomerPo'),
+        refInvoice: text('refInvoice'),
+        refProjectOutlet: text('refProjectOutlet'),
+        refCustomerPoDate: h['poDate'] == null ? null : DateTime.parse(h['poDate'] as String),
+        refCustomerPoAmount: (h['poAmount'] as num?)?.toDouble(),
+        paymentTermDays: h['paymentTermDays'] as int,
+        dueLimit: (h['dueLimit'] as num).toDouble(),
+        remarks: text('remarks'),
+        terms: text('terms'),
+        discountAmount: (h['discount'] as num).toDouble(),
+        deliveryCharge: (h['delivery'] as num).toDouble(),
+        unloadingCharge: (h['unloading'] as num).toDouble(),
+        lines: [
+          for (final l in lines)
+            OrderLineInput(itemId: l['id'] as String, qty: (l['qty'] as num).toDouble(), unitPrice: (l['rate'] as num).toDouble(), discountPercent: (l['disc'] as num).toDouble(), vatPercent: (l['vat'] as num).toDouble(), aitPercent: (l['ait'] as num).toDouble()),
+        ],
+      ),
+    );
+  });
+
+  /// Saves the edit of a pending order (the ERP's updateOrder): it goes back to Multilayer
+  /// Approval, which starts over; the quotation link stays as created. Refused when someone
+  /// changed the order since [version].
+  Future<void> update(SalesScope scope, String id, String version, OrderInput raw) => SalesAccess.guard(() async {
+    if (!scope.may('edit')) throw SalesException('You do not have permission to edit sales orders. Ask your administrator for it.');
+    final existing = await forEdit(scope, id);
+    if (existing == null) throw SalesException('This sales order was not found, or you may not see it.');
+    if (!editableStatuses.contains(existing.status)) throw SalesException('Only a pending sales order can be edited.');
+    final input = raw.copyWith(quotationId: existing.input.quotationId);
+    if (!scope.offices.any((o) => o.id == input.officeId)) throw SalesException('The office must stay in the same business unit. Create a new order instead.');
+    final p = await _prepare(_access.q, scope, input, orderId: id);
+    Future<T> inTx<T>(Future<T> Function(Query t) fn) => _tx != null ? fn(_tx) : db.inTransaction(fn);
+    await inTx((t) async {
+      final hit = await t(
+        '''
+        UPDATE sales_orders SET "officeId" = @office::uuid, "customerId" = @customer::uuid, "salesPersonId" = @person::uuid, "priceListId" = @list::uuid, "offerId" = NULL,
+               "shipToAddressId" = @shipTo::uuid, "orderType" = @type::"SalesOrderType", "paymentMethod" = @method::"PaymentMethod", "orderDate" = @date::date,
+               "expectedDeliveryDate" = @delivery::date, "priceIncludesVat" = @vat, "isForeign" = @foreign, "shippingAddress" = @shipping, "billingAddress" = @billing,
+               "contactPerson" = @contact, "referredBy" = @referred, "refCustomerPo" = @po, "refCustomerPoDate" = @poDate::date, "refCustomerPoAmount" = @poAmount, "refInvoice" = @invoice, "refProjectOutlet" = @project,
+               "paymentTermDays" = @termDays, "dueLimit" = @dueLimit, remarks = @remarks, terms = @terms, "totalQty" = @qty, "itemsTotal" = @items, "itemsBase" = @base,
+               "vatAmount" = @vatAmt, "aitAmount" = @ait, "discountAmount" = @discount, "deliveryCharge" = @deliveryCharge, "unloadingCharge" = @unloading, "salesTotal" = @total,
+               status = 'PENDING_APPROVAL', "holdReason" = @hold::"OrderHoldReason", "submittedAt" = CASE WHEN status::text = 'DRAFT' THEN now() ELSE "submittedAt" END,
+               "updatedBy" = @by, "updatedAt" = now()
+         WHERE id = @id::uuid AND status::text = @status AND "updatedAt"::text = @version
+         RETURNING id''',
+        {
+          ..._headerParams(input, p),
+          'id': id,
+          'status': existing.status,
+          'version': version,
+        },
+      );
+      if (hit.isEmpty) throw SalesException('Someone else changed this order. Reload it and try again.');
+      await t('DELETE FROM sales_order_lines WHERE "orderId" = @id::uuid', {'id': id});
+      await _insertLines(t, id, p);
+      final pending = existing.status == 'PENDING_APPROVAL';
+      if (pending) {
+        // What was approved so far was the old order: every stage approves the edited one again.
+        await t('DELETE FROM document_approvals WHERE feature = ANY(@aliases::text[]) AND "documentId" = @doc', {'aliases': featureAliases('Sales Order'), 'doc': id});
+      }
+      await t(
+        '''INSERT INTO sales_order_events (id, "orderId", action, "fromStatus", "toStatus", remarks, "actorId") VALUES (gen_random_uuid(), @order::uuid, 'UPDATED', @from::"SalesOrderStatus", 'PENDING_APPROVAL', @remarks, @by)''',
+        {'order': id, 'from': existing.status, 'remarks': pending ? 'Edited while pending approval; approval starts over.' : (p.holdMessage ?? 'Edited and sent to Multilayer Approval.'), 'by': userId},
+      );
+    });
+  });
+
+  Map<String, Object?> _headerParams(OrderInput input, PreparedOrder p) {
+    final h = p.totals;
+    return {
+      'office': input.officeId,
+      'customer': input.customerId,
+      'person': input.salesPersonId,
+      'list': input.priceListId,
+      'shipTo': input.shipToAddressId,
+      'type': input.orderType,
+      'method': input.paymentMethod,
+      'hold': p.holdReason,
+      'date': salesDay(input.orderDate),
+      'delivery': salesDay(input.expectedDeliveryDate),
+      'vat': input.priceIncludesVat,
+      'foreign': input.isForeign,
+      'shipping': p.shippingAddress,
+      'billing': p.billingAddress,
+      'contact': _text(input.contactPerson),
+      'referred': _text(input.referredBy),
+      'po': _text(input.refCustomerPo),
+      'poDate': input.refCustomerPoDate == null ? null : salesDay(input.refCustomerPoDate!),
+      'poAmount': input.refCustomerPoAmount,
+      'invoice': _text(input.refInvoice),
+      'project': _text(input.refProjectOutlet),
+      'termDays': input.paymentTermDays,
+      'dueLimit': input.dueLimit,
+      'remarks': _text(input.remarks),
+      'terms': _text(input.terms),
+      'qty': h.totalQty,
+      'items': h.itemsTotal,
+      'base': h.itemsBase,
+      'vatAmt': h.vatAmount,
+      'ait': h.aitAmount,
+      'discount': h.discountAmount,
+      'deliveryCharge': h.deliveryCharge,
+      'unloading': h.unloadingCharge,
+      'total': h.salesTotal,
+      'by': userId,
+    };
+  }
+
+  /// Adds the picked files to the order and takes off the removed ones (the ERP's order
+  /// attachments). A removed file stays in the file store: the app may not delete files there.
+  Future<void> saveAttachments(SalesScope scope, String orderId, {List<OrderFile> add = const [], List<String> remove = const []}) => SalesAccess.guard(() async {
+    if (add.isEmpty && remove.isEmpty) return;
+    if (!scope.may('create') && !scope.may('edit')) throw SalesException('You do not have permission to change sales order attachments.');
+    if (add.isNotEmpty && store == null) throw SalesException('File upload is not set up in this app. Ask your administrator.');
+    for (final id in remove) {
+      await _access.q('DELETE FROM sales_order_attachments WHERE id = @id::uuid AND "orderId" = @order::uuid', {'id': id, 'order': orderId});
+    }
+    for (final f in add) {
+      final key = 'sales-orders/$orderId/${(await _access.one('SELECT gen_random_uuid()::text AS id'))!['id']}';
+      try {
+        await store!.put(key, f.bytes);
+      } on CloudinaryException catch (e) {
+        throw SalesException('${f.name} could not be uploaded: ${e.message}');
+      }
+      await _access.q(
+        'INSERT INTO sales_order_attachments (id, "orderId", "storageKey", "originalName", "mimeType", size) VALUES (gen_random_uuid(), @order::uuid, @key, @name, @mime, @size)',
+        {'order': orderId, 'key': key, 'name': f.name, 'mime': f.mimeType, 'size': f.bytes.length},
+      );
+    }
+  });
+
+  /// "Name (01700000000)" as one Contact To, as the order keeps it.
+  static String contactOf(String person, String phone) {
+    final p = person.trim(), n = phone.trim();
+    if (n.isEmpty) return p;
+    return p.isEmpty ? n : '$p ($n)';
+  }
+
+  /// Contact To split back into the person and the number.
+  static ({String person, String phone}) splitContact(String contact) {
+    final c = contact.trim();
+    if (RegExp(r'^\+?[0-9\-\s]{5,30}$').hasMatch(c)) return (person: '', phone: c);
+    final m = RegExp(r'^(.*?)\s*\((\+?[0-9\-\s]{5,30})\)$').firstMatch(c);
+    return m == null ? (person: c, phone: '') : (person: m[1]!, phone: m[2]!);
+  }
+
+  Future<void> _insertLines(Query t, String orderId, PreparedOrder p) async {
+    final h = p.totals;
+    for (final (n, l) in p.lines.indexed) {
+      final a = h.lines[n];
+      await t(
+        '''
+        INSERT INTO sales_order_lines (id, "orderId", "lineNo", "itemId", uom, "altUom", "altUomFactor", qty, "unitPrice", mrp, "discountPercent", "vatPercent", "aitPercent",
+               "grossAmount", "lineTotal", "baseAmount", "vatAmount", "aitAmount")
+        VALUES (gen_random_uuid(), @order::uuid, @no, @item::uuid, @uom, @altUom, @factor, @qty, @rate, @mrp, @disc, @vat, @ait, @gross, @total, @base, @vatAmt, @aitAmt)''',
+        {
+          'order': orderId,
+          'no': n + 1,
+          'item': l.itemId,
+          'uom': l.uom,
+          'altUom': l.altUom,
+          'factor': l.altUomFactor,
+          'qty': l.qty,
+          'rate': l.unitPrice,
+          'mrp': l.mrp,
+          'disc': l.discountPercent,
+          'vat': l.vatPercent,
+          'ait': l.aitPercent,
+          'gross': a.grossAmount,
+          'total': a.lineTotal,
+          'base': a.baseAmount,
+          'vatAmt': a.vatAmount,
+          'aitAmt': a.aitAmount,
+        },
+      );
+    }
+  }
 
   /// Places the order: Pending in Multilayer Approval (the ERP's createOrder). Returns its number.
   Future<({String id, String number})> create(SalesScope scope, OrderInput input) => SalesAccess.guard(() async {
@@ -480,7 +731,6 @@ class SalesOrderApi {
         if (moved.isEmpty) throw SalesException('The quotation is no longer open. Reload it and try again.');
       }
       final number = await _number(t, scope.unit.id, input.officeId, input.orderDate);
-      final h = p.totals;
       final id = (await t(
         '''
         INSERT INTO sales_orders (id, "businessUnitId", "officeId", number, "customerId", "salesPersonId", "quotationId", "priceListId", "offerId", "shipToAddressId",
@@ -490,78 +740,14 @@ class SalesOrderApi {
                "createdBy", "updatedBy", "submittedAt", "updatedAt")
         VALUES (gen_random_uuid(), @unit::uuid, @office::uuid, @number, @customer::uuid, @person::uuid, @quotation::uuid, @list::uuid, NULL, @shipTo::uuid,
                @type::"SalesOrderType", @method::"PaymentMethod", 'PENDING_APPROVAL', @hold::"OrderHoldReason", @date::date, @delivery::date, @vat, @foreign, @shipping, @billing,
-               @contact, @referred, @po, NULL, NULL, @invoice, @project, @termDays, @dueLimit, @remarks, @terms,
+               @contact, @referred, @po, @poDate::date, @poAmount, @invoice, @project, @termDays, @dueLimit, @remarks, @terms,
                @qty, @items, @base, @vatAmt, @ait, @discount, @deliveryCharge, @unloading, @total,
                @by, @by, now(), now())
         RETURNING id::text AS id''',
-        {
-          'unit': scope.unit.id,
-          'office': input.officeId,
-          'number': number,
-          'customer': input.customerId,
-          'person': input.salesPersonId,
-          'quotation': input.quotationId,
-          'list': input.priceListId,
-          'shipTo': input.shipToAddressId,
-          'type': input.orderType,
-          'method': input.paymentMethod,
-          'hold': p.holdReason,
-          'date': salesDay(input.orderDate),
-          'delivery': salesDay(input.expectedDeliveryDate),
-          'vat': input.priceIncludesVat,
-          'foreign': input.isForeign,
-          'shipping': p.shippingAddress,
-          'billing': p.billingAddress,
-          'contact': _text(input.contactPerson),
-          'referred': _text(input.referredBy),
-          'po': _text(input.refCustomerPo),
-          'invoice': _text(input.refInvoice),
-          'project': _text(input.refProjectOutlet),
-          'termDays': input.paymentTermDays,
-          'dueLimit': input.dueLimit,
-          'remarks': _text(input.remarks),
-          'terms': _text(input.terms),
-          'qty': h.totalQty,
-          'items': h.itemsTotal,
-          'base': h.itemsBase,
-          'vatAmt': h.vatAmount,
-          'ait': h.aitAmount,
-          'discount': h.discountAmount,
-          'deliveryCharge': h.deliveryCharge,
-          'unloading': h.unloadingCharge,
-          'total': h.salesTotal,
-          'by': userId,
-        },
+        {..._headerParams(input, p), 'unit': scope.unit.id, 'number': number, 'quotation': input.quotationId},
       ))
           .single['id'] as String;
-      for (final (n, l) in p.lines.indexed) {
-        final a = h.lines[n];
-        await t(
-          '''
-          INSERT INTO sales_order_lines (id, "orderId", "lineNo", "itemId", uom, "altUom", "altUomFactor", qty, "unitPrice", mrp, "discountPercent", "vatPercent", "aitPercent",
-                 "grossAmount", "lineTotal", "baseAmount", "vatAmount", "aitAmount")
-          VALUES (gen_random_uuid(), @order::uuid, @no, @item::uuid, @uom, @altUom, @factor, @qty, @rate, @mrp, @disc, @vat, @ait, @gross, @total, @base, @vatAmt, @aitAmt)''',
-          {
-            'order': id,
-            'no': n + 1,
-            'item': l.itemId,
-            'uom': l.uom,
-            'altUom': l.altUom,
-            'factor': l.altUomFactor,
-            'qty': l.qty,
-            'rate': l.unitPrice,
-            'mrp': l.mrp,
-            'disc': l.discountPercent,
-            'vat': l.vatPercent,
-            'ait': l.aitPercent,
-            'gross': a.grossAmount,
-            'total': a.lineTotal,
-            'base': a.baseAmount,
-            'vatAmt': a.vatAmount,
-            'aitAmt': a.aitAmount,
-          },
-        );
-      }
+      await _insertLines(t, id, p);
       final remarks = [if (input.quotationId != null) 'Created from quotation.', p.holdMessage ?? 'Sent to Multilayer Approval.'].join(' ');
       await t(
         '''INSERT INTO sales_order_events (id, "orderId", action, "fromStatus", "toStatus", remarks, "actorId") VALUES (gen_random_uuid(), @order::uuid, 'CREATED', NULL, 'PENDING_APPROVAL', @remarks, @by)''',
@@ -588,6 +774,7 @@ class SalesOrderApi {
     ]) {
       if (value.trim().length > max) return '$label must be at most $max characters.';
     }
+    if (input.refCustomerPoAmount != null && (input.refCustomerPoAmount! < 0 || input.refCustomerPoAmount! > maxAmount)) return 'Ref customer PO amount must be 0 or more.';
     if (input.paymentTermDays < 0) return 'Payment term days cannot be negative.';
     if (input.paymentTermDays > 365) return 'Payment term days can be at most 365.';
     for (final (label, v) in [('Due limit', input.dueLimit), ('Discount', input.discountAmount), ('Delivery charge', input.deliveryCharge), ('Unloading charge', input.unloadingCharge)]) {
@@ -621,7 +808,7 @@ class SalesOrderApi {
   /// Checks every reference against the office's business unit, applies offers and minimum
   /// prices, and works out the stored lines, totals and credit hold (the ERP's prepare and
   /// holdReasonForInput).
-  Future<PreparedOrder> _prepare(Query q, SalesScope scope, OrderInput input) async {
+  Future<PreparedOrder> _prepare(Query q, SalesScope scope, OrderInput input, {String? orderId}) async {
     final invalid = validate(input);
     if (invalid != null) throw SalesException(invalid);
     final unit = scope.unit.id;
@@ -642,9 +829,12 @@ class SalesOrderApi {
       if (shipTo == null) throw SalesException('Ship-to address does not belong to the customer.');
     }
     if (input.quotationId != null) {
-      final quotation = (await q('SELECT status::text AS status FROM sales_quotations WHERE id = @id::uuid AND "businessUnitId" = @unit::uuid AND "customerId" = @c::uuid', {'id': input.quotationId, 'unit': unit, 'c': input.customerId})).firstOrNull;
+      final quotation = (await q(
+        'SELECT status::text AS status, EXISTS (SELECT 1 FROM sales_orders o WHERE o."quotationId" = q.id AND o.id::text = @order) AS linked FROM sales_quotations q WHERE q.id = @id::uuid AND q."businessUnitId" = @unit::uuid AND q."customerId" = @c::uuid',
+        {'id': input.quotationId, 'unit': unit, 'c': input.customerId, 'order': orderId ?? ''},
+      )).firstOrNull;
       if (quotation == null) throw SalesException('Quotation not found for this customer.');
-      if (quotation['status'] != 'SUBMITTED') throw SalesException('Only a submitted quotation can be turned into a sales order.');
+      if (quotation['linked'] != true && quotation['status'] != 'SUBMITTED') throw SalesException('Only a submitted quotation can be turned into a sales order.');
     }
 
     final itemIds = {for (final l in input.lines) l.itemId}.toList();
@@ -701,7 +891,7 @@ class SalesOrderApi {
     // Credit rules (cash orders are never held).
     String? hold, holdMessage;
     if (input.paymentMethod != 'CASH') {
-      final c = await _credit(q, unit, input.customerId);
+      final c = await _credit(q, unit, input.customerId, excludeOrderId: orderId);
       final exposure = round2(c.outstanding + c.openOrders + totals.salesTotal);
       if (c.creditLimit != null && exposure > c.creditLimit!) {
         hold = 'CREDIT_LIMIT_EXCEEDED';
@@ -897,7 +1087,10 @@ class OrderDetail {
 }
 
 class OrderMasters {
-  const OrderMasters({required this.base, required this.priceTypes, required this.territories, required this.salesPersons, required this.terms});
+  const OrderMasters({required this.base, required this.priceTypes, required this.territories, required this.salesPersons, required this.terms, this.termChoices = const []});
+
+  /// Every Sales Order term of the unit (Terms & Conditions setup), the default ones ticked on a new order.
+  final List<({String text, bool isDefault})> termChoices;
 
   /// Items, categories and item types.
   final QuotationMasters base;
@@ -914,6 +1107,40 @@ class OrderMasters {
 
   /// A new order starts on Dealer Price.
   String? get dealerPriceId => priceTypes.where((p) => p.name.trim().toLowerCase() == 'dealer price').firstOrNull?.id ?? priceTypes.firstOrNull?.id;
+}
+
+typedef OrderAttachment = ({String id, String name, String mimeType, int size});
+
+/// A file picked for an order: PDF, PNG, JPEG or WebP, up to 5 MB (the ERP's rule).
+class OrderFile {
+  OrderFile._(this.name, this.bytes, this.mimeType);
+  final String name, mimeType;
+  final Uint8List bytes;
+
+  static const maxBytes = 5 * 1024 * 1024;
+
+  static OrderFile of(String name, Uint8List bytes) {
+    if (bytes.isEmpty) throw SalesException('The selected file is empty.');
+    if (bytes.length > maxBytes) throw SalesException('Attachments must be 5 MB or smaller.');
+    final type = OutletFile.sniff(bytes);
+    if (type == null) throw SalesException('Only PDF, PNG, JPEG or WebP files are allowed.');
+    var clean = name.replaceAll(RegExp(r'[\x00-\x1f\x7f"\\/]'), '_').trim();
+    if (clean.length > 255) clean = clean.substring(0, 255);
+    return OrderFile._(clean.isEmpty ? 'attachment' : clean, bytes, type);
+  }
+}
+
+/// A pending order loaded into its form.
+class OrderForEdit {
+  const OrderForEdit({required this.id, required this.number, required this.status, required this.version, required this.customer, this.quotationNumber, required this.items, required this.input, this.attachments = const []});
+  final List<OrderAttachment> attachments;
+  final String id, number, status, version;
+  final String? quotationNumber;
+  final OrderCustomer customer;
+
+  /// The items of the lines, in their order (also ones no longer sold).
+  final List<QuotationItem> items;
+  final OrderInput input;
 }
 
 class OrderCustomer {
@@ -961,6 +1188,8 @@ class OrderInput {
     this.refCustomerPo = '',
     this.refInvoice = '',
     this.refProjectOutlet = '',
+    this.refCustomerPoDate,
+    this.refCustomerPoAmount,
     this.paymentTermDays = 0,
     this.dueLimit = 0,
     this.remarks = '',
@@ -978,7 +1207,40 @@ class OrderInput {
   final String shippingAddress, contactPerson, referredBy, refCustomerPo, refInvoice, refProjectOutlet, remarks, terms;
   final int paymentTermDays;
   final double dueLimit, discountAmount, deliveryCharge, unloadingCharge;
+  final DateTime? refCustomerPoDate;
+  final double? refCustomerPoAmount;
   final List<OrderLineInput> lines;
+
+  OrderInput copyWith({String? quotationId, List<OrderLineInput>? lines}) => OrderInput(
+        officeId: officeId,
+        customerId: customerId,
+        salesPersonId: salesPersonId,
+        quotationId: quotationId ?? this.quotationId,
+        priceListId: priceListId,
+        shipToAddressId: shipToAddressId,
+        orderType: orderType,
+        paymentMethod: paymentMethod,
+        orderDate: orderDate,
+        expectedDeliveryDate: expectedDeliveryDate,
+        priceIncludesVat: priceIncludesVat,
+        isForeign: isForeign,
+        shippingAddress: shippingAddress,
+        contactPerson: contactPerson,
+        referredBy: referredBy,
+        refCustomerPo: refCustomerPo,
+        refInvoice: refInvoice,
+        refProjectOutlet: refProjectOutlet,
+        refCustomerPoDate: refCustomerPoDate,
+        refCustomerPoAmount: refCustomerPoAmount,
+        paymentTermDays: paymentTermDays,
+        dueLimit: dueLimit,
+        remarks: remarks,
+        terms: terms,
+        discountAmount: discountAmount,
+        deliveryCharge: deliveryCharge,
+        unloadingCharge: unloadingCharge,
+        lines: lines ?? this.lines,
+      );
 }
 
 class PreparedOrderLine extends OrderLineInput {

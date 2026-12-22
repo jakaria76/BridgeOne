@@ -36,26 +36,44 @@ class AccountsDashboard {
     required this.closing,
     required this.ratios,
     required this.monthly,
+    this.cogs = 0,
+    this.inventory = 0,
+    this.trend = const [],
+    this.topExpenses = const [],
   });
   final DateTime from, to;
   final int year;
   final double payable, receivable, cashInHand, cashAtBank, income, expense, periodCashInHand, periodCashAtBank, opening, receive, payments, closing;
   final List<RatioRow> ratios;
   final List<({String month, double income, double expense})> monthly;
+
+  /// The period's cost of sales, and the inventory balance as on the To Date.
+  final double cogs, inventory;
+
+  /// The 12 months up to the To Date's month, oldest first ("Jan 2026"): ledger income and
+  /// expense, and (as the ERP's home) submitted sales deliveries and purchase orders.
+  final List<({String month, double income, double expense, double sales, double purchase})> trend;
+
+  /// The period's expense accounts, biggest first (cost of sales left out).
+  final List<({String name, double amount})> topExpenses;
+
+  double get revenue => income;
+  double get grossProfit => income - cogs;
+  double get netProfit => income - expense;
 }
 
 class _Acc {
   _Acc(this.r)
-      : id = r['id'] as String,
-        code = r['code'] as String,
-        name = r['name'] as String,
-        type = (r['type'] as String? ?? '').toUpperCase(),
-        sub = (r['sub'] as String? ?? '').toUpperCase(),
-        debitNormal = (r['normal'] as String? ?? '').toUpperCase() == 'DEBIT',
-        isGroup = r['isGroup'] == true,
-        officeId = r['officeId'] as String?,
-        opening = (r['opening'] as num?)?.toDouble() ?? 0,
-        current = (r['current'] as num?)?.toDouble() ?? 0;
+    : id = r['id'] as String,
+      code = r['code'] as String,
+      name = r['name'] as String,
+      type = (r['type'] as String? ?? '').toUpperCase(),
+      sub = (r['sub'] as String? ?? '').toUpperCase(),
+      debitNormal = (r['normal'] as String? ?? '').toUpperCase() == 'DEBIT',
+      isGroup = r['isGroup'] == true,
+      officeId = r['officeId'] as String?,
+      opening = (r['opening'] as num?)?.toDouble() ?? 0,
+      current = (r['current'] as num?)?.toDouble() ?? 0;
   final Map<String, dynamic> r;
   final String id, code, name, type, sub;
   final bool debitNormal, isGroup;
@@ -70,11 +88,8 @@ class _Acc {
   late final bool payable = sub == 'ACCOUNTS_PAYABLE' || code == '2110' || code.startsWith('301') || (type == 'LIABILITY' && _n.contains('payable'));
   late final bool inventory = sub == 'INVENTORY' || code == '1310' || code.startsWith('103') || (type == 'ASSET' && (_n.contains('inventory') || _n.contains('stock')));
   late final bool cogs = sub == 'COGS' || code == '5100' || code.startsWith('7') || _n.contains('cost of goods') || _n.contains('cost of sales');
-  late final bool currentAsset = type == 'ASSET' &&
-      (sub.contains('CURRENT_ASSET') || const {'CASH_IN_HAND', 'CASH_AT_BANK', 'ACCOUNTS_RECEIVABLE', 'INVENTORY', 'ADVANCE_PREPAYMENT'}.contains(sub) || code.startsWith('1')) &&
-      !code.startsWith('2');
-  late final bool currentLiability = type == 'LIABILITY' &&
-      (sub.contains('CURRENT_LIABILITY') || const {'ACCOUNTS_PAYABLE', 'TAX_PAYABLE', 'ACCRUED_LIABILITY'}.contains(sub) || code.startsWith('3') || code == '2110');
+  late final bool currentAsset = type == 'ASSET' && (sub.contains('CURRENT_ASSET') || const {'CASH_IN_HAND', 'CASH_AT_BANK', 'ACCOUNTS_RECEIVABLE', 'INVENTORY', 'ADVANCE_PREPAYMENT'}.contains(sub) || code.startsWith('1')) && !code.startsWith('2');
+  late final bool currentLiability = type == 'LIABILITY' && (sub.contains('CURRENT_LIABILITY') || const {'ACCOUNTS_PAYABLE', 'TAX_PAYABLE', 'ACCRUED_LIABILITY'}.contains(sub) || code.startsWith('3') || code == '2110');
   late final bool interest = type == 'EXPENSE' && _n.contains('interest');
 }
 
@@ -110,10 +125,13 @@ class AccountsDashboardApi {
     // Office scoped as in the ERP: one office, or the offices of the active business unit this login may see.
     final allowed = officeId != null ? {officeId} : {for (final o in scope.offices) o.id};
 
-    final accounts = [for (final r in await _access.q('''
+    final accounts = [
+      for (final r in await _access.q('''
       SELECT id::text AS id, code, name, "accountType" AS type, "accountSubtype" AS sub, "normalBalance" AS normal, "isGroup", "officeId"::text AS "officeId",
              "openingBalance"::float8 AS opening, "currentBalance"::float8 AS current
-        FROM accounts WHERE lower(status) = 'active' ORDER BY code''')) _Acc(r)];
+        FROM accounts WHERE lower(status) = 'active' ORDER BY code'''))
+        _Acc(r),
+    ];
     final byId = {for (final a in accounts) a.id: a};
     final byCode = {for (final a in accounts) a.code: a};
     final lines = await _access.q(
@@ -125,7 +143,10 @@ class AccountsDashboardApi {
     );
     final voucherCount = (await _access.one("SELECT count(*)::int AS n FROM journal_vouchers WHERE status = 'POSTED' AND \"officeId\"::text = ANY(@offices::text[])", {'offices': allowed.toList()}))!['n'] as int;
 
-    final leaf = [for (final a in accounts) if (!a.isGroup) a];
+    final leaf = [
+      for (final a in accounts)
+        if (!a.isGroup) a,
+    ];
     final balance = <String, double>{}, openingBefore = <String, double>{};
     for (final a in leaf) {
       final inScope = a.officeId != null && allowed.contains(a.officeId);
@@ -135,6 +156,36 @@ class AccountsDashboardApi {
     final fromKey = salesDay(fromDate), toKey = salesDay(toDate);
     var income = 0.0, expense = 0.0, cogs = 0.0, cashNet = 0.0, bankNet = 0.0, receive = 0.0, payments = 0.0;
     final monthlyIncome = List.filled(12, 0.0), monthlyExpense = List.filled(12, 0.0);
+    // The last 12 months, by month number from year 0, up to the To Date's month.
+    final lastMonth = toDate.year * 12 + toDate.month - 1;
+    final trendIncome = List.filled(12, 0.0), trendExpense = List.filled(12, 0.0);
+    final byExpense = <String, double>{};
+    final trendSales = List.filled(12, 0.0), trendPurchase = List.filled(12, 0.0);
+    final trendFrom = DateTime((lastMonth - 11) ~/ 12, (lastMonth - 11) % 12 + 1, 1);
+    final unitIds = [for (final u in await _access.units()) u.id];
+    if (unitIds.isNotEmpty) {
+      for (final r in await _access.q(
+        '''
+        SELECT 's' AS kind, to_char("deliveryDate", 'YYYY-MM') AS month, sum("totalAmount")::float8 AS total FROM sales_deliveries
+         WHERE status::text = 'SUBMITTED' AND "businessUnitId"::text = ANY(@units::text[]) AND "deliveryDate" >= @from::date AND "deliveryDate" < (@to::date + 1)
+         GROUP BY 2
+        UNION ALL
+        SELECT 'p', to_char("orderDate", 'YYYY-MM'), sum("totalAmount")::float8 FROM purchase_orders
+         WHERE status::text NOT IN ('DRAFT', 'CANCELLED') AND "businessUnitId"::text = ANY(@units::text[]) AND "orderDate" >= @from::date AND "orderDate" < (@to::date + 1)
+         GROUP BY 2''',
+        {'units': unitIds, 'from': salesDay(trendFrom), 'to': toKey},
+      )) {
+        final m = r['month'] as String;
+        final slot = int.parse(m.substring(0, 4)) * 12 + int.parse(m.substring(5, 7)) - 1 - (lastMonth - 11);
+        if (slot < 0 || slot > 11) continue;
+        final total = (r['total'] as num?)?.toDouble() ?? 0;
+        if (r['kind'] == 's') {
+          trendSales[slot] += total;
+        } else {
+          trendPurchase[slot] += total;
+        }
+      }
+    }
     for (final l in lines) {
       final a = (l['account'] == null ? null : byId[l['account']]) ?? byCode[l['code']];
       if (a == null) continue;
@@ -147,7 +198,11 @@ class AccountsDashboardApi {
         if (a.type == 'REVENUE') income += credit - debit;
         if (a.type == 'EXPENSE') {
           expense += debit - credit;
-          if (a.cogs) cogs += debit - credit;
+          if (a.cogs) {
+            cogs += debit - credit;
+          } else {
+            byExpense[a.name] = (byExpense[a.name] ?? 0) + debit - credit;
+          }
         }
         if (a.cashInHand) {
           cashNet += debit - credit;
@@ -158,6 +213,11 @@ class AccountsDashboardApi {
           receive += debit;
           payments += credit;
         }
+      }
+      final slot = int.parse(date.substring(0, 4)) * 12 + int.parse(date.substring(5, 7)) - 1 - (lastMonth - 11);
+      if (slot >= 0 && slot < 12 && date.compareTo(toKey) <= 0) {
+        if (a.type == 'REVENUE') trendIncome[slot] += credit - debit;
+        if (a.type == 'EXPENSE') trendExpense[slot] += debit - credit;
       }
       if (int.parse(date.substring(0, 4)) == y) {
         final m = int.parse(date.substring(5, 7)) - 1;
@@ -251,15 +311,18 @@ class AccountsDashboardApi {
       closing: closing,
       ratios: [for (final r in ratios) r.header ? r : RatioRow(r.sl, r.name, r.std, r.value.isFinite ? _r2(r.value) : 0, r.metric, added: r.added)],
       monthly: [for (var m = 0; m < 12; m++) (month: _months[m], income: _r2(monthlyIncome[m]), expense: _r2(monthlyExpense[m]))],
+      cogs: _r2(cogs),
+      inventory: _r2(inv),
+      trend: [for (var i = 0; i < 12; i++) (month: '${_months[(lastMonth - 11 + i) % 12]} ${(lastMonth - 11 + i) ~/ 12}', income: _r2(trendIncome[i]), expense: _r2(trendExpense[i]), sales: _r2(trendSales[i]), purchase: _r2(trendPurchase[i]))],
+      topExpenses: [for (final e in (byExpense.entries.where((e) => e.value >= 0.005).toList()..sort((a, b) => b.value.compareTo(a.value)))) (name: e.key, amount: _r2(e.value))],
     );
   });
 
   /// Years with posted vouchers, for the Monthly Statistics year list.
   Future<List<int>> years(SalesScope scope) => SalesAccess.guard(() async {
-    final rows = await _access.q(
-      "SELECT DISTINCT EXTRACT(YEAR FROM \"transactionDate\")::int AS y FROM journal_vouchers WHERE status = 'POSTED' AND \"officeId\"::text = ANY(@offices::text[]) ORDER BY 1 DESC",
-      {'offices': [for (final o in scope.offices) o.id]},
-    );
+    final rows = await _access.q("SELECT DISTINCT EXTRACT(YEAR FROM \"transactionDate\")::int AS y FROM journal_vouchers WHERE status = 'POSTED' AND \"officeId\"::text = ANY(@offices::text[]) ORDER BY 1 DESC", {
+      'offices': [for (final o in scope.offices) o.id],
+    });
     final out = {today.year, for (final r in rows) r['y'] as int}.toList()..sort((a, b) => b.compareTo(a));
     return out;
   });

@@ -403,6 +403,7 @@ void main() {
     test('needs the right to create', () async {
       await expectLater(ItemApi(FakeDb(), userId: 'u').save(scopeWith({'view'}), good), throwsA(isA<SalesException>()));
       await expectLater(ItemApi(FakeDb(), userId: 'u').addDivision(scopeWith({'view'}), 'X'), throwsA(isA<SalesException>()));
+      await expectLater(ItemApi(FakeDb(), userId: 'u').addCategory(scopeWith({'view', 'edit'}), 'X'), throwsA(isA<SalesException>()));
     });
 
     test('a minor category takes no children, and a name is used once', () async {

@@ -82,8 +82,9 @@ class _LeaveApplicationScreenState extends State<LeaveApplicationScreen> {
   Future<void> _apply() async {
     final data = _data;
     if (data == null) return;
-    if (!data.linked) return _toast("This login isn't linked to an employee in the ERP. Ask HR.", error: true);
-    if (!data.canApply) return _toast('Your employment record is inactive, so new requests cannot be submitted. Contact HR.', error: true);
+    // HR apply for anyone, even without an employee of their own.
+    if (!data.linked && !data.manages) return _toast("This login isn't linked to an employee in the ERP. Ask HR.", error: true);
+    if (data.linked && !data.canApply && !data.manages) return _toast('Your employment record is inactive, so new requests cannot be submitted. Contact HR.', error: true);
     final reference = await Navigator.of(context).push<String>(
       MaterialPageRoute(builder: (_) => LeaveFormScreen(api: _api, overview: data, now: widget.now)),
     );
@@ -138,7 +139,7 @@ class _LeaveApplicationScreenState extends State<LeaveApplicationScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      floatingActionButton: data != null && data.linked
+      floatingActionButton: data != null && (data.linked || data.manages)
           ? FloatingActionButton.extended(
               onPressed: _apply,
               backgroundColor: AppColors.accent,
@@ -290,11 +291,16 @@ class LeaveCard extends StatelessWidget {
   }
 }
 
-/// (i): each leave type's days remaining and taken this year.
+/// (i): each leave type's days remaining and taken this year, with the policy's notice and
+/// document rules when [types] are given.
 class LeaveBalanceSheet extends StatelessWidget {
-  const LeaveBalanceSheet({super.key, required this.year, required this.balances});
+  const LeaveBalanceSheet({super.key, required this.year, required this.balances, this.types = const [], this.who});
   final int year;
   final List<LeaveBalance> balances;
+  final List<LeaveType> types;
+
+  /// Whose balance it is, when not the login's own.
+  final String? who;
 
   @override
   Widget build(BuildContext context) {
@@ -309,11 +315,11 @@ class LeaveBalanceSheet extends StatelessWidget {
             children: [
               Text('Leave Balance', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink)),
               const SizedBox(height: 2),
-              Text('$year', style: const TextStyle(color: AppColors.inkMuted)),
+              Text(who == null ? '$year' : '$who · $year', style: const TextStyle(color: AppColors.inkMuted)),
               const SizedBox(height: 14),
-              if (balances.isEmpty) const Text('No leave types are set for you yet. Ask HR.', style: TextStyle(color: AppColors.inkMuted)),
+              if (balances.isEmpty) Text(who == null ? 'No leave types are set for you yet. Ask HR.' : 'No leave types are set for this employee yet.', style: const TextStyle(color: AppColors.inkMuted)),
               for (final b in balances) ...[
-                _BalanceRow(balance: b),
+                _BalanceRow(balance: b, rule: types.where((t) => t.name == b.leaveType).firstOrNull),
                 const SizedBox(height: 10),
               ],
             ],
@@ -325,8 +331,9 @@ class LeaveBalanceSheet extends StatelessWidget {
 }
 
 class _BalanceRow extends StatelessWidget {
-  const _BalanceRow({required this.balance});
+  const _BalanceRow({required this.balance, this.rule});
   final LeaveBalance balance;
+  final LeaveType? rule;
 
   @override
   Widget build(BuildContext context) {
@@ -356,6 +363,10 @@ class _BalanceRow extends StatelessWidget {
             ),
             Text('${b.taken} Taken', style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.danger)),
           ]),
+          if (_rules(rule) case final rules?) ...[
+            const SizedBox(height: 4),
+            Text(rules, style: const TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+          ],
           if (share != null) ...[
             const SizedBox(height: 10),
             ClipRRect(
@@ -367,6 +378,17 @@ class _BalanceRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// "Apply 3 days ahead · Document needed after 2 days", or null without such rules.
+String? _rules(LeaveType? t) {
+  if (t == null) return null;
+  final after = t.attachmentAfterDays;
+  final parts = [
+    if ((t.noticeDays ?? 0) > 0) 'Apply ${plural(t.noticeDays!, 'day')} ahead',
+    if (after != null) after == 0 ? 'Document needed' : 'Document needed after ${plural(after, 'day')}',
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 /// A message above a list: information, or an error with Retry.

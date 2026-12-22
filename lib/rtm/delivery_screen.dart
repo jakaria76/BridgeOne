@@ -37,12 +37,15 @@ Color _statusColor(String s) => switch (s) {
 /// by a distributor between two dates. Tick orders and Clear Order delivers everything open on
 /// each; Deliver delivers one order line by line. Stock leaves the distributor and the outlet owes it.
 class RetailDeliveryScreen extends StatefulWidget {
-  const RetailDeliveryScreen({super.key, required this.auth, this.now, this.scanner});
+  const RetailDeliveryScreen({super.key, required this.auth, this.now, this.scanner, this.code});
   final AuthService auth;
   final DateTime? now;
   final CodeScanner? scanner;
 
-  static Future<void> open(BuildContext context, AuthService auth) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RetailDeliveryScreen(auth: auth)));
+  /// An outlet code already scanned (Quick Access › Scan QR): opens on that outlet.
+  final String? code;
+
+  static Future<void> open(BuildContext context, AuthService auth, {String? code}) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RetailDeliveryScreen(auth: auth, code: code)));
 
   @override
   State<RetailDeliveryScreen> createState() => _RetailDeliveryScreenState();
@@ -89,6 +92,7 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
         _basePoint = areas.basePoints.firstOrNull?.id;
       });
       await _areaChanged();
+      if (widget.code != null && mounted) await _scan(widget.code);
     } on OutletException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -146,8 +150,8 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
     }
   }
 
-  Future<void> _scan() async {
-    final code = await (widget.scanner ?? scanOutletCode)(context);
+  Future<void> _scan([String? given]) async {
+    final code = given ?? await (widget.scanner ?? scanOutletCode)(context);
     if (code == null || code.trim().isEmpty || !mounted) return;
     try {
       final found = await _finder.findOutlet(code);

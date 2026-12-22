@@ -64,7 +64,7 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
   var _type = purchaseItemTypes.first;
   String? _supplierId, _categoryId;
   PurchaseItem? _item;
-  final _code = TextEditingController(), _qty = TextEditingController(text: '1');
+  final _code = TextEditingController(), _qty = TextEditingController(text: '1'), _desc = TextEditingController();
   final _units = TextEditingController(text: '0'), _cost = TextEditingController(text: '0'), _discount = TextEditingController(text: '0'), _retail = TextEditingController(text: '0');
 
   /// Added one by one, and read from documents.
@@ -81,7 +81,7 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_code, _qty, _units, _cost, _discount, _retail]) {
+    for (final c in [_code, _qty, _desc, _units, _cost, _discount, _retail]) {
       c.dispose();
     }
     super.dispose();
@@ -104,10 +104,8 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
   Future<void> _pickType() async {
     final p = await pickInventory<String>(context, 'Type', [for (final t in _o!.types) (value: t, title: t, subtitle: null, search: '')]);
     if (p?.value == null || !mounted) return;
-    setState(() {
-      _type = p!.value!;
-      if (_item != null && _item!.type != _type) _clearItem();
-    });
+    // Any item can be bought as any type: an asset or a service need not be set up as one.
+    setState(() => _type = p!.value!);
   }
 
   Future<void> _pickPayee() async {
@@ -116,7 +114,7 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
   }
 
   Future<void> _pickDept() async {
-    final used = {for (final i in _o!.items) if (i.type == _type) ?i.categoryId};
+    final used = {for (final i in _o!.items) if (_ofType(i)) ?i.categoryId};
     final p = await pickInventory<String>(context, 'Dept.', [for (final c in _o!.categories) if (_o!.under(c.id).any(used.contains)) (value: c.id, title: c.name, subtitle: null, search: '')], clearable: true);
     if (p == null || !mounted) return;
     setState(() {
@@ -129,10 +127,13 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
     final within = categoryId == null ? null : _o!.under(categoryId);
     final p = await pickInventory<PurchaseItem>(context, 'Select Item', [
       for (final i in _o!.items)
-        if ((everyType || i.type == _type) && (within == null || within.contains(i.categoryId))) (value: i, title: i.name, subtitle: [i.code, i.uom, if (i.cost > 0) taka(i.cost)].join(' · '), search: i.barcode),
+        if ((everyType || _ofType(i)) && (within == null || within.contains(i.categoryId))) (value: i, title: i.name, subtitle: [i.code, i.uom, if (i.cost > 0) taka(i.cost)].join(' · '), search: i.barcode),
     ]);
     return p?.value;
   }
+
+  /// Items of the chosen type, or every item when none is set up as that type.
+  bool _ofType(PurchaseItem i) => i.type == _type || !_o!.items.any((o) => o.type == _type);
 
   Future<void> _pickItem() async {
     final item = await _chooseItem(categoryId: _categoryId);
@@ -141,7 +142,8 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
 
   void _useItem(PurchaseItem i) {
     _item = i;
-    _type = i.type;
+    // A service item is bought as a service; otherwise the type chosen stays.
+    if (i.type != purchaseItemTypes.first) _type = i.type;
     _categoryId = i.categoryId;
     _code.text = i.barcode.isEmpty ? i.code : i.barcode;
     _units.text = quotationQty(i.unitsPerCase);
@@ -156,6 +158,7 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
   void _clearItem() {
     _item = null;
     _code.clear();
+    _desc.clear();
     _qty.text = '1';
     for (final c in [_units, _cost, _discount, _retail]) {
       c.text = '0';
@@ -182,7 +185,7 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
 
   PurchaseLine? get _current => _item == null
       ? null
-      : PurchaseLine(item: _item!, cases: _value(_qty), unitsPerCase: _value(_units), caseCost: _value(_cost), caseDiscount: _value(_discount), retail: _item!.sellable && _o!.mayPrice ? _value(_retail) : null);
+      : PurchaseLine(item: _item!, cases: _value(_qty), unitsPerCase: _value(_units), caseCost: _value(_cost), caseDiscount: _value(_discount), retail: _item!.sellable && _o!.mayPrice ? _value(_retail) : null, chosenType: _type, desc: _desc.text.trim());
 
   /// Adds the item on the form; false when it cannot be.
   bool _add() {
@@ -201,7 +204,7 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
       // The same item at the same cost adds to its line.
       final same = _lines.where((s) {
         final l = s.line!;
-        return l.item.id == line.item.id && l.unitsPerCase == line.unitsPerCase && l.caseCost == line.caseCost && l.caseDiscount == line.caseDiscount && l.retail == line.retail;
+        return l.item.id == line.item.id && l.unitsPerCase == line.unitsPerCase && l.caseCost == line.caseCost && l.caseDiscount == line.caseDiscount && l.retail == line.retail && l.type == line.type && l.desc == line.desc;
       }).firstOrNull;
       same == null ? _lines.add(ScannedLine.of(line)) : same.line = same.line!.copy(cases: same.line!.cases + line.cases);
       _clearItem();
@@ -354,7 +357,22 @@ class _PurchaseFormScreenState extends State<PurchaseFormScreen> {
           _Chip(label: 'Scan', icon: const Icon(Icons.photo_camera_rounded, size: 18, color: AppColors.inkSoft), onTap: _scan),
         ]),
       ]),
-      _Band(children: [_Tap(label: 'Desc:', value: item == null ? null : '${item.code} - ${item.name}', hint: 'Enter description', onTap: _pickItem)]),
+      _Band(children: [
+        _Tap(label: 'Item:', value: item == null ? null : '${item.code} - ${item.name}', hint: 'Select item', onTap: _pickItem),
+        _Labelled(
+          label: 'Desc:',
+          child: TextField(
+            key: const ValueKey('purchase-desc'),
+            controller: _desc,
+            inputFormatters: [LengthLimitingTextInputFormatter(200)],
+            minLines: 1,
+            maxLines: 3,
+            textCapitalization: TextCapitalization.sentences,
+            style: const TextStyle(fontSize: 15, color: AppColors.ink),
+            decoration: _box.copyWith(hintText: 'Enter description'),
+          ),
+        ),
+      ]),
       _Band(children: [
         Row(children: [
           const Text('Qty', style: _rowLabel),
@@ -788,7 +806,7 @@ class _PurchaseReviewScreenState extends State<PurchaseReviewScreen> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(l.item.name, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.ink)),
-                  Text([l.item.code, ?l.note].join(' · '), style: const TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+                  Text([l.item.code, if (l.type != purchaseItemTypes.first) l.type, if (l.desc.isNotEmpty) l.desc, ?l.note].join(' · '), style: const TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
                   Text('${quotationQty(l.qty)} ${l.item.uom} × ${taka(l.unitCost)} = ${taka(returns ? l.returnTotal : l.total)}', style: const TextStyle(fontSize: 13, color: AppColors.ink)),
                   if (!s.sure) const Text('Check the quantity and cost', style: TextStyle(fontSize: 12.5, color: Color(0xFFB45309))),
                   if (!(l.caseCost > 0)) const Text('No cost entered', style: TextStyle(fontSize: 12.5, color: Color(0xFFB45309))),

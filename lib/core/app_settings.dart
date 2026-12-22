@@ -17,10 +17,10 @@ enum AppTextSize {
 
 /// The tab the app opens on.
 enum StartPage {
-  home('Dashboard'),
+  home('Home'),
   sales('Sales'),
-  expense('Expense'),
-  more('More');
+  hr('HR'),
+  more('Menu');
 
   const StartPage(this.label);
   final String label;

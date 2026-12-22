@@ -87,7 +87,9 @@ approver, and can be opened in full before it is approved or rejected.
 - **People:** who can sign in, their groups, pages, branches, offices and warehouses
 - **New user:** a new person, or a login for an employee who has none
 - **Permission groups:** ready-made access for people who do the same job
-- **Account**, **Sales**, **RTM** and **Purchase** list only what the app uses (`lib/access/app_pages.dart`); access to their other pages is kept and changed in the ERP
+- Every module lists all of the ERP's pages (`lib/access/app_pages.dart`); those the app does not have say "Only on the website"
+- A login sees only the modules it has a permission in; HR comes with My Workspace, which the ERP gives to everyone: deny it and HR, Day In included, is gone
+- View opens a page; Create, Edit, Delete and Approve are each checked again when something is saved, with the action the ERP's API asks for
 - **Roles:** who has a role and which reports they can open
 - **Business setup:** which modules each branch uses
 

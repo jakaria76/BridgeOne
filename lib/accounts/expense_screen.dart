@@ -38,6 +38,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   late final _api = ExpenseApi(widget.auth.db, userId: widget.auth.user!.id);
   ExpenseSelf? _me;
   List<ExpenseRow>? _rows;
+  bool _mayCreate = false;
   String? _error;
 
   String get _noun => widget.advance ? 'Advance' : 'Expense';
@@ -53,10 +54,12 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
     try {
       final me = _me ?? await _api.self();
       final rows = await _api.list(me, kind: widget.advance ? 'ADVANCE' : 'EXPENSE');
+      final mayCreate = await _api.may('create');
       if (mounted) {
         setState(() {
           _me = me;
           _rows = rows;
+          _mayCreate = mayCreate;
         });
       }
     } on ExpenseException catch (e) {
@@ -130,7 +133,7 @@ class _ExpenseListScreenState extends State<ExpenseListScreen> {
   Widget build(BuildContext context) {
     final rows = _rows;
     return Scaffold(
-      floatingActionButton: _me == null ? null : SalesGradientFab(label: _noun, onPressed: _create),
+      floatingActionButton: !_mayCreate ? null : SalesGradientFab(label: _noun, onPressed: _create),
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
         child: SoftBackground(

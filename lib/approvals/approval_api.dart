@@ -206,6 +206,17 @@ class ApprovalApi {
     return _approvable(q, isMaster, await _grants(q, isMaster));
   });
 
+  /// Whether this login approves anything: a category of its own, or a document waiting at a stage
+  /// that names it.
+  Future<bool> approves() async {
+    if ((await categories()).isNotEmpty) return true;
+    return _guard(() async => (await db.query(
+          '''SELECT 1 AS n FROM document_approvals WHERE status = 'PENDING' AND (@id = ANY("approverUserIds"::text[]) OR "superApproverUserId"::text = @id) LIMIT 1''',
+          {'id': userId},
+        ))
+            .isNotEmpty);
+  }
+
   /// The pending documents of [view] (of one category when [only] is given), oldest first.
   Future<List<ApprovalItem>> list(ApprovalView view, {ApprovalSource? only}) => _guard(() async {
     final q = db.query;

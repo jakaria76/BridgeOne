@@ -7,7 +7,8 @@ enum RtmPage {
   order('/rtm/retail-order', 'Retail Order'),
   collection('/rtm/collection', 'Retail Collection'),
   delivery('/rtm/delivery', 'Retail Delivery'),
-  outlet('/rtm/outlet-setup', 'Outlet Setup');
+  outlet('/rtm/outlet-setup', 'Outlet Setup'),
+  analytics('/rtm/sales-analytics', 'RTM Sales Analytics');
 
   const RtmPage(this.key, this.title);
   final String key;

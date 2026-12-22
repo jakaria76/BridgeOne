@@ -259,17 +259,7 @@ class _ReportScreenState extends State<ReportScreen> {
 
   Future<void> _share() async {
     final r = _result;
-    if (r == null) return;
-    String cell(Object? v) {
-      final s = v == null ? '' : '$v';
-      return s.contains(RegExp('[,"\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
-    }
-
-    final csv = [
-      r.columns.map((c) => cell(c.label)).join(','),
-      for (final row in r.rows) r.columns.map((c) => cell(row[c.key])).join(','),
-    ].join('\n');
-    await SharePlus.instance.share(ShareParams(text: csv, subject: r.title));
+    if (r != null) await shareReportCsv(r);
   }
 
   @override
@@ -387,7 +377,25 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
-  List<Widget> _results(ReportResult r) {
+  List<Widget> _results(ReportResult r) => reportResultViews(r);
+}
+
+/// Shares [r] as CSV.
+Future<void> shareReportCsv(ReportResult r) async {
+  String cell(Object? v) {
+    final s = v == null ? '' : '$v';
+    return s.contains(RegExp('[,"\n]')) ? '"${s.replaceAll('"', '""')}"' : s;
+  }
+
+  final csv = [
+    r.columns.map((c) => cell(c.label)).join(','),
+    for (final row in r.rows) r.columns.map((c) => cell(row[c.key])).join(','),
+  ].join('\n');
+  await SharePlus.instance.share(ShareParams(text: csv, subject: r.title));
+}
+
+/// A report's note, its total card and a card per row.
+List<Widget> reportResultViews(ReportResult r) {
     final title = r.columns.firstWhere((c) => c.kind == ColumnKind.text, orElse: () => r.columns.first);
     final totals = [for (final c in r.columns) if (c.total) c];
     double sum(String key) => r.rows.fold(0.0, (s, row) => s + ((row[key] as num?)?.toDouble() ?? 0));
@@ -440,7 +448,6 @@ class _ReportScreenState extends State<ReportScreen> {
         const SizedBox(height: 10),
       ],
     ];
-  }
 }
 
 /// A searchable list of choices; pops the picked id (an empty one for "All").

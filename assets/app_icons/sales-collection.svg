@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><title>Sales Collection</title><g transform="translate(40 40) scale(13.935483870967742) translate(-1.8 -2)" stroke-linejoin="round" stroke-linecap="round">
+<path fill="#ffcebc" d="M7 19h5q2 0 4 1.5l6 5 7-2a2.4 2.4 0 0 1 1.6 4.5L20 32.5q-2 1-4 0L7 28Z"/>
+<path fill="#ffb49d" d="M13 22l8 3 2-.3q1 4-3 3Z"/>
+<path fill="#ffdece" d="M11 19q3 0 5 1l6 4a1.8 1.8 0 0 1-2 3l-7-4Z"/>
+<path fill="#405266" d="M1.8 17h6.2v13H1.8z"/>
+<g transform="rotate(30 21 11)">
+<rect x="9" y="10" width="24" height="5" fill="#ff9231"/>
+<ellipse cx="21" cy="15" rx="12" ry="4.5" fill="#ff9231"/>
+<path stroke="#ef7627" d="M12 13v5m3-4v5m3-4v4m3-4v4m3-4v4m3-5v5m3-6v5"/>
+<ellipse cx="21" cy="10" rx="12" ry="5" fill="#ffda54"/>
+<ellipse cx="21" cy="10" rx="9.5" ry="3.5" fill="#ffaf13"/>
+<path fill="#ffc53a" d="M15 7h4l4 6h-4zM21 7h2l4 6h-2z"/></g>
+<path fill="#ffae0a" d="M6 9l.8 2 2 .8-2 .8L6 15l-.8-2.4-2-.8 2-.8ZM30 2l.8 2 2 .8-2 .8L30 8l-.8-2.4-2-.8 2-.8Z"/>
+</g></svg>

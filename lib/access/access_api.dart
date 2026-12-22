@@ -209,9 +209,12 @@ class PersonAccess {
 
 /// Choices for a new user, and the employees who have no login yet.
 class NewUserOptions {
-  const NewUserOptions({required this.offices, required this.designations, required this.types, required this.people, required this.withoutLogin, required this.roles, required this.groups, required this.options, required this.actor});
+  const NewUserOptions({required this.offices, required this.designations, this.departments = const [], required this.types, required this.people, required this.withoutLogin, required this.roles, required this.groups, required this.options, required this.actor, this.nextCode});
   final List<Named> offices;
-  final List<String> designations, types, people;
+  final List<String> designations, departments, types, people;
+
+  /// The Employee ID a new person would get now; another save first may take it.
+  final String? nextCode;
   final List<({String id, String name, String mobile})> withoutLogin;
   final List<Named> roles;
   final List<AccessGroup> groups;
@@ -221,11 +224,11 @@ class NewUserOptions {
 
 /// A new person, or ([employeeId]) a login for an employee who has none.
 class NewUser {
-  const NewUser({this.employeeId, this.name = '', required this.phone, this.nid = '', this.email = '', this.designation, this.employeeType, this.officeId, this.supervisor, this.lineManager, this.joining, this.gross = '', required this.password, required this.confirm, this.roleId, this.groupId, this.signsIn = true, this.master = false, this.org = const OrgAccess()});
-  final String? employeeId, designation, employeeType, officeId, supervisor, lineManager, roleId, groupId;
-  final String name, phone, nid, email, gross, password, confirm;
-  final DateTime? joining;
-  final bool signsIn, master;
+  const NewUser({this.employeeId, this.name = '', required this.phone, this.nid = '', this.email = '', this.designation, this.department, this.employeeType, this.officeId, this.supervisor, this.lineManager, this.joining, this.gross = '', this.gender, this.religion, this.bloodGroup, this.birth, this.address = '', required this.password, required this.confirm, this.roleId, this.groupId, this.signsIn = true, this.hideStock = false, this.master = false, this.org = const OrgAccess()});
+  final String? employeeId, designation, department, employeeType, officeId, supervisor, lineManager, roleId, groupId, gender, religion, bloodGroup;
+  final String name, phone, nid, email, gross, address, password, confirm;
+  final DateTime? joining, birth;
+  final bool signsIn, hideStock, master;
   final OrgAccess org;
 }
 
@@ -268,6 +271,19 @@ class AccessApi {
   static final _email = RegExp(r"^[A-Za-z0-9_+'-]+(\.[A-Za-z0-9_+'-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$");
   static final _code = RegExp(r'^[A-Za-z0-9_-]+$');
   static const _types = ['Full Time', 'Part Time', 'Contractual', 'Probation', 'Intern'];
+
+  /// The ERP's lists for an employee.
+  static const genders = ['Male', 'Female', 'Other'];
+  static const religions = ['Islam', 'Hinduism', 'Christianity', 'Buddhism', 'Others'];
+  static const bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+  /// Whether [value] can be a mobile number to sign in with.
+  static bool validPhone(String value) => _phone.hasMatch(value.replaceAll(RegExp(r'[\s()-]'), ''));
+
+  // Every group shares one Employee ID series, 10000–19999: the first free one.
+  static const _nextCodeSql = '''
+      SELECT (SELECT s.c FROM generate_series((SELECT coalesce(max("employeeCode"::bigint) + 1, 10000) FROM employees WHERE "employeeCode" ~ '^[0-9]{5}\$' AND "employeeCode"::bigint BETWEEN 10000 AND 19999), 99999) AS s(c)
+               WHERE NOT EXISTS (SELECT 1 FROM employees e WHERE e."employeeCode" = s.c::text) ORDER BY 1 LIMIT 1)::text AS code''';
 
   Future<T> _guard<T>(Future<T> Function() fn) async {
     try {
@@ -587,6 +603,8 @@ class AccessApi {
         return NewUserOptions(
           offices: [for (final o in options.offices) if (allowed == null || allowed.contains(o.id)) (id: o.id, name: o.name)],
           designations: await used('designation'),
+          departments: await used('department'),
+          nextCode: (await q(_nextCodeSql)).firstOrNull?['code'] as String?,
           types: {..._types, ...types}.toList(),
           people: [for (final e in staff) '${e['name']} (${e['employeeCode']})'],
           withoutLogin: [for (final e in staff) if (e['login'] != true && (allowed == null || allowed.contains(e['office']))) (id: e['id'] as String, name: '${e['name']} (${e['employeeCode']})', mobile: e['mobile'] as String? ?? '')],
@@ -617,6 +635,17 @@ class AccessApi {
     if (isNew && n.joining == null) throw AccessException('Choose the joining date.');
     final gross = n.gross.trim().isEmpty ? 0.0 : double.tryParse(n.gross.trim().replaceAll(',', ''));
     if (gross == null || !gross.isFinite || gross < 0 || gross > 99999999) throw AccessException('Enter a valid gross salary.');
+    if (isNew) {
+      cut('Designation', n.designation ?? '', 100);
+      cut('Department', n.department ?? '', 100);
+      cut('Present address', n.address, 500);
+      if (n.gender != null && !genders.contains(n.gender)) throw AccessException('Choose the gender from the list.');
+      if (n.religion != null && !religions.contains(n.religion)) throw AccessException('Choose the religion from the list.');
+      if (n.bloodGroup != null && !bloodGroups.contains(n.bloodGroup)) throw AccessException('Choose the blood group from the list.');
+      final born = n.birth;
+      if (born != null && (born.isAfter(DateTime.now()) || born.year < 1900)) throw AccessException('Enter a valid date of birth.');
+      if (born != null && n.joining != null && !born.isBefore(n.joining!)) throw AccessException('The date of birth must be before the joining date.');
+    }
     _checkPassword(n.password, n.confirm);
     final hashed = await hash(n.password);
 
@@ -651,9 +680,9 @@ class AccessApi {
 
       final user = (await q(
         '''
-        INSERT INTO users (id, name, phone, "passwordHash", "roleId", "isMaster", "isActive", "erpAccess", "updatedAt")
-        VALUES (gen_random_uuid(), @name, @phone, @hash, @role::uuid, @master, true, @access, now()) RETURNING id::text AS id''',
-        {'name': personName, 'phone': phone, 'hash': hashed, 'role': n.roleId, 'master': n.master, 'access': n.signsIn},
+        INSERT INTO users (id, name, phone, "passwordHash", "roleId", "isMaster", "isActive", "erpAccess", "hideStockInSales", "updatedAt")
+        VALUES (gen_random_uuid(), @name, @phone, @hash, @role::uuid, @master, true, @access, @hide, now()) RETURNING id::text AS id''',
+        {'name': personName, 'phone': phone, 'hash': hashed, 'role': n.roleId, 'master': n.master, 'access': n.signsIn, 'hide': n.hideStock},
       )).single['id'] as String;
       await q('UPDATE employees SET "userId" = @user::uuid, "isUser" = true, "updatedById" = @by::uuid, "updatedAt" = now() WHERE id = @id::uuid', {'id': employeeId, 'user': user, 'by': userId});
       await _addGroups(q, user, [?n.groupId]);
@@ -664,24 +693,31 @@ class AccessApi {
     });
   }
 
+  static String? _blank(String? v) => v == null || v.trim().isEmpty ? null : v.trim();
+
   Future<String> _createEmployee(Query q, NewUser n, {required String name, required String phone, required String nid, required String email, required double gross}) async {
-    // Every group shares one Employee ID series, 10000–19999.
-    final code = (await q('''
-      SELECT (SELECT s.c FROM generate_series((SELECT coalesce(max("employeeCode"::bigint) + 1, 10000) FROM employees WHERE "employeeCode" ~ '^[0-9]{5}\$' AND "employeeCode"::bigint BETWEEN 10000 AND 19999), 99999) AS s(c)
-               WHERE NOT EXISTS (SELECT 1 FROM employees e WHERE e."employeeCode" = s.c::text) ORDER BY 1 LIMIT 1)::text AS code''')).single['code'] as String;
+    final code = (await q(_nextCodeSql)).single['code'] as String;
     await q('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@key))', {'key': 'employee-attendance-id'});
     final pin = (await q('''SELECT (coalesce(max("attendanceId"::bigint), 0) + 1)::text AS pin FROM employees WHERE "attendanceId" ~ '^[0-9]{1,18}\$' ''')).single['pin'] as String;
     final day = n.joining!;
     final id = (await q(
       '''
-      INSERT INTO employees (id, "officeId", "employeeCode", "attendanceId", name, designation, "employeeType", "joiningDate", mobile, email, "nidNumber", supervisor, "lineManager", "updatedById", "updatedAt")
-      VALUES (gen_random_uuid(), @office::uuid, @code, @pin, @name, @designation, @type, @joining::date, @mobile, @email, @nid, @supervisor, @manager, @by::uuid, now()) RETURNING id::text AS id''',
+      INSERT INTO employees (id, "officeId", "employeeCode", "attendanceId", name, designation, department, "employeeType", "joiningDate", mobile, email, "nidNumber", supervisor, "lineManager",
+                             gender, religion, "bloodGroup", "dateOfBirth", "presentAddress", "updatedById", "updatedAt")
+      VALUES (gen_random_uuid(), @office::uuid, @code, @pin, @name, @designation, @department, @type, @joining::date, @mobile, @email, @nid, @supervisor, @manager,
+              @gender, @religion, @blood, @birth::date, @address, @by::uuid, now()) RETURNING id::text AS id''',
       {
         'office': n.officeId,
         'code': code,
         'pin': pin,
         'name': name,
-        'designation': n.designation,
+        'designation': _blank(n.designation),
+        'department': _blank(n.department),
+        'gender': n.gender,
+        'religion': n.religion,
+        'blood': n.bloodGroup,
+        'birth': n.birth == null ? null : DateTime.utc(n.birth!.year, n.birth!.month, n.birth!.day),
+        'address': _blank(n.address),
         'type': n.employeeType,
         'joining': DateTime.utc(day.year, day.month, day.day),
         'mobile': phone,

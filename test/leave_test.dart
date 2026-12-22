@@ -13,7 +13,10 @@ final now = DateTime.utc(2026, 12, 13, 4);
 /// The ERP database for one employee's leave, kept in memory: the live policy (Casual 10,
 /// Sick 10, Annual 8, Leave Without Pay 5), Friday off, Victory Day on 16 Dec.
 class LeaveDb extends FakeDb {
-  LeaveDb({this.leavePolicies, this.sandwich = const [], this.pipeline = true}) : super();
+  LeaveDb({this.leavePolicies, this.sandwich = const [], this.pipeline = true, this.master = false}) : super();
+
+  /// The master account: HR who apply for anyone.
+  final bool master;
 
   final List<Map<String, dynamic>>? leavePolicies;
   final List<Map<String, dynamic>> sandwich;
@@ -36,7 +39,19 @@ class LeaveDb extends FakeDb {
     DateTime d(String k) => params[k] as DateTime;
     if (sql.contains('WHERE e."userId" = @user')) {
       return [
-        {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Rubel', 'officeId': 'o1', 'gender': 'Male', 'joiningDate': DateTime.utc(2025, 3, 1), 'terminationDate': null, 'isActive': true, 'businessUnitId': 'b1'},
+        {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Rubel', 'officeId': 'o1', 'gender': 'Male', 'joiningDate': DateTime.utc(2025, 3, 1), 'terminationDate': null, 'isActive': true, 'userId': 'u1', 'businessUnitId': 'b1'},
+      ];
+    }
+    if (sql.contains('SELECT "isMaster" FROM users')) return [{'isMaster': master}];
+    if (sql.contains('WHERE e."isActive" = true')) {
+      return [
+        {'id': 'e1', 'employeeCode': '50067', 'name': 'Md. Rubel'},
+        {'id': 'e2', 'employeeCode': '50070', 'name': 'Nasrin Akter'},
+      ];
+    }
+    if (sql.contains('WHERE e.id::text = @id')) {
+      return [
+        if (params['id'] == 'e2') {'id': 'e2', 'employeeCode': '50070', 'name': 'Nasrin Akter', 'officeId': 'o1', 'gender': 'Female', 'joiningDate': DateTime.utc(2024), 'terminationDate': null, 'isActive': true, 'userId': 'u2', 'businessUnitId': 'b1'},
       ];
     }
     if (sql.contains("count(*) AS n FROM hr_policy_records WHERE tab = 'leave'")) return [{'n': _leave.length}];
@@ -64,6 +79,7 @@ class LeaveDb extends FakeDb {
     if (sql.contains('INSERT INTO leave_applications')) {
       final row = {
         'id': 'abc123${_next++}-0000',
+        'employeeId': params['employee'],
         'leaveType': params['type'],
         'fromDate': params['from'],
         'toDate': params['to'],
@@ -159,6 +175,30 @@ void main() {
       await expectLater(api.cancel(o.applications.single.id), throwsA(isA<LeaveException>().having((e) => e.message, 'message', contains('only a pending application'))));
     });
 
+    test('HR apply for another employee; everyone else only for themselves', () async {
+      final db = LeaveDb(master: true);
+      final api = LeaveApi(db, userId: 'u1', now: now);
+      expect([for (final e in await api.employees('')) e.label], ['50067 - Md. Rubel', '50070 - Nasrin Akter']);
+      expect((await api.overview()).manages, isTrue);
+      await api.apply(leaveType: 'Casual Leave', from: DateTime.utc(2026, 12, 14), to: DateTime.utc(2026, 12, 14), location: '', reason: 'Family', employeeId: 'e2');
+      expect(db.apps.single['employeeId'], 'e2');
+      // The employee hears of it, not HR who entered it.
+      expect(db.notes.first['user'], 'u2');
+      expect(db.notes[1]['body'], 'Nasrin Akter (50070): Casual Leave, 1 day(s), 2026-12-14 to 2026-12-14.');
+      await expectLater(
+        api.apply(leaveType: 'Casual Leave', from: DateTime.utc(2026, 12, 21), to: DateTime.utc(2026, 12, 21), location: '', reason: 'x', employeeId: 'e9'),
+        throwsA(isA<LeaveException>().having((e) => e.message, 'message', 'This employee was not found.')),
+      );
+
+      final own = LeaveApi(LeaveDb(), userId: 'u1', now: now);
+      expect(await own.employees(''), isEmpty);
+      expect((await own.overview()).manages, isFalse);
+      await expectLater(
+        own.apply(leaveType: 'Casual Leave', from: DateTime.utc(2026, 12, 14), to: DateTime.utc(2026, 12, 14), location: '', reason: 'x', employeeId: 'e2'),
+        throwsA(isA<LeaveException>().having((e) => e.message, 'message', 'You can only apply for yourself.')),
+      );
+    });
+
     test('overlap, balance, year, joining date and unknown types are refused', () async {
       final db = LeaveDb();
       final api = LeaveApi(db, userId: 'u1', now: now);
@@ -219,6 +259,57 @@ void main() {
       tester.view.devicePixelRatio = 2.75;
       addTearDown(tester.view.reset);
     }
+
+    testWidgets('HR choose the employee; (i) shows that employee\'s balance', (tester) async {
+      phone(tester);
+      final db = LeaveDb(master: true);
+      await tester.pumpWidget(MaterialApp(home: LeaveApplicationScreen(auth: auth(db), now: now)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Leave'));
+      await tester.pumpAndSettle();
+      expect(find.text('Leave Application'), findsOneWidget);
+      expect(find.text('50067 - Md. Rubel'), findsOneWidget, reason: 'their own employee to start with');
+
+      await tester.tap(find.byKey(const ValueKey('leave-employee')));
+      await tester.pumpAndSettle();
+      expect(find.text('50067 · You'), findsOneWidget);
+      await tester.tap(find.text('Nasrin Akter'));
+      await tester.pumpAndSettle();
+      expect(find.text('50070 - Nasrin Akter'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Leave balance'));
+      await tester.pumpAndSettle();
+      expect(find.text('50070 - Nasrin Akter · 2026'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Leave Balance'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Choose'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Casual Leave'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('leave-from')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('14'));
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('leave-reason')), 'Family program');
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(db.apps.single['employeeId'], 'e2');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an employee applies only for themselves', (tester) async {
+      phone(tester);
+      await tester.pumpWidget(MaterialApp(home: LeaveApplicationScreen(auth: auth(LeaveDb()), now: now)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Leave'));
+      await tester.pumpAndSettle();
+      expect(find.text('50067 - Md. Rubel'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('leave-employee')));
+      await tester.pumpAndSettle();
+      expect(find.text('Search by code or name'), findsNothing);
+    });
 
     testWidgets('empty list, (i) balance, then apply from the form', (tester) async {
       phone(tester);

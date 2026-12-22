@@ -8,10 +8,13 @@ import 'package:geolocator/geolocator.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../access/developer_screen.dart';
 import '../auth/auth_service.dart';
 import '../core/app_settings.dart';
 import '../core/config.dart';
 import '../core/database.dart';
+import '../hr/workspace_access.dart';
+import '../screens/erp_menu.dart' show seesAny;
 import '../core/theme.dart';
 import '../hr/registration_screen.dart';
 import '../notifications/notification_screen.dart';
@@ -270,7 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ('sign-in activity login history', SettingsRow(icon: Icons.history_rounded, color: green, text: 'Sign-in activity', caption: 'When and where your login was used', onTap: () => SignInActivityScreen.open(context, auth))),
               ('active sessions sign out website other devices', SettingsRow(icon: Icons.devices_rounded, color: sky, text: 'Active sessions', caption: 'Sign out of the ERP website from here', onTap: _opening ? null : _sessions, trailing: _opening ? const SizedBox(width: 24, height: 24, child: LogoLoader()) : null)),
               ('change password', SettingsRow(icon: Icons.lock_rounded, color: indigo, text: 'Change password', onTap: () => ChangePasswordScreen.open(context, auth))),
-              ('location & device phone register attendance', SettingsRow(icon: Icons.phone_android_rounded, color: green, text: 'Location & device', caption: 'The phone and places you give Day In from', onTap: () => RegistrationScreen.open(context, auth))),
+              if (seesAny(auth.user?.opens, attendancePages)) ('location & device phone register attendance', SettingsRow(icon: Icons.phone_android_rounded, color: green, text: 'Location & device', caption: 'The phone and places you give Day In from', onTap: () => RegistrationScreen.open(context, auth))),
               ('phone permissions location camera photos', SettingsRow(icon: Icons.admin_panel_settings_rounded, color: sky, text: 'Phone permissions', caption: 'Location, camera and photos', onTap: _permissions)),
               if (auth.expiresAt != null) ('signed in until session', SettingsRow(icon: Icons.timer_rounded, color: slate, text: 'Signed in until', value: _time(auth.expiresAt!))),
             ]),
@@ -289,6 +292,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ('support details help share copy information', SettingsRow(icon: Icons.support_agent_rounded, color: indigo, text: 'Support details', caption: 'Send your app and phone details for help', onTap: _support)),
               ('clear temporary files cache storage', SettingsRow(icon: Icons.cleaning_services_rounded, color: sky, text: 'Clear temporary files', caption: 'Your data in the ERP is not touched', value: _cache == null ? null : _size(_cache!), onTap: _clear)),
               ('reset settings default', SettingsRow(icon: Icons.restart_alt_rounded, color: slate, text: 'Reset settings', onTap: _reset)),
+              if (auth.user?.master == true || auth.developer)
+                ('developer cpanel business setup master', SettingsRow(icon: Icons.developer_mode_rounded, color: slate, text: 'Developer sign-in', caption: auth.developer ? 'Developer mode is on' : 'CPanel, for Bridge One developers', onTap: () => openCpanel(context, auth))),
               ('version about', const SettingsRow(icon: Icons.info_rounded, color: slate, text: 'Version', value: 'Bridge One ${AppConfig.version}')),
             ]),
             ('ACCOUNT', [('sign out logout', SettingsRow(icon: Icons.logout_rounded, color: AppColors.danger, text: 'Sign out', danger: true, onTap: widget.onSignOut))]),

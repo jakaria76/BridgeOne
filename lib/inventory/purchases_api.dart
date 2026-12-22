@@ -10,8 +10,8 @@ export '../sales/sales_access.dart' show SalesException, SalesScope;
 double _r2(double v) => (v * 100).roundToDouble() / 100;
 double _num(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}') ?? 0;
 
-/// What a purchase is of: the item types of Direct Receive.
-const purchaseItemTypes = ['Inventory Item', 'Non-Inventory Item', 'Asset', 'Service'];
+/// What a purchase line is of, as Direct Receive offers it.
+const purchaseItemTypes = ['Inventory Item', 'Asset Item', 'Service Item'];
 
 class PurchaseItem {
   const PurchaseItem({
@@ -49,9 +49,8 @@ class PurchaseItem {
 
   static String typeOf(String? itemType) {
     final t = (itemType ?? '').toLowerCase();
-    if (t.startsWith('non-inventory')) return 'Non-Inventory Item';
-    if (t.contains('asset')) return 'Asset';
-    return t == 'service' ? 'Service' : 'Inventory Item';
+    if (t.contains('asset')) return 'Asset Item';
+    return t.startsWith('service') ? 'Service Item' : 'Inventory Item';
   }
 
   /// A code without its spaces, dashes and case: "CFF- 00005" is "cff00005".
@@ -66,8 +65,15 @@ class PurchaseItem {
 /// An item bought (or returned): [cases] of [unitsPerCase] units at [caseCost] each, VAT
 /// included, less [caseDiscount] on each case.
 class PurchaseLine {
-  const PurchaseLine({required this.item, required this.cases, this.unitsPerCase = 1, required this.caseCost, this.caseDiscount = 0, this.retail});
+  const PurchaseLine({required this.item, required this.cases, this.unitsPerCase = 1, required this.caseCost, this.caseDiscount = 0, this.retail, this.chosenType, this.desc = ''});
   final PurchaseItem item;
+  final String? chosenType;
+
+  /// One of [purchaseItemTypes]; the item's own type unless one was chosen.
+  String get type => chosenType ?? item.type;
+
+  /// The description typed for the line.
+  final String desc;
   final double cases, unitsPerCase, caseCost, caseDiscount;
 
   /// The retail price entered for a unit; null = not entered.
@@ -97,8 +103,14 @@ class PurchaseLine {
     return '${n(cases)} ${item.caseUom ?? 'case'} × ${n(unitsPerCase)} ${item.uom} @ ${n(caseCost)}${caseDiscount > 0 ? ' less ${n(caseDiscount)}' : ''}';
   }
 
+  /// What goes on the line's remarks: the type (unless an inventory item), the description and [note].
+  String? get remarks {
+    final parts = [if (type != purchaseItemTypes.first) 'Type: $type', if (desc.trim().isNotEmpty) desc.trim(), ?note];
+    return parts.isEmpty ? null : parts.join(' | ');
+  }
+
   PurchaseLine copy({PurchaseItem? item, double? cases, double? caseCost}) =>
-      PurchaseLine(item: item ?? this.item, cases: cases ?? this.cases, unitsPerCase: unitsPerCase, caseCost: caseCost ?? this.caseCost, caseDiscount: caseDiscount, retail: retail);
+      PurchaseLine(item: item ?? this.item, cases: cases ?? this.cases, unitsPerCase: unitsPerCase, caseCost: caseCost ?? this.caseCost, caseDiscount: caseDiscount, retail: retail, chosenType: chosenType, desc: desc);
 
   /// Margin % of the retail price over the cost of a unit.
   static double margin(double retail, double unitCost) => retail > 0 ? _r2((retail - unitCost) / retail * 100) : 0;
@@ -143,7 +155,7 @@ class PurchaseOptions {
   /// This login may make purchase returns, and may change an item's price.
   final bool mayReturn, mayPrice;
 
-  List<String> get types => [for (final t in purchaseItemTypes) if (t == purchaseItemTypes.first || items.any((i) => i.type == t)) t];
+  List<String> get types => purchaseItemTypes;
 
   /// The category and all below it.
   Set<String> under(String categoryId) {
@@ -334,7 +346,7 @@ class PurchasesApi {
                 // Owed to the supplier until it is paid, as the ERP's own direct receipts are.
                 paymentDays: 30,
                 notes: [if (input.remarks.trim().isEmpty) 'Direct receive without a purchase order' else input.remarks.trim()],
-                lines: [for (final l in input.lines) PoLine(itemId: l.item.id, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: l.qty, rate: l.rate, vatPercent: l.item.vatPercent, remarks: l.note)],
+                lines: [for (final l in input.lines) PoLine(itemId: l.item.id, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: l.qty, rate: l.rate, vatPercent: l.item.vatPercent, remarks: l.remarks)],
               ),
               ReceiveInput(id: receiptId, date: input.date, challanNumber: input.challan, supplierInvoice: input.invoice, remarks: input.remarks, lines: const []),
             );

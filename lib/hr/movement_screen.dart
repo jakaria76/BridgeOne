@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
+import '../core/soft_background.dart';
 import '../core/theme.dart';
-import 'leave_form_screen.dart' show HrLabel, HrPickField;
+import '../sales/quotation_form_screen.dart' show SalesPrimaryButton;
+import '../sales/quotation_screen.dart' show QuotationHeader;
+import 'leave_api.dart' show LeaveEmployee;
+import 'leave_form_screen.dart' show HrEmployeeSheet, HrFormCard, HrLabel, HrPickField;
 import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate, leaveRange, leaveStatusColor;
 import 'movement_api.dart';
 import '../widgets/animated_logo.dart';
@@ -70,7 +75,9 @@ class _MovementApplicationScreenState extends State<MovementApplicationScreen> {
   }
 
   Future<void> _apply() async {
-    final sent = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => MovementFormScreen(api: _api, now: widget.now)));
+    final data = _data;
+    if (data == null) return;
+    final sent = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => MovementFormScreen(api: _api, overview: data, now: widget.now)));
     if (sent != true || !mounted) return;
     _toast('Movement applied. It is waiting for approval.');
     _load();
@@ -107,7 +114,8 @@ class _MovementApplicationScreenState extends State<MovementApplicationScreen> {
     final data = _data;
     return Scaffold(
       appBar: AppBar(title: const Text('Movement application')),
-      floatingActionButton: data != null && data.linked
+      // HR apply for anyone, even without an employee of their own.
+      floatingActionButton: data != null && (data.linked || data.manages)
           ? FloatingActionButton.extended(
               onPressed: _apply,
               backgroundColor: AppColors.accent,
@@ -225,10 +233,13 @@ class _Line extends StatelessWidget {
       );
 }
 
-/// "+ Movement": type, dates, hours, location and reason. Pops with true when applied.
+/// Movement Application: the employee, type, dates, hours, location and reason. HR (Approve on
+/// Leave & Movement) may apply for any employee; everyone else applies for themselves. Pops
+/// with true when applied.
 class MovementFormScreen extends StatefulWidget {
-  const MovementFormScreen({super.key, required this.api, this.now});
+  const MovementFormScreen({super.key, required this.api, this.overview = const MovementOverview(linked: true, applications: []), this.now});
   final MovementApi api;
+  final MovementOverview overview;
   final DateTime? now;
 
   @override
@@ -238,6 +249,7 @@ class MovementFormScreen extends StatefulWidget {
 class _MovementFormScreenState extends State<MovementFormScreen> {
   final _location = TextEditingController();
   final _reason = TextEditingController();
+  late LeaveEmployee? _employee = widget.overview.self;
   String? _type;
   DateTime? _from;
   DateTime? _to;
@@ -245,6 +257,11 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
   String? _end;
   bool _sending = false;
   bool _tried = false;
+
+  bool get _manages => widget.overview.manages;
+
+  /// Another employee than the login's own; null when applying for oneself.
+  String? get _for => _employee == null || _employee!.id == widget.overview.self?.id ? null : _employee!.id;
 
   DateTime get _today {
     final d = (widget.now ?? DateTime.now()).toUtc().add(const Duration(hours: 6));
@@ -256,6 +273,15 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     _location.dispose();
     _reason.dispose();
     super.dispose();
+  }
+
+  Future<void> _chooseEmployee() async {
+    final picked = await showModalBottomSheet<LeaveEmployee>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => HrEmployeeSheet(search: widget.api.employees, self: widget.overview.self, selected: _employee),
+    );
+    if (picked != null && mounted) setState(() => _employee = picked);
   }
 
   Future<void> _chooseType() async {
@@ -312,7 +338,9 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     setState(() => start ? _start = _hhmm(picked) : _end = _hhmm(picked));
   }
 
-  String? get _problem => MovementApi.problemWith(type: _type, from: _from, to: _to, startTime: _start, endTime: _end, location: _location.text, reason: _reason.text);
+  String? get _problem => _employee == null
+      ? 'Select the employee.'
+      : MovementApi.problemWith(type: _type, from: _from, to: _to, startTime: _start, endTime: _end, location: _location.text, reason: _reason.text);
 
   /// A time pair in the wrong order is shown under To Time as soon as both are chosen.
   String? get _timeError {
@@ -321,25 +349,21 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     return _tried && _end == null ? 'Choose a time' : null;
   }
 
+  void _toast(String text, {bool error = false}) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), backgroundColor: error ? AppColors.danger : null));
+
   Future<void> _submit() async {
     setState(() => _tried = true);
     final problem = _problem;
-    if (problem != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(problem)));
-      return;
-    }
+    if (problem != null) return _toast(problem);
     FocusScope.of(context).unfocus();
     setState(() => _sending = true);
     try {
-      await widget.api.apply(type: _type!, from: _from!, to: _to!, startTime: _start!, endTime: _end!, location: _location.text, reason: _reason.text);
+      await widget.api.apply(type: _type!, from: _from!, to: _to!, startTime: _start!, endTime: _end!, location: _location.text, reason: _reason.text, employeeId: _for);
       if (mounted) Navigator.of(context).pop(true);
     } on MovementException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(e.message), backgroundColor: AppColors.danger));
+      if (mounted) _toast(e.message, error: true);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -349,113 +373,136 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
   Widget build(BuildContext context) {
     final days = _from != null && _to != null ? _to!.difference(_from!).inDays + 1 : 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('Movement application')),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            const HrLabel('Movement Type'),
-            HrPickField(
-              key: const ValueKey('movement-type'),
-              text: _type,
-              hint: 'Choose',
-              icon: Icons.expand_more_rounded,
-              error: _tried && _type == null ? 'Choose a movement type' : null,
-              onTap: _sending ? null : _chooseType,
-            ),
-            const SizedBox(height: 16),
-            _pair(
-              const HrLabel('From Date'),
-              HrPickField(
-                key: const ValueKey('movement-from'),
-                text: _from == null ? null : leaveDate(_from!),
-                hint: 'Select',
-                icon: Icons.calendar_month_rounded,
-                error: _tried && _from == null ? 'Choose a date' : null,
-                onTap: _sending ? null : () => _pickDate(from: true),
+      body: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle.dark,
+        child: SoftBackground(
+          child: SafeArea(
+            bottom: false,
+            child: Column(children: [
+              const QuotationHeader(title: 'Movement Application'),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                  children: [
+                    HrFormCard(children: [
+                      const HrLabel('Employee'),
+                      HrPickField(
+                        key: const ValueKey('movement-employee'),
+                        text: _employee?.label,
+                        hint: 'Select employee',
+                        icon: _manages ? Icons.expand_more_rounded : Icons.lock_outline_rounded,
+                        error: _tried && _employee == null ? 'Select an employee' : null,
+                        // Only HR may apply for someone else.
+                        onTap: _manages && !_sending ? _chooseEmployee : null,
+                      ),
+                      const SizedBox(height: 16),
+                      const HrLabel('Movement Type'),
+                      HrPickField(
+                        key: const ValueKey('movement-type'),
+                        text: _type,
+                        hint: 'Choose',
+                        icon: Icons.expand_more_rounded,
+                        error: _tried && _type == null ? 'Choose a movement type' : null,
+                        onTap: _sending ? null : _chooseType,
+                      ),
+                      const SizedBox(height: 16),
+                      _pair(
+                        const HrLabel('From Date'),
+                        HrPickField(
+                          key: const ValueKey('movement-from'),
+                          text: _from == null ? null : leaveDate(_from!),
+                          hint: 'Select',
+                          icon: Icons.calendar_month_rounded,
+                          error: _tried && _from == null ? 'Choose a date' : null,
+                          onTap: _sending ? null : () => _pickDate(from: true),
+                        ),
+                        const HrLabel('To Date'),
+                        HrPickField(
+                          key: const ValueKey('movement-to'),
+                          text: _to == null ? null : leaveDate(_to!),
+                          hint: 'Select',
+                          icon: Icons.calendar_month_rounded,
+                          error: days > maxMovementDays ? 'At most $maxMovementDays days' : (_tried && _to == null ? 'Choose a date' : null),
+                          onTap: _sending ? null : () => _pickDate(from: false),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      _pair(
+                        const HrLabel('From Time'),
+                        HrPickField(
+                          key: const ValueKey('movement-start'),
+                          text: _start == null ? null : clock12(_start!),
+                          hint: 'From Time',
+                          icon: Icons.schedule_rounded,
+                          error: _tried && _start == null ? 'Choose a time' : null,
+                          onTap: _sending ? null : () => _pickTime(start: true),
+                        ),
+                        const HrLabel('To Time'),
+                        HrPickField(
+                          key: const ValueKey('movement-end'),
+                          text: _end == null ? null : clock12(_end!),
+                          hint: 'To Time',
+                          icon: Icons.schedule_rounded,
+                          error: _timeError,
+                          onTap: _sending ? null : () => _pickTime(start: false),
+                        ),
+                      ),
+                      if (days > 1 && _start != null && _end != null) ...[
+                        const SizedBox(height: 10),
+                        Text('${clock12(_start!)} – ${clock12(_end!)} on each of the $days days.', style: const TextStyle(color: AppColors.inkMuted, fontSize: 13)),
+                      ],
+                      const SizedBox(height: 16),
+                      const HrLabel('Location'),
+                      TextField(
+                        key: const ValueKey('movement-location'),
+                        controller: _location,
+                        enabled: !_sending,
+                        maxLength: 150,
+                        minLines: 1,
+                        maxLines: 2,
+                        textCapitalization: TextCapitalization.words,
+                        textInputAction: TextInputAction.next,
+                        onChanged: (_) {
+                          if (_tried) setState(() {});
+                        },
+                        decoration: InputDecoration(
+                          hintText: 'Enter Location',
+                          counterText: '',
+                          errorText: _tried && _location.text.trim().isEmpty ? 'Enter a location' : null,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      const HrLabel('Reason'),
+                      TextField(
+                        key: const ValueKey('movement-reason'),
+                        controller: _reason,
+                        enabled: !_sending,
+                        minLines: 2,
+                        maxLines: 6,
+                        maxLength: 500,
+                        textCapitalization: TextCapitalization.sentences,
+                        onChanged: (_) {
+                          if (_tried) setState(() {});
+                        },
+                        decoration: InputDecoration(hintText: 'Reason for movement', errorText: _tried && _reason.text.trim().isEmpty ? 'Enter a reason' : null),
+                      ),
+                    ]),
+                  ],
+                ),
               ),
-              const HrLabel('To Date'),
-              HrPickField(
-                key: const ValueKey('movement-to'),
-                text: _to == null ? null : leaveDate(_to!),
-                hint: 'Select',
-                icon: Icons.calendar_month_rounded,
-                error: days > maxMovementDays ? 'At most $maxMovementDays days' : (_tried && _to == null ? 'Choose a date' : null),
-                onTap: _sending ? null : () => _pickDate(from: false),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _pair(
-              const HrLabel('From Time'),
-              HrPickField(
-                key: const ValueKey('movement-start'),
-                text: _start == null ? null : clock12(_start!),
-                hint: 'From Time',
-                icon: Icons.schedule_rounded,
-                error: _tried && _start == null ? 'Choose a time' : null,
-                onTap: _sending ? null : () => _pickTime(start: true),
-              ),
-              const HrLabel('To Time'),
-              HrPickField(
-                key: const ValueKey('movement-end'),
-                text: _end == null ? null : clock12(_end!),
-                hint: 'To Time',
-                icon: Icons.schedule_rounded,
-                error: _timeError,
-                onTap: _sending ? null : () => _pickTime(start: false),
-              ),
-            ),
-            if (days > 1 && _start != null && _end != null) ...[
-              const SizedBox(height: 10),
-              Text('${clock12(_start!)} – ${clock12(_end!)} on each of the $days days.', style: const TextStyle(color: AppColors.inkMuted, fontSize: 13)),
-            ],
-            const SizedBox(height: 16),
-            const HrLabel('Location'),
-            TextField(
-              key: const ValueKey('movement-location'),
-              controller: _location,
-              enabled: !_sending,
-              maxLength: 150,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.next,
-              onChanged: (_) {
-                if (_tried) setState(() {});
-              },
-              decoration: InputDecoration(
-                hintText: 'Enter Location',
-                counterText: '',
-                prefixIcon: const Icon(Icons.place_outlined),
-                errorText: _tried && _location.text.trim().isEmpty ? 'Enter a location' : null,
-              ),
-            ),
-            const SizedBox(height: 16),
-            const HrLabel('Reason'),
-            TextField(
-              key: const ValueKey('movement-reason'),
-              controller: _reason,
-              enabled: !_sending,
-              minLines: 3,
-              maxLines: 6,
-              maxLength: 500,
-              textCapitalization: TextCapitalization.sentences,
-              onChanged: (_) {
-                if (_tried) setState(() {});
-              },
-              decoration: InputDecoration(hintText: 'Reason for movement', errorText: _tried && _reason.text.trim().isEmpty ? 'Enter a reason' : null),
-            ),
-          ],
+            ]),
+          ),
         ),
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-          child: FilledButton.icon(
+          child: SalesPrimaryButton(
             key: const ValueKey('movement-apply'),
+            label: 'Apply',
+            icon: Icons.send_rounded,
+            busy: _sending,
             onPressed: _sending ? null : _submit,
-            icon: _sending ? const SizedBox(width: 20, height: 20, child: LogoLoader(color: Colors.white)) : const Icon(Icons.send_rounded, size: 20),
-            label: const Text('Apply'),
           ),
         ),
       ),

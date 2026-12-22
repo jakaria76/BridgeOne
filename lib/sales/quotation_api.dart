@@ -37,6 +37,8 @@ class QuotationApi {
 
   /// Days a new quotation stays valid by default.
   static const validityDays = 30;
+  static const types = ['Special Price', 'Contract'];
+  static const maxTerms = 50;
   static const maxLines = 200;
   static const maxAmount = 999999999999.0;
 
@@ -96,6 +98,7 @@ class QuotationApi {
       '''
       SELECT q.id::text AS id, q.number, q.status::text AS status, q."officeId"::text AS "officeId", o.name AS office, c.name AS customer, c.code,
              q."quotationDate"::text AS date, q."validTill"::text AS "validTill", q."contactMobile" AS mobile, q."billingAddress" AS address,
+             q."billingContactPerson" AS person, q."billingContactNo" AS "contactNo", q."quotationType" AS type, q."remarksBody"::text AS "remarksBody", q."remarksFooter"::text AS "remarksFooter",
              q.subject, q.reference, q."includingVat", q."termsList"::text AS terms, q."lostReason",
              q."totalQty"::float8 AS qty, q."subTotal"::float8 AS sub, q."discountAmount"::float8 AS disc, q."vatAmount"::float8 AS vat, q."aitAmount"::float8 AS ait, q."grandTotal"::float8 AS total
         FROM sales_quotations q JOIN customers c ON c.id = q."customerId" JOIN offices o ON o.id = q."officeId"
@@ -122,6 +125,11 @@ class QuotationApi {
       validTill: DateTime.parse(h['validTill'] as String),
       mobile: h['mobile'] as String?,
       address: h['address'] as String?,
+      contactPerson: h['person'] as String?,
+      contactNo: h['contactNo'] as String?,
+      type: h['type'] as String? ?? '',
+      remarksBody: plainText(h['remarksBody'] as String?),
+      remarksFooter: plainText(h['remarksFooter'] as String?),
       subject: h['subject'] as String?,
       reference: h['reference'] as String?,
       includingVat: h['includingVat'] == true,
@@ -152,6 +160,71 @@ class QuotationApi {
     );
   });
 
+  /// Typed text as the ERP's rich-text document (a paragraph for each line); null when empty.
+  static String? richText(String text) {
+    if (text.trim().isEmpty) return null;
+    return jsonEncode({
+      'type': 'doc',
+      'content': [
+        for (final line in text.trim().split(RegExp(r'\r?\n')))
+          {
+            'type': 'paragraph',
+            if (line.isNotEmpty) 'content': [{'type': 'text', 'text': line}],
+          },
+      ],
+    });
+  }
+
+  /// The words of a rich-text document written in the ERP or here, each block on its own line.
+  static String plainText(String? json) {
+    if (json == null) return '';
+    final lines = <String>[];
+    var current = '';
+    void flush() {
+      if (current.trim().isNotEmpty) lines.add(current.trim());
+      current = '';
+    }
+
+    void walk(Object? node) {
+      if (node is! Map) return;
+      if (node['type'] == 'text') {
+        current += '${node['text'] ?? ''}';
+        return;
+      }
+      if (node['type'] == 'tableCell' || node['type'] == 'tableHeader') {
+        if (current.isNotEmpty) current += '  ';
+        for (final cell in (node['content'] as List?) ?? const []) {
+          for (final child in (cell is Map ? cell['content'] as List? : null) ?? const []) {
+            walk(child);
+          }
+        }
+        return;
+      }
+      if (node['type'] == 'listItem') {
+        flush();
+        current = '• ';
+        final content = (node['content'] as List?) ?? const [];
+        for (final (i, child) in content.indexed) {
+          // The first paragraph stays on the bullet's line.
+          if (i == 0 && child is Map && child['type'] == 'paragraph') {
+            ((child['content'] as List?) ?? const []).forEach(walk);
+          } else {
+            walk(child);
+          }
+        }
+        flush();
+        return;
+      }
+      flush();
+      ((node['content'] as List?) ?? const []).forEach(walk);
+      if (node['type'] != 'hardBreak') flush();
+    }
+
+    walk(jsonDecode(json));
+    flush();
+    return lines.join('\n');
+  }
+
   static List<QuotationTerm> _terms(String? json) {
     if (json == null) return const [];
     final value = jsonDecode(json);
@@ -166,16 +239,38 @@ class QuotationApi {
 
   /// Active customers of the unit in this login's sales area, A–Z: the first [customerPage],
   /// or those whose name, code or phone has [search] (the ERP's customer picker).
-  Future<List<QuotationCustomer>> customers(SalesScope scope, {String search = ''}) => SalesAccess.guard(() async {
+  Future<List<QuotationCustomer>> customers(SalesScope scope, {String search = ''}) => _customers(scope, search: search);
+
+  /// One customer as the picker gives it; null when it is off or outside this login's sales area.
+  Future<QuotationCustomer?> customer(SalesScope scope, String id) async => (await _customers(scope, id: id)).firstOrNull;
+
+  /// The customer's saved shipping addresses, the default first.
+  Future<List<QuotationShipping>> shippingAddresses(SalesScope scope, String customerId) => SalesAccess.guard(() async {
+    final rows = await _access.q(
+      '''
+      SELECT a.label, a.address, a."contactPerson", a."contactNo"
+        FROM customer_addresses a JOIN customers c ON c.id = a."customerId"
+       WHERE a."customerId" = @id::uuid AND c."businessUnitId" = @unit::uuid AND ${scope.areaSql('c')}
+       ORDER BY a."isDefault" DESC, a."sortOrder"''',
+      {'id': customerId, 'unit': scope.unit.id, ...scope.areaParams},
+    );
+    return [
+      for (final r in rows)
+        (label: r['label'] as String? ?? '', address: r['address'] as String, contact: [r['contactPerson'], r['contactNo']].whereType<String>().where((v) => v.trim().isNotEmpty).join(' · ')),
+    ];
+  });
+
+  Future<List<QuotationCustomer>> _customers(SalesScope scope, {String search = '', String? id}) => SalesAccess.guard(() async {
     final term = search.trim();
     final rows = await _access.q(
       '''
-      SELECT c.id::text AS id, c.code, c.name, c.phone, COALESCE(c."billingContactNo", c.phone) AS "contactNo", c.address, c."contactPerson"
+      SELECT c.id::text AS id, c.code, c.name, c.phone, COALESCE(NULLIF(TRIM(c."billingContactNo"), ''), c.phone) AS "contactNo", c.address, c."contactPerson"
         FROM customers c
        WHERE c."businessUnitId" = @unit::uuid AND c."isActive" AND ${scope.areaSql('c')}
+             ${id == null ? '' : 'AND c.id = @id::uuid'}
              ${term.isEmpty ? '' : 'AND (c.name ILIKE @term OR c.code ILIKE @term OR c.phone ILIKE @term)'}
        ORDER BY c.name LIMIT $customerPage''',
-      {'unit': scope.unit.id, 'term': '%$term%', ...scope.areaParams},
+      {'unit': scope.unit.id, if (term.isNotEmpty) 'term': '%$term%', 'id': ?id, ...scope.areaParams},
     );
     return [
       for (final r in rows)
@@ -293,7 +388,7 @@ class QuotationApi {
                "remarksBody", "remarksFooter", "termsList", "totalQty", "subTotal", "discountAmount", "vatAmount", "aitAmount", "grandTotal", "createdBy", "updatedAt")
         VALUES (gen_random_uuid(), @unit::uuid, @office::uuid, @number, @customer::uuid, NULL, @date::date, @validTill::date, 'DRAFT',
                @mobile, @address, @person, @contactNo, @reference, @subject, @type, @vat,
-               NULL, NULL, @terms::jsonb, @qty, @sub, @disc, @vatAmt, @ait, @total, @by, now())
+               @remarksBody::jsonb, @remarksFooter::jsonb, @terms::jsonb, @qty, @sub, @disc, @vatAmt, @ait, @total, @by, now())
         RETURNING id::text AS id''',
         {
           'unit': scope.unit.id,
@@ -310,6 +405,8 @@ class QuotationApi {
           'subject': _text(input.subject),
           'type': input.quotationType,
           'vat': input.includingVat,
+          'remarksBody': richText(input.remarksBody),
+          'remarksFooter': richText(input.remarksFooter),
           'terms': input.terms.isEmpty ? null : jsonEncode([for (final term in input.terms) {'text': term.text, 'optional': term.optional}]),
           'qty': h.totalQty,
           'sub': h.subTotal,
@@ -368,6 +465,9 @@ class QuotationApi {
     ]) {
       if (value.trim().length > max) return '$label must be at most $max characters.';
     }
+    if (!types.contains(input.quotationType)) return 'Select a quotation type from the list.';
+    if (input.terms.length > maxTerms) return 'At most $maxTerms terms.';
+    if (input.terms.any((t) => t.text.length > 1000)) return 'A term can be at most 1000 characters.';
     if (input.lines.isEmpty) return 'At least one item is required in the quotation.';
     if (input.lines.length > maxLines) return 'At most $maxLines items.';
     for (final l in input.lines) {
@@ -578,6 +678,11 @@ class QuotationDetail {
     required this.validTill,
     this.mobile,
     this.address,
+    this.contactPerson,
+    this.contactNo,
+    this.type = '',
+    this.remarksBody = '',
+    this.remarksFooter = '',
     this.subject,
     this.reference,
     required this.includingVat,
@@ -593,12 +698,15 @@ class QuotationDetail {
   });
   final String id, number, status, office, customer, customerCode;
   final DateTime date, validTill;
-  final String? mobile, address, subject, reference, lostReason;
+  final String type, remarksBody, remarksFooter;
+  final String? mobile, address, contactPerson, contactNo, subject, reference, lostReason;
   final bool includingVat;
   final List<QuotationTerm> terms;
   final double totalQty, subTotal, discount, vat, ait, total;
   final List<SavedLine> lines;
 }
+
+typedef QuotationShipping = ({String label, String address, String contact});
 
 class QuotationCustomer {
   const QuotationCustomer({required this.id, required this.code, required this.name, this.phone, this.contactNo, this.address, this.contactPerson});
@@ -658,13 +766,15 @@ class QuotationInput {
     this.reference = '',
     this.subject = '',
     this.quotationType = 'Special Price',
+    this.remarksBody = '',
+    this.remarksFooter = '',
     this.includingVat = false,
     this.terms = const [],
     required this.lines,
   });
   final String officeId, customerId;
   final DateTime quotationDate, validTill;
-  final String contactMobile, billingAddress, billingContactPerson, billingContactNo, reference, subject, quotationType;
+  final String contactMobile, billingAddress, billingContactPerson, billingContactNo, reference, subject, quotationType, remarksBody, remarksFooter;
   final bool includingVat;
   final List<QuotationTerm> terms;
   final List<QuotationLineInput> lines;

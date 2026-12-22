@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><title>Sales Order</title><g transform="translate(40 40) scale(12.449567723342938) translate(-0.5 -1)" stroke-linejoin="round" stroke-linecap="round">
+<rect x="7" y="3" width="23" height="30" rx="2" fill="#ff942d"/>
+<rect x="9" y="5" width="19" height="26" rx="1" fill="#f0f1f5"/>
+<path fill="#daddE5" d="M26 5h2v26H9v-2h17Z"/>
+<rect x="12" y="1" width="13" height="5" rx="1" fill="#646464"/>
+<path stroke="#454545" d="M13 5.5h11"/>
+<path stroke="#808995" stroke-width=".9" d="M16 10h9m-9 2h6"/>
+<path stroke="#576678" fill="none" stroke-width=".9" d="M11 10l1 1 2-2"/>
+<path stroke="#808995" stroke-width=".9" d="M16 15h9m-9 2h6"/>
+<path stroke="#576678" fill="none" stroke-width=".9" d="M11 15l1 1 2-2"/>
+<path stroke="#808995" stroke-width=".9" d="M16 20h9m-9 2h6"/>
+<path stroke="#576678" fill="none" stroke-width=".9" d="M11 20l1 1 2-2"/>
+<path stroke="#808995" stroke-width=".9" d="M16 25h9m-9 2h6"/>
+<path stroke="#576678" fill="none" stroke-width=".9" d="M11 25l1 1 2-2"/>
+<path fill="#ffcd80" d="M.5 25h14v10.5h-14z"/>
+<path fill="#ffb14d" d="M.5 25h14v2h-14zM12 27h2.5v8.5H12z"/>
+<path fill="#eb8e33" d="M7 25h3v4H7zM4 33h4v1H4z"/>
+<circle cx="29" cy="29.5" r="6.2" fill="#64d727"/>
+<path stroke="white" stroke-width="1.6" d="M26 29.5h6M29 26.5v6"/>
+</g></svg>

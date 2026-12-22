@@ -2,14 +2,27 @@ import 'dart:math' as math;
 
 import '../approvals/approval_engine.dart';
 import '../core/database.dart';
+import '../inventory/store_issue_api.dart' show BatchQty, batchRemark, batchesOf;
+import '../inventory/transfer_request_api.dart' show TransferRequestApi;
 import '../rtm/order_api.dart' show officeSerialCode;
 import '../sales/sales_access.dart';
 import '../sales/sales_pricing.dart' show salesDay, round3;
+import 'payment_api.dart' show SupplierPaymentApi;
 import 'po_api.dart';
 
+export '../inventory/store_issue_api.dart' show BatchQty;
 export 'po_api.dart';
 
 double _r2(double v) => (v * 100).roundToDouble() / 100;
+
+/// How the ERP marks goods that came free: a line at rate 0 that takes nothing of the order.
+const freeItemNote = 'Free Item';
+
+/// A line's remark without its batches.
+String _otherNote(String? remarks) => [for (final p in (remarks ?? '').split(' | ')) if (!p.startsWith('Batch:') && p.trim().isNotEmpty) p.trim()].join(' | ');
+
+/// The batches a line's remark names, for its accepted quantity.
+List<BatchQty> _batchesIn(String? remarks, double accepted) => batchesOf((remarks ?? '').split(' | ').where((p) => p.startsWith('Batch:')).firstOrNull, accepted);
 
 class ReceiptLine {
   const ReceiptLine({
@@ -35,12 +48,20 @@ class ReceiptLine {
   /// [unitPrice], [discountPercent] and [vatPercent] are the order line's own price.
   final double ordered, received, accepted, rejected, rate, total, unitPrice, discountPercent, vatPercent;
 
+  /// Goods that came free with the order.
+  bool get free => ordered == 0 && rate == 0 && (remarks ?? '').contains(freeItemNote);
+  List<BatchQty> get batches => _batchesIn(remarks, accepted);
+  String get note => _otherNote(remarks);
+
   /// The accepted goods priced as the order line: before discount, the discount and the VAT.
   ({double gross, double discount, double tax, double total}) get priced => priceLine(accepted, unitPrice, discountPercent, vatPercent);
 }
 
 final _chargesNote = RegExp(r'Charges: Labour ([\d.]+), Delivery ([\d.]+), Other ([\d.]+)');
 final _shipmentNote = RegExp(r'Shipment Doc: ([^|\n]+)');
+final _paymentNote = RegExp(r'Payment Type: (Cash|Credit)');
+final _vdsNote = RegExp(r'VDS: ([\d.]+)');
+const _notePrefixes = ['Shipment Doc:', 'Charges:', 'Payment Type:', 'VDS:'];
 
 class GoodsReceipt {
   const GoodsReceipt({
@@ -77,8 +98,12 @@ class GoodsReceipt {
   final String id, number, orderId, orderNumber, supplierId, supplier, officeId, office, status, receivedBy;
   final String? warehouseId, warehouse, challanNumber, gatePass, vatChallan, supplierInvoice, remarks, itemType, paymentTerms;
 
-  /// Cash when the order is paid at once, otherwise Credit.
-  String get paymentType => (paymentTerms ?? '').startsWith('Cash') ? 'Cash' : 'Credit';
+  /// As chosen on the receipt, else Cash when the order is paid at once, otherwise Credit.
+  String get paymentType => _paymentNote.firstMatch(remarks ?? '')?.group(1) ?? paymentTypeOf(paymentTerms);
+  static String paymentTypeOf(String? terms) => (terms ?? '').startsWith('Cash') ? 'Cash' : 'Credit';
+
+  /// VAT deducted at source: written on the receipt, taken off when the supplier is paid.
+  double get vds => double.tryParse(_vdsNote.firstMatch(remarks ?? '')?.group(1) ?? '') ?? 0;
 
   /// The labour, delivery and other charges added to the receipt (kept in its remarks).
   ({double labour, double delivery, double other}) get charges {
@@ -91,7 +116,7 @@ class GoodsReceipt {
   String? get shipmentDocument => _shipmentNote.firstMatch(remarks ?? '')?.group(1)?.trim();
 
   /// The remarks as typed, without the shipment document and charges the app keeps there.
-  String get note => (remarks ?? '').split(' | ').where((s) => !s.startsWith('Shipment Doc:') && !s.startsWith('Charges:')).join(' | ').trim();
+  String get note => (remarks ?? '').split(' | ').where((s) => !_notePrefixes.any(s.startsWith)).join(' | ').trim();
   final DateTime date, orderDate;
   final DateTime? challanDate;
   final bool direct;
@@ -116,15 +141,23 @@ class GoodsReceipt {
 
 /// What arrives against one line of an order.
 class ReceiveLine {
-  const ReceiveLine({required this.orderLineId, required this.received, this.rejected = 0, this.remarks});
+  const ReceiveLine({required this.orderLineId, required this.received, this.rejected = 0, this.free = 0, this.batches = const [], this.remarks});
   final String orderLineId;
-  final double received, rejected;
+
+  /// [free] came on top of [received], without a price.
+  final double received, rejected, free;
+
+  /// The batches of the accepted goods; together they hold all of it.
+  final List<BatchQty> batches;
   final String? remarks;
 }
 
 class ReceiveInput {
   const ReceiveInput({
     this.id,
+    this.warehouseId,
+    this.paymentType,
+    this.vds = 0,
     required this.date,
     this.challanNumber = '',
     this.challanDate,
@@ -142,6 +175,15 @@ class ReceiveInput {
   /// The id a new receipt gets (a new one when null): a caller that settles it first can tell
   /// after a dropped connection whether the receipt was saved.
   final String? id;
+
+  /// Where the goods go; the order's warehouse when null. An edited receipt stays where it is.
+  final String? warehouseId;
+
+  /// Cash or Credit; the order's terms when null.
+  final String? paymentType;
+
+  /// VAT deducted at source, kept on the receipt until the supplier is paid.
+  final double vds;
   final DateTime date;
   final DateTime? challanDate;
   final String challanNumber, shipmentDocument, gatePass, vatChallan, supplierInvoice, remarks;
@@ -154,16 +196,26 @@ class ReceiveInput {
 
 /// An order line as Edit Receipt shows it: what this receipt took of it, and what else is due.
 class EditReceiptLine {
-  const EditReceiptLine({required this.line, required this.received, required this.rejected, required this.due});
+  const EditReceiptLine({required this.line, required this.received, required this.rejected, required this.due, this.free = 0, this.batches = const [], this.note = ''});
   final PoLine line;
 
   /// This receipt's received and rejected quantities on the line (0 when not on the receipt).
   final double received, rejected;
 
+  /// What came free with it, and its batches and other remark.
+  final double free;
+  final List<BatchQty> batches;
+  final String note;
+
   /// What the line can take on this receipt: still due on the order plus what this receipt accepted.
   final double due;
   double get rate => line.qty > 0 ? _r2(line.total / line.qty) : 0;
 }
+
+/// What the receive form needs besides the order: where goods can go, which of its items are kept
+/// by batch, and the supplier's advance no receipt or bill has used yet (the ERP settles the next
+/// dues with it).
+typedef ReceiveFormInfo = ({List<({String id, String name, String office})> warehouses, Set<String> batchItems, double advance});
 
 /// Purchase Receive (Goods Receipt), ported from the ERP's purchase store (getGoodsReceipts,
 /// createGoodsReceipt, cancelGoodsReceipt) and its payables: a receipt `GRN-<office><YY><MM><00001>`
@@ -222,6 +274,26 @@ class GoodsReceiptApi {
     final start = d.month >= 7 ? d.year : d.year - 1;
     return '$start-${start + 1}';
   }
+
+  Future<ReceiveFormInfo> receiveInfo(SalesScope scope, PurchaseOrderRow order) => SalesAccess.guard(() async {
+    final (warehouses, items, dues) = await (
+      _access.q('''SELECT w.id::text AS id, w.name, f.name AS office FROM warehouses w JOIN offices f ON f.id = w."officeId"
+                    WHERE w."officeId"::text = ANY(@offices::text[]) ORDER BY (w."officeId"::text = @office) DESC, f.name, w.name''', {'offices': [for (final o in scope.offices) o.id], 'office': order.officeId}),
+      _access.q('''SELECT id::text AS id FROM items WHERE id::text = ANY(@ids::text[]) AND tracking::text = 'BATCH' ''', {'ids': [for (final l in order.lines) ?l.itemId]}),
+      SupplierPaymentApi(db, userId: userId, query: _tx, now: now).invoices(scope, supplierId: order.supplierId),
+    ).wait;
+    return (
+      warehouses: [for (final w in warehouses) (id: w['id'] as String, name: w['name'] as String, office: w['office'] as String)],
+      batchItems: {for (final i in items) i['id'] as String},
+      advance: _r2(dues.unapplied[order.supplierId] ?? 0),
+    );
+  });
+
+  /// The ERP's batch code: BAT-RM00518-261221-01.
+  static String batchCode(String itemCode, DateTime date, int seq) => TransferRequestApi.batchCode(itemCode, date, seq);
+
+  /// An id for a receipt about to be saved.
+  Future<String> newId() => SalesAccess.guard(() async => (await _access.q('SELECT gen_random_uuid()::text AS id')).single['id'] as String);
 
   // ── Approved PO tab ────────────────────────────────────────────────────────
 
@@ -320,7 +392,8 @@ class GoodsReceiptApi {
               rate: (l['rate'] as num).toDouble(),
               total: (l['total'] as num).toDouble(),
               remarks: l['remarks'] as String?,
-              unitPrice: ((l['price'] as num?) ?? (l['rate'] as num)).toDouble(),
+              // Free goods have no price, whatever the order line costs.
+              unitPrice: (((l['ordered'] as num) == 0 ? null : l['price'] as num?) ?? (l['rate'] as num)).toDouble(),
               discountPercent: ((l['disc'] as num?) ?? 0).toDouble(),
               vatPercent: ((l['vat'] as num?) ?? 0).toDouble(),
             ),
@@ -402,7 +475,14 @@ class GoodsReceiptApi {
   /// Receives goods against an approved order. Returns the receipt's number and status.
   Future<({String id, String number, String status})> receive(SalesScope scope, String orderId, ReceiveInput input) => SalesAccess.guard(() async {
     if (!scope.may('create')) throw SalesException('You do not have permission to receive goods. Ask your administrator for it.');
-    return _inTx((raw) => _receive(_filtered(raw), scope, orderId, input));
+    return _inTx((raw) async {
+      // Saved already by a try whose answer was lost: it is not booked twice.
+      if (input.id != null) {
+        final done = (await _filtered(raw)('SELECT number, status::text AS status FROM goods_receipts WHERE id = @id::uuid', {'id': input.id})).firstOrNull;
+        if (done != null) return (id: input.id!, number: done['number'] as String, status: done['status'] as String);
+      }
+      return _receive(_filtered(raw), scope, orderId, input);
+    });
   });
 
   /// Direct Receive: an order is made for what arrives (approved at once, as the ERP does)
@@ -439,9 +519,9 @@ class GoodsReceiptApi {
 
   /// Books a receipt against an order: a new one, or [existing] again after Edit Receipt took
   /// its old quantities out (it keeps its number and status).
-  Future<({String id, String number, String status})> _receive(Query t, SalesScope scope, String orderId, ReceiveInput input, {({String id, String number, String status, String? remarks})? existing}) async {
+  Future<({String id, String number, String status})> _receive(Query t, SalesScope scope, String orderId, ReceiveInput input, {({String id, String number, String status, String? remarks, String? warehouse})? existing}) async {
     final order = (await t(
-      '''SELECT o.id::text AS id, o.number, o.status::text AS status, o."officeId"::text AS office, o."warehouseId"::text AS warehouse, o."supplierId"::text AS supplier, o."orderDate"::text AS date
+      '''SELECT o.id::text AS id, o.number, o.status::text AS status, o."officeId"::text AS office, o."warehouseId"::text AS warehouse, o."supplierId"::text AS supplier, o."orderDate"::text AS date, o."paymentTerms" AS terms
            FROM purchase_orders o WHERE o.id = @id::uuid AND o."businessUnitId" = @unit::uuid''',
       {'id': orderId, 'unit': scope.unit.id},
     ))
@@ -452,11 +532,13 @@ class GoodsReceiptApi {
     if (!(status == 'APPROVED' || status == 'PARTIAL_RECEIVED')) {
       throw SalesException('Order ${order['number']} is ${status.toLowerCase().replaceFirst('_', ' ')}; only approved orders can be received.');
     }
-    final whId = order['warehouse'] as String?;
+    // Goods often come into another warehouse than the order names; an edited receipt stays in its own.
+    final whId = existing?.warehouse ?? input.warehouseId ?? order['warehouse'] as String?;
     final wh = whId == null
         ? null
-        : (await t('SELECT w.id::text AS id, w."officeId"::text AS office, f.name AS "officeName" FROM warehouses w JOIN offices f ON f.id = w."officeId" WHERE w.id = @id::uuid', {'id': whId})).firstOrNull;
+        : (await t('SELECT w.id::text AS id, w."officeId"::text AS office, f.name AS "officeName", f."businessUnitId"::text AS unit FROM warehouses w JOIN offices f ON f.id = w."officeId" WHERE w.id = @id::uuid', {'id': whId})).firstOrNull;
     if (wh == null) throw SalesException('Select the warehouse the goods are received into or returned from.');
+    if (wh['office'] != order['office'] && (wh['unit'] != scope.unit.id || !scope.canSeeOffice(wh['office'] as String))) throw SalesException('You cannot receive goods into that warehouse.');
     final active = [for (final l in input.lines) if (l.received > 0) l];
     if (active.isEmpty) throw SalesException('Enter a received quantity for at least one item.');
     await t('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@k))', {'k': 'stock:${wh['id']}'});
@@ -473,7 +555,7 @@ class GoodsReceiptApi {
     final pendingByItem = {
       for (final r in await t(
         '''SELECT l."itemId"::text AS item, SUM(l."acceptedQty")::float8 AS q FROM goods_receipt_lines l JOIN goods_receipts g ON g.id = l."receiptId"
-            WHERE g."orderId" = @o::uuid AND g.status::text = 'DRAFT' AND g.id::text <> @ex AND l."itemId" IS NOT NULL GROUP BY 1''',
+            WHERE g."orderId" = @o::uuid AND g.status::text = 'DRAFT' AND g.id::text <> @ex AND l."itemId" IS NOT NULL AND l."orderedQty" > 0 GROUP BY 1''',
         {'o': orderId, 'ex': existing?.id ?? ''},
       ))
         r['item'] as String: (r['q'] as num).toDouble(),
@@ -491,6 +573,13 @@ class GoodsReceiptApi {
       if (rejected < 0 || rejected > received) throw SalesException('$name: rejected quantity cannot exceed the received quantity.');
       final accepted = round3(received - rejected);
       if (accepted > outstanding + 1e-9) throw SalesException('$name: only ${_fmt(outstanding)} is still due on the order, ${_fmt(accepted)} was entered.');
+      if (it.free < 0) throw SalesException('$name: free quantity cannot be negative.');
+      if (it.batches.isNotEmpty) {
+        final held = round3(it.batches.fold(0.0, (s, b) => s + b.qty));
+        if (it.batches.any((b) => b.code.trim().isEmpty || !(b.qty > 0) && accepted > 0)) throw SalesException('$name: every batch needs a code and a quantity.');
+        if ((held - accepted).abs() > 1e-6) throw SalesException('$name: the batches hold ${_fmt(held)}, but ${_fmt(accepted)} is accepted.');
+        if (batchRemark(it.batches)!.length > 480) throw SalesException('$name: too many batches for one line.');
+      }
       final qty = (line['qty'] as num).toDouble();
       final rate = qty > 0 ? _r2((line['total'] as num).toDouble() / qty) : 0.0;
       lines.add({
@@ -507,7 +596,29 @@ class GoodsReceiptApi {
         'rate': rate,
         // Only accepted goods are owed to the supplier.
         'total': _r2(accepted * rate),
-        'remarks': _text(it.remarks, 500),
+        'remarks': _text([?batchRemark(it.batches), if ((it.remarks ?? '').trim().isNotEmpty) it.remarks!.trim()].join(' | '), 500),
+      });
+    }
+    // Free goods are lines of their own at rate 0, after all others: they enter the stock and
+    // bring the item's average cost down, and take nothing of the order.
+    for (final it in active) {
+      final free = round3(it.free);
+      if (!(free > 0)) continue;
+      final line = orderLines[it.orderLineId]!;
+      lines.add({
+        'orderLine': null,
+        'no': lines.length + 1,
+        'item': line['item'],
+        'code': line['code'],
+        'name': line['name'],
+        'uom': line['uom'],
+        'ordered': 0.0,
+        'received': free,
+        'accepted': free,
+        'rejected': 0.0,
+        'rate': 0.0,
+        'total': 0.0,
+        'remarks': [if (it.batches.isNotEmpty) batchRemark([it.batches.first])!, freeItemNote].join(' | '),
       });
     }
 
@@ -535,6 +646,10 @@ class GoodsReceiptApi {
       final pipeline = (await loadPipelines(t, [feature]))[feature];
       needsApproval = pipeline != null && pipeline.plan(amount: totalAmount, businessUnitId: scope.unit.id).isNotEmpty;
     }
+    if (needsApproval && lines.any((l) => l['orderLine'] == null)) {
+      throw SalesException('Goods receipts wait for approval here, and the ERP cannot approve one with free items. Take the free quantity off and bring it in with Direct Receive.');
+    }
+    if (input.vds > totalAmount + 0.005) throw SalesException('The VDS amount is more than the receipt.');
     final by = await _userName(t);
     final challan = _text(input.challanNumber.trim().isNotEmpty ? input.challanNumber : input.shipmentDocument, 100);
     final shipment = input.shipmentDocument.trim();
@@ -543,10 +658,12 @@ class GoodsReceiptApi {
       input.remarks.trim(),
       if (input.challanNumber.trim().isNotEmpty && shipment.isNotEmpty && shipment != input.challanNumber.trim()) 'Shipment Doc: $shipment',
       if (input.charges > 0) 'Charges: Labour ${n(input.labour)}, Delivery ${n(input.delivery)}, Other ${n(input.other)}',
+      if (input.paymentType != null && input.paymentType != GoodsReceipt.paymentTypeOf(order['terms'] as String?)) 'Payment Type: ${input.paymentType}',
+      if (input.vds > 0) 'VDS: ${n(input.vds)}',
     ].where((s) => s.isNotEmpty).join(' | ');
     final values = {
       'unit': scope.unit.id,
-      'office': order['office'],
+      'office': wh['office'],
       'wh': wh['id'],
       'order': orderId,
       'supplier': order['supplier'],
@@ -608,7 +725,7 @@ class GoodsReceiptApi {
       );
     }
     for (final l in lines) {
-      if ((l['accepted'] as double) > 0) {
+      if (l['orderLine'] != null && (l['accepted'] as double) > 0) {
         await t('UPDATE purchase_order_lines SET "receivedQuantity" = "receivedQuantity" + @q WHERE id = @id::uuid', {'q': l['accepted'], 'id': l['orderLine']});
       }
     }
@@ -695,7 +812,7 @@ class GoodsReceiptApi {
   /// With [strict] the goods must still be in the warehouse (Reverse); Edit Receipt checks the
   /// stock after the new quantities are booked instead.
   Future<List<Map<String, dynamic>>> _unbook(Query t, String id, Map<String, dynamic> g, {required bool strict}) async {
-    final lines = await t('SELECT "itemId"::text AS item, "itemCode" AS code, "acceptedQty"::float8 AS q, "unitPrice"::float8 AS rate FROM goods_receipt_lines WHERE "receiptId" = @id::uuid', {'id': id});
+    final lines = await t('SELECT "itemId"::text AS item, "itemCode" AS code, "acceptedQty"::float8 AS q, "unitPrice"::float8 AS rate, "orderedQty"::float8 AS ordered FROM goods_receipt_lines WHERE "receiptId" = @id::uuid ORDER BY "lineNo"', {'id': id});
     final wh = g['warehouse'] as String?;
     if (wh != null) {
       await t('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@k))', {'k': 'stock:$wh'});
@@ -722,6 +839,7 @@ class GoodsReceiptApi {
     final receivedNow = {for (final o in orderLines) o['id'] as String: (o['r'] as num).toDouble()};
     final used = <String>{};
     for (final l in lines) {
+      if (l['ordered'] == 0) continue; // free goods took nothing of the order
       final line = orderLines.where((o) => !used.contains(o['id']) && (l['item'] != null ? o['item'] == l['item'] : o['code'] == l['code'])).firstOrNull;
       if (line == null) continue;
       used.add(line['id'] as String);
@@ -756,13 +874,16 @@ class GoodsReceiptApi {
   Future<({PurchaseOrderRow order, List<EditReceiptLine> lines})> editData(SalesScope scope, GoodsReceipt g) => SalesAccess.guard(() async {
     final order = (await orders.list(scope, from: DateTime(2000))).where((o) => o.id == g.orderId).firstOrNull;
     if (order == null) throw SalesException('The purchase order of ${g.number} is not available.');
-    final left = [...g.lines];
+    final left = [for (final r in g.lines) if (!r.free) r];
+    final free = [for (final r in g.lines) if (r.free) r];
     final out = <EditReceiptLine>[];
     for (final l in order.lines) {
       final mine = left.where((r) => l.itemId != null ? r.itemId == l.itemId : r.code == l.code).firstOrNull;
       if (mine != null) left.remove(mine);
       final accepted = g.status == 'DRAFT' ? 0.0 : (mine?.accepted ?? 0);
-      out.add(EditReceiptLine(line: l, received: mine?.received ?? 0, rejected: mine?.rejected ?? 0, due: round3(math.max(0, l.qty - l.received + accepted))));
+      final gift = free.where((r) => l.itemId != null ? r.itemId == l.itemId : r.code == l.code).firstOrNull;
+      if (gift != null) free.remove(gift);
+      out.add(EditReceiptLine(free: gift?.accepted ?? 0, batches: mine?.batches ?? const [], note: mine?.note ?? '', line: l, received: mine?.received ?? 0, rejected: mine?.rejected ?? 0, due: round3(math.max(0, l.qty - l.received + accepted))));
     }
     return (order: order, lines: out);
   });
@@ -784,7 +905,7 @@ class GoodsReceiptApi {
       final booked = status != 'DRAFT';
       final old = booked ? await _unbook(t, id, g, strict: false) : const <Map<String, dynamic>>[];
       await t('DELETE FROM goods_receipt_lines WHERE "receiptId" = @id::uuid', {'id': id});
-      await _receive(t, scope, g['order'] as String, input, existing: (id: id, number: g['number'] as String, status: status, remarks: g['remarks'] as String?));
+      await _receive(t, scope, g['order'] as String, input, existing: (id: id, number: g['number'] as String, status: status, remarks: g['remarks'] as String?, warehouse: g['warehouse'] as String?));
       if (!booked) return;
 
       // Goods taken out by the edit must not already have been used.

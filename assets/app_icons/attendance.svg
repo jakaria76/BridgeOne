@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><title>Attendance</title><g transform="translate(40 40) scale(13.051359516616314) translate(-0.5 -2.4)" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="12" cy="15.5" r="5.6" fill="#f9ddcc"/>
+<path fill="#88caff" d="M6 22.5Q12 27 18 22.5C22 23 23.5 27 23.5 31Q23.5 35.5 18 35.5H6Q.5 35.5 .5 31C.5 27 2 23 6 22.5Z"/>
+<circle cx="27" cy="9" r="6.6" fill="#58cc16"/>
+<path fill="none" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M24 9l2 2 4-4"/>
+<path fill="#64baf6" d="M.5 31Q.5 35.5 6 35.5H18Q23.5 35.5 23.5 31Q22 33.5 18 33.5H6Q2 33.5 .5 31Z"/></g></svg>

@@ -16,7 +16,7 @@ const noodles = PurchaseItem(id: 'i2', code: 'FGND230733', barcode: '89411005012
 const oil250 = PurchaseItem(id: 'i3', code: 'PM-00146', name: '250 ML Mustard Oil (CTN)', uom: 'PCS', cost: 19.5);
 const oil500 = PurchaseItem(id: 'i4', code: 'PM-00147', name: '500 ML Mustard Oil (CTN)', uom: 'PCS', cost: 22);
 const salt = PurchaseItem(id: 'i5', code: 'CFF- 00005', name: 'Salt (CFF)', uom: 'KG', cost: 34);
-const repair = PurchaseItem(id: 'i6', code: 'SV-00001', name: 'Machine Repair', uom: 'Job', type: 'Service', cost: 500);
+const repair = PurchaseItem(id: 'i6', code: 'SV-00001', name: 'Machine Repair', uom: 'Job', type: 'Service Item', cost: 500);
 const items = [cinnamon, noodles, oil250, oil500, salt, repair];
 
 const allOptions = PurchaseOptions(
@@ -301,6 +301,36 @@ void main() {
       final input = api.saved.single;
       expect((input.supplierId, input.warehouseId, input.date, input.total), ('s1', 'w1', DateTime(2026, 12, 19), 480));
       expect((input.lines.single.qty, input.lines.single.retail), (48, 16));
+    });
+
+    testWidgets('Type offers all three types, and Desc is typed and saved on the line', (tester) async {
+      final api = await form(tester, code: 'RM-00563');
+      await payee(tester);
+      await press(tester, find.text('Inventory Item'));
+      for (final t in ['Asset Item', 'Service Item']) {
+        expect(find.text(t), findsOneWidget);
+      }
+      await press(tester, find.text('Asset Item'));
+      await press(tester, find.text('Scan'));
+      expect(find.text('Asset Item'), findsOneWidget); // the chosen type stays
+      // Desc is written, it does not open Select Item.
+      await press(tester, find.byKey(const ValueKey('purchase-desc')));
+      expect(find.text('Select Item'), findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('purchase-desc')), 'Grinder for the spice line');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await settle(tester);
+      await press(tester, find.text('Add Item'));
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('purchase-desc'))).controller!.text, isEmpty);
+
+      await press(tester, find.text('Review'));
+      expect(find.textContaining('Asset Item · Grinder for the spice line'), findsOneWidget);
+      await press(tester, find.text('Save Purchase'));
+      final line = api.saved.single.lines.single;
+      expect((line.type, line.desc, line.remarks), ('Asset Item', 'Grinder for the spice line', 'Type: Asset Item | Grinder for the spice line'));
+    });
+
+    test('Asset and service items are read as Asset Item and Service Item', () {
+      expect([for (final t in ['Asset', 'Fixed Asset', 'Service', 'Raw Material', null]) PurchaseItem.typeOf(t)], ['Asset Item', 'Asset Item', 'Service Item', 'Inventory Item', 'Inventory Item']);
     });
 
     testWidgets('an unknown code and a missing payee are refused', (tester) async {

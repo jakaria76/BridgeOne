@@ -45,6 +45,7 @@ class SheetOutlet {
     this.deliveredTotal = 0,
     this.deliveredItems = 0,
     this.pendingOrders = 0,
+    this.firstVisit,
   });
   final String id;
   final String code;
@@ -79,6 +80,9 @@ class SheetOutlet {
 
   /// Orders still waiting for delivery.
   final int pendingOrders;
+
+  /// The first visit to the outlet on the day (Dhaka time).
+  final DateTime? firstVisit;
 
   SheetStatus get status => orderId != null ? SheetStatus.ordered : (noOrderId != null ? SheetStatus.noOrder : SheetStatus.pending);
 
@@ -151,8 +155,11 @@ class RetailOrderApi {
         );
       });
 
-  /// Today's outlets of [nodeId] (a Base Point, Route or Market) and everything under it.
-  Future<List<SheetOutlet>> sheet(String nodeId) => _guard(() async {
+  /// Today's (or [date]'s) outlets of [nodeId] (a Base Point, Route or Market) and everything
+  /// under it; with [page] the login must be able to view it (the Outlet Report).
+  Future<List<SheetOutlet>> sheet(String nodeId, {DateTime? date, RtmPage? page}) => _guard(() async {
+        if (page != null) await _access.need(page, 'view');
+        final day = date == null ? today : DateTime.utc(date.year, date.month, date.day);
         final q = db.query;
         final self = await _outlets.selfRecord(q);
         final scope = await _outlets.areaScope(q, self);
@@ -183,7 +190,8 @@ class RetailOrderApi {
                  n.id AS "noOrderId", n.reason AS "noOrderReason", n.note AS "noOrderNote",
                  p.total AS "prevTotal", p.items AS "prevItems", p."orderDate" AS "prevDate",
                  dl.total AS "deliveredTotal", dl.items AS "deliveredItems",
-                 (SELECT count(*)::int FROM rtm_orders x WHERE x."outletId" = o.id AND x.status::text IN ('PENDING', 'APPROVED')) AS "pendingOrders"
+                 (SELECT count(*)::int FROM rtm_orders x WHERE x."outletId" = o.id AND x.status::text IN ('PENDING', 'APPROVED')) AS "pendingOrders",
+                 (SELECT min(v."visitedAt") FROM rtm_visits v WHERE v."outletId" = o.id AND v."visitedAt" >= (@day::date)::timestamp - interval '6 hours' AND v."visitedAt" < (@day::date)::timestamp + interval '18 hours') AS "firstVisit"
             FROM rtm_outlets o JOIN customers c ON c.id = o."distributorId"
             LEFT JOIN LATERAL (
               SELECT r.id, r.number, r.status::text AS status, r.total::float8 AS total,
@@ -202,7 +210,7 @@ class RetailOrderApi {
                 FROM rtm_deliveries d WHERE d."orderId" = p.id AND d.status::text <> 'CANCELLED') dl ON true
            WHERE o."businessUnitId" = @unit AND o."isActive" AND o."approvalStatus"::text = 'APPROVED'
              AND EXISTS (SELECT 1 FROM rtm_outlet_areas a WHERE a."outletId" = o.id AND a."nodeId"::text = ANY(@nodes::text[]))
-           ORDER BY o.name LIMIT 3000''', {'unit': self['businessUnitId'], 'day': today, 'nodes': under});
+           ORDER BY o.name LIMIT 3000''', {'unit': self['businessUnitId'], 'day': day, 'nodes': under});
         double money(Object? v) => (v as num?)?.toDouble() ?? 0;
         return [
           for (final r in rows)
@@ -230,6 +238,7 @@ class RetailOrderApi {
               deliveredTotal: money(r['deliveredTotal']),
               deliveredItems: r['deliveredItems'] as int? ?? 0,
               pendingOrders: r['pendingOrders'] as int? ?? 0,
+              firstVisit: (r['firstVisit'] as DateTime?)?.toUtc().add(const Duration(hours: 6)),
             ),
         ];
       });

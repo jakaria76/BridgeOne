@@ -7,8 +7,11 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../auth/auth_service.dart';
+import '../core/battery.dart';
 import '../core/place.dart';
 import '../core/theme.dart';
+import '../settings/reminders.dart';
+import 'day_tracking.dart';
 import 'field_day.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -91,6 +94,8 @@ class _AttendanceViewState extends State<AttendanceView> {
         _dayError = null;
       });
       _placesFor(day.punches);
+      // Background tracking follows the day: on after Day In, off after Day Out.
+      unawaited(DayTracking.sync(widget.auth.db, day));
     } on AttendanceException catch (e) {
       if (mounted) setState(() => _dayError = e.message);
     }
@@ -213,6 +218,8 @@ class _AttendanceViewState extends State<AttendanceView> {
       _onPosition(p);
       _placesFor(next.punches);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Day In' : 'Day Out'} at ${_time(DateTime.now())}.')));
+      final tracking = await DayTracking.sync(widget.auth.db, next);
+      if (checkIn) unawaited(_afterDayIn(tracking));
     } on AttendanceException catch (e) {
       _fail(e.message);
     } on TimeoutException {
@@ -228,6 +235,40 @@ class _AttendanceViewState extends State<AttendanceView> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// After Day In: what tracking needs from the phone. Without location it cannot run; the
+  /// "Tracking on" notification needs notifications (Android 13 and later); and phones that
+  /// save battery hard stop it unless the app is left out of battery optimization.
+  Future<void> _afterDayIn(TrackingState tracking) async {
+    if (!mounted) return;
+    if (tracking == TrackingState.noPermission) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 8),
+          content: const Text('Allow location for Bridge One, so your day is tracked until Day Out.'),
+          action: SnackBarAction(label: 'Settings', onPressed: () => unawaited(Geolocator.openAppSettings())),
+        ),
+      );
+      return;
+    }
+    if (tracking != TrackingState.on) return;
+    if (Reminders.supported && !await Reminders.instance.allowed()) await Reminders.instance.allow();
+    if (!mounted || await BatteryOptimization.ignoring()) return;
+    if (!mounted) return;
+    final allow = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        icon: const Icon(Icons.battery_saver_rounded, color: AppColors.accent, size: 32),
+        title: const Text('Keep tracking on'),
+        content: const Text('Your location is saved until Day Out. This phone may stop that to save battery. Let Bridge One run in the background?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Not now')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Allow')),
+        ],
+      ),
+    );
+    if (allow == true) await BatteryOptimization.request();
   }
 
   void _fail(String message) {

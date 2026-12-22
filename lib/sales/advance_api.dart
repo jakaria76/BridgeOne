@@ -105,9 +105,10 @@ class AdvanceCollectionApi {
     ];
   });
 
-  /// Its creator (or the master account) may edit an advance until the first approval.
+  /// Its creator (or the master account) may edit an advance until the first approval, with the
+  /// Edit permission.
   bool _mayModify(SalesScope scope, {required String status, required String? createdBy, required bool started}) =>
-      status == 'DRAFT' && !started && (scope.actions == null || createdBy == userId) && scope.may('create');
+      status == 'DRAFT' && !started && (scope.actions == null || createdBy == userId) && scope.may('edit');
 
   /// Pending advances among [ids] that someone has already approved at some stage.
   Future<Set<String>> _approvalStarted(Query q, List<String> ids) async {
@@ -300,6 +301,7 @@ class AdvanceCollectionApi {
     if (e != null) throw SalesException(e);
     final existing = await detail(scope, id);
     if (existing == null) throw SalesException('Collection not found.');
+    if (!scope.may('edit')) throw SalesException('You do not have permission to edit collections. Ask your administrator for it.');
     if (!existing.canModify) {
       if (existing.status != 'DRAFT' || (await _approvalStarted(_access.q, [id])).contains(id)) {
         throw SalesException('This advance can no longer be changed: it has been approved (at least one stage) or cancelled.');

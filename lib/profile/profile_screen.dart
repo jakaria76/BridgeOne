@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
+import '../hr/workspace_access.dart';
+import '../screens/erp_menu.dart' show seesAny;
 import '../core/config.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
@@ -193,7 +195,7 @@ class _ProfileViewState extends State<ProfileView> {
                         caption: 'This phone${p.webSessions.isEmpty ? '' : ' and ${p.webSessions.length} on the ERP website'}',
                         onTap: _sessions,
                       ),
-                      _Row(
+                      if (seesAny(widget.auth.user?.opens, attendancePages)) _Row(
                         icon: Icons.phone_android_rounded,
                         color: const Color(0xFF22A06B),
                         text: 'Attendance phone',

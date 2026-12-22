@@ -356,7 +356,7 @@ class _PurchaseOrderListScreenState extends State<PurchaseOrderListScreen> {
       ];
 
   List<Widget> _methodCards(List<Requisition> rows) {
-    final canEdit = _scope!.may('edit');
+    final canEdit = _reqScope?.may('edit') ?? false;
     return [
       if (rows.isEmpty) const QuotationEmpty(icon: Icons.rule_rounded, title: 'No approved requisitions', text: 'Approved requisitions waiting for a purchase order appear here.'),
       for (final r in rows) ...[

@@ -1,4 +1,5 @@
 import '../core/database.dart';
+import 'workspace_access.dart';
 import 'approvals.dart';
 import 'day_plan.dart';
 
@@ -341,6 +342,8 @@ class DailyAttendanceApi {
   /// today or the last 60 days, with a reason; a punched time cannot be changed. A pending
   /// request for the day is replaced (its approval starts over).
   Future<void> requestChange({required DateTime date, required String requestedStatus, required String remarks, String? inTime, String? outTime}) => _guard(() async {
+        final refusal = await workspaceRefusal(db, userId, const ['/employee/daily-attendance', '/employee/attendance'], 'attendance');
+        if (refusal != null) throw DailyAttendanceException(refusal);
         date = _date(date);
         final today = this.today;
         if (date.isAfter(today)) throw DailyAttendanceException('You can only ask to change today or an earlier day.');

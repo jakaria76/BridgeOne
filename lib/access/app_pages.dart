@@ -1,6 +1,7 @@
 import 'access_pages.dart';
 
-/// Account as this app uses it: the pages of its Account menu, then what its approvals ask for.
+/// Account: the pages of the app's Account menu, what its approvals ask for, then what only the
+/// website has.
 /// The keys stay the ERP's own: the ERP refuses to save a person holding a key it does not know.
 const appAccountPages = <AccessPage>[
   (key: '/accounts', label: 'Accounts Dashboard', card: null),
@@ -10,6 +11,13 @@ const appAccountPages = <AccessPage>[
   (key: '/accounts/journal', label: 'Journal Voucher', card: 'For Multi-layer approvals'),
   (key: '/accounts/fund-transfers', label: 'Fund Transfer', card: 'For Multi-layer approvals'),
   (key: '/accounts/budget', label: 'Budget', card: 'For Multi-layer approvals'),
+  (key: '/accounts/chart-of-accounts', label: 'Chart of Accounts', card: 'Only on the website'),
+  (key: '/accounts/banking', label: 'Finance & Banking', card: 'Only on the website'),
+  (key: '/accounts/cheque-setup', label: 'Cheque Setup', card: 'Only on the website'),
+  (key: '/accounts/cheque-issue', label: 'Cheque Issue', card: 'Only on the website'),
+  (key: '/accounts/center-setup', label: 'Center Setup', card: 'Only on the website'),
+  (key: '/accounts/financial-reports', label: 'Financial Report', card: 'Only on the website'),
+  (key: '/accounts/posting-setup', label: 'Posting Setup', card: 'Only on the website'),
 ];
 
 /// Sales as this app uses it, in the order of its Sales menu. Pages that open with one ERP
@@ -26,26 +34,46 @@ const appSalesPages = <AccessPage>[
   (key: '/sales/reports', label: 'Sales Report & Analytics', card: 'Also opens Customer Due and Sales Ageing'),
 ];
 
-/// RTM as this app uses it: the pages of its Route to Market menu, then what its approvals ask for.
+/// RTM: the pages of the app's Route to Market menu, what its approvals ask for, then what only the
+/// website has.
 const appRtmPages = <AccessPage>[
   (key: '/rtm/dashboard', label: 'RTM Dashboard', card: null),
   (key: '/rtm/retail-order', label: 'Retail Order', card: null),
   (key: '/rtm/collection', label: 'Retail Collection', card: null),
   (key: '/rtm/delivery', label: 'Retail Delivery', card: null),
   (key: '/rtm/outlet-setup', label: 'Outlet Setup', card: null),
+  (key: '/rtm/sales-analytics', label: 'RTM Sales Analytics', card: 'Also Outlet Report'),
+  (key: '/rtm/distributor-stock', label: 'Distributor Stock', card: null),
   (key: '/rtm/distributor-stock-transfer-request', label: 'Distributor Stock Transfer', card: 'For Multi-layer approvals'),
   (key: '/rtm/distributor-stock-adjustment', label: 'Distributor Stock Adjustment', card: 'For Multi-layer approvals'),
   (key: '/rtm/tour-plan-setup', label: 'Tour Plan', card: 'For Multi-layer approvals'),
   (key: '/rtm/sales-layer-transfer', label: 'Sales Layer Transfer', card: 'For Multi-layer approvals'),
+  (key: '/rtm/sales-executive-dashboard', label: 'Sales Executive Dashboard', card: 'Only on the website'),
+  (key: '/rtm/distributor-dashboard', label: 'Distributor Dashboard', card: 'Only on the website'),
+  (key: '/rtm/sales-return', label: 'RTM Sales Return', card: 'Only on the website'),
+  (key: '/rtm/direct-delivery', label: 'Direct Delivery', card: 'Only on the website'),
+  (key: '/rtm/distributor-stock-transfer-issue', label: 'Distributor Stock Transfer Issue', card: 'Only on the website'),
+  (key: '/rtm/sr-calendar-setup', label: 'SR Calendar Setup', card: 'Only on the website'),
+  (key: '/rtm/employee-tracking', label: 'Employee Tracking', card: 'Only on the website'),
+  (key: '/rtm/outlet-tracking', label: 'Outlet Tracking', card: 'Only on the website'),
+  (key: '/rtm/distribution-channel', label: 'Distribution Channel', card: 'Only on the website'),
+  (key: '/rtm/offer-and-discount', label: 'RTM Offer and Discount', card: 'Only on the website'),
+  (key: '/rtm/sales-target', label: 'RTM Sales Target', card: 'Only on the website'),
+  (key: '/rtm/configuration', label: 'RTM Configuration', card: 'Only on the website'),
+  (key: '/rtm/outlet-ledger', label: 'Outlet Ledger', card: 'Only on the website'),
 ];
 
-/// Purchase as this app uses it: the pages of its Purchase menu, which its approvals ask for too.
+/// Purchase: the pages of the app's Purchase menu, which its approvals ask for too, then what only
+/// the website has.
 const appPurchasePages = <AccessPage>[
   (key: '/purchase/requisitions', label: 'Purchase Requisition', card: null),
   (key: '/purchase/orders', label: 'Purchase Order', card: null),
   (key: '/purchase/receive', label: 'Purchase Receive', card: 'Also opens Purchase Receive in Inventory'),
   (key: '/purchase/returns', label: 'Purchase Return', card: null),
   (key: '/purchase/supplier-payments', label: 'Purchase Payment', card: null),
+  (key: '/purchase', label: 'Purchase Dashboard', card: 'Only on the website'),
+  (key: '/purchase/reports', label: 'Purchase Report', card: 'Only on the website'),
+  (key: '/purchase/analytics', label: 'Purchase Analytics', card: 'Only on the website'),
 ];
 
 /// Production has no pages in this app, but its access is given here too: all of the ERP's pages.
@@ -94,12 +122,36 @@ const appHrmPages = <AccessPage>[
   (key: '/hrm/governance/settings', label: 'Settings / Policies', card: 'Only on the website'),
 ];
 
-/// The modules whose access is given in the app: the ERP's, with those above as listed there.
-final appModules = <AccessModule>[
-  for (final m in accessModules) (id: m.id, label: m.label, pages: switch (m.id) { 'account' => appAccountPages, 'sales' => appSalesPages, 'rtm' => appRtmPages, 'purchase' => appPurchasePages, 'production' => appProductionPages, 'inventory' => appInventoryPages, 'hrm' => appHrmPages, _ => m.pages }),
+/// Configuration: all of the ERP's pages, and what the app does with those it uses.
+const appConfigurationPages = <AccessPage>[
+  (key: '/configuration/business-config/company-profile', label: 'Company Profile', card: 'Edit: company details in Settings'),
+  (key: '/configuration/business-config/business-units', label: 'Business Units', card: 'Edit: branches and offices in Settings, Business setup'),
+  (key: '/configuration/entity-master-data/employee', label: 'Employee', card: 'Create: new users and roles in Team Access'),
+  (key: '/configuration/entity-master-data/item-profile', label: 'Item Profile', card: 'Same permission as Item List and Item Master'),
+  (key: '/configuration/entity-master-data/customer-profile', label: 'Customer Profile', card: 'Create: new customers; Edit: change them, active or inactive'),
+  (key: '/configuration/entity-master-data/supplier-profile', label: 'Supplier Profile', card: 'Only on the website'),
+  (key: '/configuration/sales-config/sales-setup', label: 'Sales Setup', card: 'Only on the website'),
+  (key: '/configuration/sales-config/standard-price-setup', label: 'Standard Price Setup', card: 'Only on the website'),
+  (key: '/configuration/sales-config/customer-price-setup', label: 'Customer Price Setup', card: 'Only on the website'),
+  (key: '/configuration/sales-config/sales-return', label: 'Sales Return Price Setup', card: 'Only on the website'),
+  (key: '/configuration/sales-config/offer-setup', label: 'Offer Setup', card: 'Only on the website'),
+  (key: '/configuration/sales-config/wallet-setup', label: 'Wallet Setup', card: 'Only on the website'),
+  (key: '/configuration/security/permission-group', label: 'Permission Group', card: 'Opens Team Access; Manage: change what people can do'),
+  (key: '/configuration/security/user-group', label: 'User Group', card: 'Only on the website'),
+  (key: '/configuration/security/approval-setup', label: 'Approval Setup', card: 'Only on the website'),
+  (key: '/configuration/gateways/api-configuration', label: 'Expose API Config', card: 'API Configuration, only on the website'),
+  (key: '/configuration/gateways/attendance-devices', label: 'Attendance Devices', card: 'Only on the website'),
+  (key: '/configuration/gateways/attendance-notifications', label: 'Attendance Notifications', card: 'Only on the website'),
+  (key: '/configuration/system-logs/audit-logs', label: 'Audit Logs', card: 'Only on the website'),
 ];
 
-/// The ERP's pages of each module that the app does not list; what was given on them is kept.
+/// The modules whose access is given in the app: the ERP's, with those above as listed there.
+final appModules = <AccessModule>[
+  for (final m in accessModules) (id: m.id, label: m.label, pages: switch (m.id) { 'account' => appAccountPages, 'sales' => appSalesPages, 'rtm' => appRtmPages, 'purchase' => appPurchasePages, 'production' => appProductionPages, 'inventory' => appInventoryPages, 'hrm' => appHrmPages, 'configuration' => appConfigurationPages, _ => m.pages }),
+];
+
+/// The ERP's pages of each module that are not listed above: none today; one the ERP adds later is
+/// here until it is listed. What was given on them is kept.
 final websitePages = <String, Set<String>>{
   for (final (i, m) in accessModules.indexed) m.id: {for (final p in m.pages) p.key}.difference({for (final p in appModules[i].pages) p.key}),
 };

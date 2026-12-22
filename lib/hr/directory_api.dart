@@ -7,6 +7,43 @@ class DirectoryException implements Exception {
   String toString() => message;
 }
 
+/// How senior a designation is, 0 for the top: the ERP keeps designations as free text, so
+/// the usual titles are ranked by their words (an "Asst. Manager" is an Assistant Manager,
+/// "Sr." is Senior). Unknown titles come after the known ones, and no designation last.
+int designationRank(String? designation) {
+  final d = ' ${(designation ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z]+'), ' ').trim()} ';
+  if (d.trim().isEmpty) return _ranks.length + 1;
+  // The longest title found decides, so "Assistant Manager" is not taken for "Manager".
+  var best = _ranks.length, length = 0;
+  for (final (i, tier) in _ranks.indexed) {
+    for (final title in tier) {
+      if (title.length > length && d.contains(' $title ')) {
+        best = i;
+        length = title.length;
+      }
+    }
+  }
+  return best;
+}
+
+/// Titles from the top down.
+const _ranks = [
+  ['chairman', 'chairperson', 'vice chairman'],
+  ['managing director', 'md'],
+  ['chief executive officer', 'ceo', 'chief operating officer', 'coo', 'chief financial officer', 'cfo', 'executive director', 'deputy managing director', 'director'],
+  ['general manager', 'gm', 'head', 'chief', 'nsm', 'national sales manager'],
+  ['deputy general manager', 'dgm', 'assistant general manager', 'asst general manager', 'agm', 'zsm', 'zonal sales manager'],
+  ['senior manager', 'sr manager', 'rsm', 'regional sales manager'],
+  ['manager', 'asm', 'area sales manager', 'dsm', 'divisional sales manager'],
+  ['deputy manager', 'dy manager'],
+  ['assistant manager', 'asst manager'],
+  ['senior executive', 'sr executive', 'senior officer', 'sr officer', 'tsm', 'territory sales manager'],
+  ['executive', 'officer', 'developer', 'engineer', 'accountant', 'mto', 'management trainee'],
+  ['sr', 'sales representative', 'incharge', 'in charge', 'supervisor', 'operator', 'technician'],
+  ['office assistant', 'assistant', 'driver', 'security', 'guard'],
+  ['cleaner', 'helper', 'helpar', 'peon', 'messenger'],
+];
+
 /// A colleague in the Contact Book.
 class Colleague {
   const Colleague({
@@ -38,6 +75,9 @@ class Colleague {
   /// The signed-in employee.
   final bool isSelf;
 
+  /// How senior they are, 0 for the top ([designationRank]).
+  int get rank => designationRank(designation);
+
   /// "MU" for "Md. Usuf Ali": the first letters of the first two words.
   String get initials {
     final words = name.split(RegExp(r'[\s.]+')).where((w) => w.isNotEmpty && RegExp(r'[A-Za-z]').hasMatch(w[0])).toList();
@@ -59,7 +99,8 @@ class Colleague {
 }
 
 /// The Contact Book: every active employee with their role and how to reach them, as the
-/// ERP's Connect › Employee Directory lists them (name order; mobile, else official contact).
+/// ERP's Connect › Employee Directory finds them (mobile, else official contact), listed by
+/// position: the most senior first, then by name.
 class DirectoryApi {
   DirectoryApi(this.db, {required this.userId});
   final Database db;
@@ -88,7 +129,10 @@ class DirectoryApi {
             supervisor: r['supervisor'] as String?,
             isSelf: r['self'] == true,
           ),
-      ];
+      ]..sort((a, b) {
+          final byRank = a.rank.compareTo(b.rank);
+          return byRank != 0 ? byRank : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
     } on DbException catch (e) {
       throw DirectoryException(e.message);
     }

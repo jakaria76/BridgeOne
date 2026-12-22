@@ -7,10 +7,12 @@ import '../auth/auth_service.dart';
 import '../core/money.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
+import '../profile/profile_photo.dart' show ProfilePhotos;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'order_api.dart';
 import 'order_form_screen.dart';
+import 'quotation_form_screen.dart' show SalesPrimaryButton;
 import 'quotation_screen.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -61,7 +63,7 @@ class OrderListScreen extends StatefulWidget {
 typedef _Filter = ({String? officeId, DateTime? from, DateTime? to, String? status});
 
 class _OrderListScreenState extends State<OrderListScreen> {
-  late final _api = SalesOrderApi(widget.auth.db, userId: widget.auth.user!.id);
+  late final _api = SalesOrderApi(widget.auth.db, userId: widget.auth.user!.id, store: ProfilePhotos.store);
   final _search = TextEditingController();
   Timer? _debounce;
   SalesScope? _scope;
@@ -155,7 +157,7 @@ class _OrderListScreenState extends State<OrderListScreen> {
                       onChanged: _searchChanged,
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'Search orders...',
+                        hintText: 'Search sales orders...',
                         prefixIcon: const Icon(Icons.search_rounded),
                         suffixIcon: ValueListenableBuilder(
                           valueListenable: _search,
@@ -212,7 +214,12 @@ class _OrderListScreenState extends State<OrderListScreen> {
                               ),
                             if (rows != null)
                               for (final r in rows) ...[
-                                _OrderCard(row: r, onTap: () => OrderDetailScreen.open(context, api: _api, scope: _scope!, id: r.id, number: r.number)),
+                                _OrderCard(
+                                  row: r,
+                                  onTap: () async {
+                                    if (await OrderDetailScreen.open(context, api: _api, scope: _scope!, id: r.id, number: r.number) && mounted) await _load();
+                                  },
+                                ),
                                 const SizedBox(height: 10),
                               ],
                             if (all != null && all.length >= SalesOrderApi.listLimit)
@@ -383,8 +390,9 @@ class OrderDetailScreen extends StatefulWidget {
   final SalesScope scope;
   final String id, number;
 
-  static Future<void> open(BuildContext context, {required SalesOrderApi api, required SalesScope scope, required String id, required String number}) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrderDetailScreen(api: api, scope: scope, id: id, number: number)));
+  /// True when the order was edited there.
+  static Future<bool> open(BuildContext context, {required SalesOrderApi api, required SalesScope scope, required String id, required String number}) async =>
+      await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => OrderDetailScreen(api: api, scope: scope, id: id, number: number))) ?? false;
 
   @override
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
@@ -393,7 +401,17 @@ class OrderDetailScreen extends StatefulWidget {
 class _OrderDetailScreenState extends State<OrderDetailScreen> {
   OrderDetail? _data;
   String? _error;
-  var _loaded = false;
+  var _loaded = false, _edited = false;
+
+  bool get _canEdit => _data != null && SalesOrderApi.editableStatuses.contains(_data!.status) && widget.scope.may('edit');
+
+  Future<void> _editOrder() async {
+    final saved = await OrderFormScreen.open(context, api: widget.api, scope: widget.scope, editId: widget.id);
+    if (saved == null || !mounted) return;
+    _edited = true;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sales order ${saved.number} saved. Multilayer Approval starts over.')));
+    await _load();
+  }
 
   @override
   void initState() {
@@ -420,7 +438,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final d = _data;
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_edited);
+      },
+      child: Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
         child: SoftBackground(
@@ -443,9 +466,16 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         ),
                       ),
               ),
+              if (_canEdit)
+                Container(
+                  padding: EdgeInsets.fromLTRB(16, 10, 16, 10 + MediaQuery.paddingOf(context).bottom),
+                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.85), border: const Border(top: BorderSide(color: Colors.white))),
+                  child: SalesPrimaryButton(key: const Key('order-edit'), label: 'Edit order', icon: Icons.edit_rounded, onPressed: _editOrder),
+                ),
             ]),
           ),
         ),
+      ),
       ),
     );
   }

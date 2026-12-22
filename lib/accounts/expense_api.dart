@@ -1,6 +1,7 @@
 import '../approvals/approval_engine.dart';
 import '../core/database.dart';
 import '../rtm/order_api.dart' show officeSerialCode;
+import '../sales/sales_access.dart' show SalesAccess;
 import '../sales/sales_pricing.dart' show salesDay;
 
 class ExpenseException implements Exception {
@@ -69,6 +70,16 @@ class ExpenseApi {
     }
   }
 
+  /// The ERP's page for it, as Permission Groups key it.
+  static const page = '/accounts/expenses';
+
+  Future<bool> may(String action) => _guard(() => SalesAccess(db, userId: userId, query: _q).may(page, action));
+
+  Future<void> _need(String action) async {
+    if (await may(action)) return;
+    throw ExpenseException(action == 'view' ? 'You do not have access to Expense & Advance. Ask your administrator for it.' : 'You do not have the Create permission on Expense & Advance. Ask your administrator for it.');
+  }
+
   Future<ExpenseSelf> self() => _guard(() async {
     final r = (await _q(
       '''SELECT e.id::text AS id, e.name, e."employeeCode" AS code, e.department, e."officeId"::text AS "officeId", o.name AS office, o."businessUnitId"::text AS unit
@@ -82,6 +93,7 @@ class ExpenseApi {
 
   /// The employee's expenses or advances, newest first, with the approval stage they wait at.
   Future<List<ExpenseRow>> list(ExpenseSelf me, {required String kind}) => _guard(() async {
+    await _need('view');
     final rows = await _q(
       '''SELECT id::text AS id, "expenseNumber" AS number, "recordKind" AS kind, "expenseType" AS type, "accountName" AS account, amount::float8 AS amount,
                 "settledAmount"::float8 AS settled, date, status, description
@@ -155,6 +167,7 @@ class ExpenseApi {
 
   /// Saves an expense ([category] Employee or Project) with its lines. Returns its number and status.
   Future<({String id, String number, String status})> createExpense(ExpenseSelf me, {required String category, required DateTime date, String description = '', String project = '', required List<ExpenseLineInput> lines}) => _guard(() async {
+    await _need('create');
     if (lines.isEmpty) throw ExpenseException('Add at least one expense.');
     for (final (i, l) in lines.indexed) {
       if (l.accountId.isEmpty) throw ExpenseException('Line ${i + 1}: select the account (GL).');
@@ -212,6 +225,7 @@ class ExpenseApi {
 
   /// Saves an advance request. Returns its number and status.
   Future<({String id, String number, String status})> createAdvance(ExpenseSelf me, {required double amount, required DateTime date, String remarks = ''}) => _guard(() async {
+    await _need('create');
     if (!(amount > 0)) throw ExpenseException('Amount must be greater than zero.');
     if (remarks.trim().length > 500) throw ExpenseException('Remarks must be 500 characters or fewer.');
     final value = (amount * 100).round() / 100;

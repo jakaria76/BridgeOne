@@ -1,4 +1,6 @@
 import '../core/database.dart';
+import '../sales/sales_access.dart';
+import 'workspace_access.dart';
 import 'approvals.dart';
 
 /// A leave request that was refused, with the message to show.
@@ -80,10 +82,27 @@ class LeaveApplication {
   bool get canCancel => status == 'Pending';
 }
 
+/// An employee HR may apply for.
+class LeaveEmployee {
+  const LeaveEmployee({required this.id, required this.code, required this.name});
+  final String id, code, name;
+
+  String get label => code.isEmpty ? name : '$code - $name';
+}
+
+/// The leave types an employee may take and their balances this year.
+typedef LeaveChoices = ({List<LeaveType> types, List<LeaveBalance> balances});
+
 /// The year's balances and every application.
 class LeaveOverview {
-  const LeaveOverview({required this.linked, required this.year, required this.types, required this.balances, required this.applications, required this.canApply});
+  const LeaveOverview({required this.linked, required this.year, required this.types, required this.balances, required this.applications, required this.canApply, this.manages = false, this.self});
   final bool linked;
+
+  /// HR who apply for anyone (Approve on Leave & Movement or on Pending Approval).
+  final bool manages;
+
+  /// The employee linked to the login; null when none is.
+  final LeaveEmployee? self;
   final int year;
   final List<LeaveType> types;
   final List<LeaveBalance> balances;
@@ -165,7 +184,8 @@ class LeaveApi {
     final q = db.query;
     final year = _today(now).year;
     final self = await _self(q);
-    if (self == null) return LeaveOverview(linked: false, year: year, types: const [], balances: const [], applications: const [], canApply: false);
+    final manages = await this.manages();
+    if (self == null) return LeaveOverview(linked: false, year: year, types: const [], balances: const [], applications: const [], canApply: false, manages: manages);
     final types = await _typesFor(q, self, _balanceDate(year));
     final balances = await _balances(q, self['id'] as String, types, year);
     final rows = await q(
@@ -197,15 +217,59 @@ class LeaveApi {
           stage: r['status'] == 'Pending' ? (stageOf[r['id']] ?? 'Waiting for approval') : r['status'] as String,
         ),
     ];
-    return LeaveOverview(linked: true, year: year, types: types, balances: balances, applications: applications, canApply: _canApply(self));
+    return LeaveOverview(
+      linked: true,
+      year: year,
+      types: types,
+      balances: balances,
+      applications: applications,
+      canApply: _canApply(self),
+      manages: manages,
+      self: LeaveEmployee(id: self['id'] as String, code: (self['employeeCode'] as String?) ?? '', name: self['name'] as String),
+    );
+  });
+
+  /// Whether this login handles everyone's applications (leave-movement.service.ts `managesLeave`):
+  /// Approve on Leave & Movement or on Pending Approval; the master account always does.
+  Future<bool> manages() async {
+    final access = SalesAccess(db, userId: userId);
+    final actions = await access.actionsOn(manageLeavePages);
+    if (actions.values.any((a) => a.contains('approve'))) return true;
+    return access.may(manageLeavePages.first, 'approve');
+  }
+
+  /// Active employees HR may apply for, by code or name, as the ERP's Employee field finds them
+  /// (at most 20): those of the business units the login may open.
+  Future<List<LeaveEmployee>> employees(String search) => _guard(() async {
+    if (!await manages()) return const [];
+    final units = await _units();
+    final text = search.trim();
+    final rows = await db.query(
+      '''
+          SELECT e.id, e."employeeCode", e.name FROM employees e JOIN offices o ON o.id = e."officeId"
+           WHERE e."isActive" = true ${units == null ? '' : 'AND o."businessUnitId"::text = ANY(@units::text[])'}
+             ${text.isEmpty ? '' : 'AND (e."employeeCode" ILIKE @search OR e.name ILIKE @search)'}
+           ORDER BY e."employeeCode" LIMIT 20''',
+      {'units': ?units, if (text.isNotEmpty) 'search': '%${_like(text.length > 100 ? text.substring(0, 100) : text)}%'},
+    );
+    return [for (final r in rows) LeaveEmployee(id: r['id'] as String, code: (r['employeeCode'] as String?) ?? '', name: r['name'] as String)];
+  });
+
+  /// The leave types [employeeId] may take this year and the balances, for the Leave Type list.
+  Future<LeaveChoices> choicesFor(String employeeId) => _guard(() async {
+    final q = db.query;
+    final (subject, _) = await _subject(q, employeeId);
+    final year = _today(now).year;
+    final types = await _typesFor(q, subject, _balanceDate(year));
+    return (types: types, balances: await _balances(q, subject['id'] as String, types, year));
   });
 
   /// What [leaveType] from [from] to [to] would charge, and anything that stops it.
-  Future<LeavePreview> preview(String leaveType, DateTime from, DateTime to) => _guard(() async {
+  Future<LeavePreview> preview(String leaveType, DateTime from, DateTime to, {String? employeeId}) => _guard(() async {
     final q = db.query;
-    final self = await _requireSelf(q);
+    final (self, forSelf) = await _subject(q, employeeId);
     _checkRange(from, to);
-    final rule = await _rule(q, self, leaveType, from);
+    final rule = await _rule(q, self, leaveType, from, forSelf: forSelf);
     final charge = await _chargeable(q, self, rule.name, from, to);
     final balance = (await _balances(q, self['id'] as String, [rule], from.year)).first;
     final overlap = await _overlap(q, self['id'] as String, from, to);
@@ -213,9 +277,10 @@ class LeaveApi {
       if (from.year != to.year) 'A leave cannot cross into the next year. Apply separately for each year.',
       if (charge.days == 0) 'Every selected day is a weekly off or holiday.',
       if (balance.remaining != null && charge.days > balance.remaining!) 'Only ${balance.remaining! < 0 ? 0 : balance.remaining} day(s) of ${rule.name} remain; this needs ${charge.days}.',
-      if (overlap != null) 'Overlaps your $overlap.',
-      ...?_noticeProblem(rule, from),
-      ...?_joiningProblem(self, from),
+      if (overlap != null) 'Overlaps ${forSelf ? 'your ' : ''}$overlap.',
+      // HR entering leave for someone else may record it after the fact.
+      if (forSelf) ...?_noticeProblem(rule, from),
+      ...?_joiningProblem(self, from, forSelf: forSelf),
       ...?_attachmentProblem(rule, charge.days),
     ];
     return LeavePreview(days: charge.days, calendarDays: charge.calendarDays, excluded: charge.excluded, remaining: balance.remaining, problems: problems);
@@ -225,34 +290,45 @@ class LeaveApi {
 
   /// Applies for leave; returns the reference. The ERP's rules apply, checked again under
   /// the same per-employee lock the ERP takes, so two quick submissions cannot both pass.
-  Future<String> apply({required String leaveType, required DateTime from, required DateTime to, required String location, required String reason}) => _guard(() async {
+  /// HR may name another employee in [employeeId]; everyone else applies for themselves.
+  Future<String> apply({required String leaveType, required DateTime from, required DateTime to, required String location, required String reason, String? employeeId}) => _guard(() async {
+    // HR apply for others from Leave & Movement; for oneself My Workspace › Leave is needed.
+    Future<void> refuse() async {
+      final refusal = await workspaceRefusal(db, userId, leavePages, 'leave');
+      if (refusal != null) throw LeaveException(refusal);
+    }
+
+    if (employeeId == null) await refuse();
     final q = db.query;
-    final self = await _requireSelf(q);
-    if (!_canApply(self)) throw LeaveException('Your employment record is inactive, so new requests cannot be submitted. Contact HR.');
+    final (self, forSelf) = await _subject(q, employeeId);
+    if (forSelf && employeeId != null) await refuse();
+    if (!_canApply(self)) {
+      throw LeaveException(forSelf ? 'Your employment record is inactive, so new requests cannot be submitted. Contact HR.' : '${self['name']} is inactive or has left, so leave cannot be applied for.');
+    }
     reason = reason.trim();
     location = location.trim();
     if (reason.isEmpty) throw LeaveException('Enter a reason.');
     if (reason.length > 500) throw LeaveException('Keep the reason to 500 characters.');
     if (location.length > 150) throw LeaveException('Keep the location to 150 characters.');
     _checkRange(from, to);
-    final joining = _joiningProblem(self, from);
+    final joining = _joiningProblem(self, from, forSelf: forSelf);
     if (joining != null) throw LeaveException(joining.first);
     if (from.year != to.year) throw LeaveException('A leave cannot cross into the next year. Apply separately for each year.');
-    final rule = await _rule(q, self, leaveType, from);
+    final rule = await _rule(q, self, leaveType, from, forSelf: forSelf);
     final charge = await _chargeable(q, self, rule.name, from, to);
     if (charge.days == 0) throw LeaveException('Every selected day is a weekly off or holiday, so there is nothing to apply for.');
-    final notice = _noticeProblem(rule, from);
+    final notice = forSelf ? _noticeProblem(rule, from) : null;
     if (notice != null) throw LeaveException(notice.first);
     final attachment = _attachmentProblem(rule, charge.days);
     if (attachment != null) throw LeaveException(attachment.first);
 
-    final employeeId = self['id'] as String;
+    final applyFor = self['id'] as String;
     final id = await db.inTransaction((t) async {
-      await t('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@key))', {'key': 'leave:$employeeId'});
-      final overlap = await _overlap(t, employeeId, from, to);
+      await t('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@key))', {'key': 'leave:$applyFor'});
+      final overlap = await _overlap(t, applyFor, from, to);
       if (overlap != null) throw LeaveException('These dates overlap $overlap.');
       if (rule.quota != null) {
-        final remaining = (await _balances(t, employeeId, [rule], from.year)).first.remaining ?? rule.quota!;
+        final remaining = (await _balances(t, applyFor, [rule], from.year)).first.remaining ?? rule.quota!;
         if (charge.days > remaining) throw LeaveException('Only ${remaining < 0 ? 0 : remaining} day(s) of ${rule.name} remain this year; this application needs ${charge.days}.');
       }
       final row = await t(
@@ -260,16 +336,20 @@ class LeaveApi {
             INSERT INTO leave_applications (id, "employeeId", "leaveType", "fromDate", "toDate", days, location, reason, "createdById", "updatedAt")
             VALUES (gen_random_uuid(), @employee, @type, @from, @to, @days, @location, @reason, @user, now())
             RETURNING id, "createdAt"''',
-        {'employee': employeeId, 'type': rule.name, 'from': from, 'to': to, 'days': charge.days, 'location': location.isEmpty ? null : location, 'reason': reason, 'user': userId},
+        {'employee': applyFor, 'type': rule.name, 'from': from, 'to': to, 'days': charge.days, 'location': location.isEmpty ? null : location, 'reason': reason, 'user': userId},
       );
       return row.first;
     });
 
     final range = '${isoDay(from)} to ${isoDay(to)}';
-    await notifyUsers(q, [userId], kind: 'leave', title: '${rule.name} application submitted', body: '${charge.days} day(s), $range. It is waiting for approval.', link: '/employee/leave/history');
+    // The employee hears of it (notifyEmployees), whoever applied.
+    final applicant = self['userId'] as String?;
+    if (applicant != null) {
+      await notifyUsers(q, [applicant], kind: 'leave', title: '${rule.name} application submitted', body: '${charge.days} day(s), $range. It is waiting for approval.', link: '/employee/leave/history');
+    }
     await notifyUsers(
       q,
-      await firstApprovers(q, leaveApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: userId, withSuper: false),
+      await firstApprovers(q, leaveApprovalFeature, businessUnitId: self['businessUnitId'], applicantUserId: applicant ?? userId, withSuper: false),
       kind: 'leave',
       title: 'Leave application to approve: ${rule.name}',
       body: '${self['name']} (${self['employeeCode']}): ${rule.name}, ${charge.days} day(s), $range.',
@@ -299,13 +379,49 @@ class LeaveApi {
 
   // ── Rules ──
 
+  static const _employeeColumns = 'e.id, e."employeeCode", e.name, e."officeId", e.gender, e."joiningDate", e."terminationDate", e."isActive", e."userId", o."businessUnitId"';
+
   Future<Map<String, dynamic>?> _self(Query q) async => (await q(
     '''
-        SELECT e.id, e."employeeCode", e.name, e."officeId", e.gender, e."joiningDate", e."terminationDate", e."isActive", o."businessUnitId"
+        SELECT $_employeeColumns
           FROM employees e JOIN offices o ON o.id = e."officeId"
          WHERE e."userId" = @user ORDER BY e."isActive" DESC LIMIT 1''',
     {'user': userId},
   )).firstOrNull;
+
+  /// The business units whose employees this login may apply for; null = every one.
+  Future<List<String>?> _units() async {
+    final user = (await db.query('SELECT "isMaster" FROM users WHERE id = @id', {'id': userId})).firstOrNull;
+    if (user?['isMaster'] == true) return null;
+    return [for (final u in await SalesAccess(db, userId: userId).units()) u.id];
+  }
+
+  /// Who an application is for, and whether that is the login's own employee
+  /// (leave-movement.service.ts `resolveEmployee`): only HR may name another one.
+  Future<(Map<String, dynamic>, bool)> _subject(Query q, String? employeeId) async {
+    final self = await _self(q);
+    if (employeeId == null || employeeId == self?['id']) {
+      if (self == null) throw LeaveException(await manages() ? 'Select an employee.' : 'Your login is not linked to an employee record yet. Ask HR to link it in Employee › ERP Access.');
+      return (self, true);
+    }
+    if (!await manages()) throw LeaveException('You can only apply for yourself.');
+    final row = await employeeRow(q, employeeId);
+    if (row == null) throw LeaveException('This employee was not found.');
+    return (row, false);
+  }
+
+  /// Employee [employeeId] of a business unit this login may open, with what applications need
+  /// (office, gender, dates, login and business unit); null when there is none.
+  Future<Map<String, dynamic>?> employeeRow(Query q, String employeeId) async {
+    final units = await _units();
+    return (await q(
+      '''
+          SELECT $_employeeColumns
+            FROM employees e JOIN offices o ON o.id = e."officeId"
+           WHERE e.id::text = @id ${units == null ? '' : 'AND o."businessUnitId"::text = ANY(@units::text[])'}''',
+      {'id': employeeId, 'units': ?units},
+    )).firstOrNull;
+  }
 
   Future<Map<String, dynamic>> _requireSelf(Query q) async {
     final self = await _self(q);
@@ -331,9 +447,9 @@ class LeaveApi {
     return from.isBefore(earliest) ? ['${rule.name} must be applied for at least $notice day(s) in advance (from ${isoDay(earliest)}).'] : null;
   }
 
-  List<String>? _joiningProblem(Map<String, dynamic> self, DateTime from) {
+  List<String>? _joiningProblem(Map<String, dynamic> self, DateTime from, {bool forSelf = true}) {
     final joining = self['joiningDate'] as DateTime?;
-    return joining != null && from.isBefore(joining) ? ['You joined on ${isoDay(joining)}; leave cannot start before that.'] : null;
+    return joining != null && from.isBefore(joining) ? ['${forSelf ? 'You' : self['name']} joined on ${isoDay(joining)}; leave cannot start before that.'] : null;
   }
 
   /// Supporting documents go to the ERP's file storage, which the app cannot reach.
@@ -406,9 +522,9 @@ class LeaveApi {
     return types;
   }
 
-  Future<LeaveType> _rule(Query q, Map<String, dynamic> self, String leaveType, DateTime from) async {
+  Future<LeaveType> _rule(Query q, Map<String, dynamic> self, String leaveType, DateTime from, {bool forSelf = true}) async {
     final rule = (await _typesFor(q, self, from)).where((t) => t.name.toLowerCase() == leaveType.trim().toLowerCase()).firstOrNull;
-    if (rule == null) throw LeaveException('$leaveType is not available to you. Choose another leave type.');
+    if (rule == null) throw LeaveException('$leaveType is not available to ${forSelf ? 'you' : 'this employee'}. Choose another leave type.');
     return rule;
   }
 
@@ -536,3 +652,6 @@ class LeaveApi {
     return out;
   }
 }
+
+/// [text] for an ILIKE pattern: its own % and _ match only themselves.
+String _like(String text) => text.replaceAllMapped(RegExp(r'[\\%_]'), (m) => '\\${m[0]}');

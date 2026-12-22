@@ -37,6 +37,9 @@ class Database {
   static const _connectTimeout = Duration(seconds: 20);
   static const _queryTimeout = Duration(seconds: 30);
 
+  /// The database link, for a background isolate that opens its own connection.
+  String get url => _url;
+
   /// Whether the app was built with a database link.
   bool get configured => _url.isNotEmpty;
 

@@ -47,6 +47,33 @@ final _rows = [
 ];
 
 void main() {
+  test('the list goes by position, the most senior first, then by name', () async {
+    // The designations HR uses today, in no order.
+    const titles = [
+      'Helpar', 'Officer', 'Operator', 'Manager', 'MTO', 'Jr. Developer-(officer)', 'Assistant Manager', 'Office Assistant', 'Asst. Manager', 'Managing Director', //
+      'Deputy Manager', 'Cleaner', 'Account Officer', 'Chief Executive Officer (CEO)', 'Driver', 'Chairman', 'Sr. Executive', 'Senior Executive', 'NSM', 'Executive',
+      'security Incharge', 'SR', 'DSM', 'TSM',
+    ];
+    final rows = [
+      for (final (i, t) in titles.indexed) {'id': '$i', 'name': 'Person $i', 'employeeCode': '$i', 'designation': t, 'department': null, 'office': null, 'phone': null, 'email': null, 'supervisor': null, 'self': false},
+      {'id': 'x', 'name': 'No Title', 'employeeCode': 'x', 'designation': null, 'department': null, 'office': null, 'phone': null, 'email': null, 'supervisor': null, 'self': false},
+    ];
+    final list = await DirectoryApi(FakeDb((sql, _) => rows), userId: 'u1').load();
+    final order = [for (final c in list) c.designation ?? '—'];
+    expect(order.take(4), ['Chairman', 'Managing Director', 'Chief Executive Officer (CEO)', 'NSM']);
+    int at(String t) => order.indexOf(t);
+    expect(at('Manager') < at('Deputy Manager') && at('Deputy Manager') < at('Assistant Manager'), isTrue);
+    expect(designationRank('Asst. Manager'), designationRank('Assistant Manager'));
+    expect(designationRank('Sr. Executive'), designationRank('Senior Executive'));
+    expect(at('Assistant Manager') < at('Senior Executive') && at('Senior Executive') < at('Executive'), isTrue);
+    expect(at('DSM') < at('TSM') && at('TSM') < at('SR'), isTrue);
+    expect(at('Officer') < at('Operator') && at('Operator') < at('Driver') && at('Driver') < at('Helpar'), isTrue);
+    expect(order.last, '—', reason: 'no designation comes last');
+    // The same position goes by name.
+    final managers = [for (final c in list) if (c.designation == 'Assistant Manager' || c.designation == 'Asst. Manager') c.name];
+    expect(managers, [...managers]..sort());
+  });
+
   test('initials and search', () {
     const c = Colleague(id: 'a', name: 'Md. Usuf Ali', code: '10000', designation: 'CEO', department: 'Administration', phone: '01325-088120');
     expect(c.initials, 'MU');

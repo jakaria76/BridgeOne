@@ -146,7 +146,7 @@ class ItemApi {
   });
 
   String _newName(SalesScope scope, String name) {
-    if (!scope.may('create') && !scope.may('edit')) throw SalesException('You do not have permission to add this. Ask your administrator for it.');
+    if (!scope.may('create')) throw SalesException('You do not have permission to add this. Ask your administrator for it.');
     final clean = name.trim();
     if (clean.isEmpty) throw SalesException('Name is required.');
     if (clean.length > 100) throw SalesException('Names must be 100 characters or fewer.');

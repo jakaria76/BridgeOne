@@ -267,7 +267,14 @@ class _ReturnFormScreenState extends State<ReturnFormScreen> {
   }
 
   Future<void> _manageReasons() async {
-    final added = await showDialog<bool>(context: context, builder: (_) => _ReasonsDialog(api: _api, scope: widget.scope, reasons: _masters!.reasons));
+    bool mayAdd;
+    try {
+      mayAdd = await _api.mayAddReason();
+    } on SalesException {
+      mayAdd = false;
+    }
+    if (!mounted) return;
+    final added = await showDialog<bool>(context: context, builder: (_) => _ReasonsDialog(api: _api, scope: widget.scope, reasons: _masters!.reasons, mayAdd: mayAdd));
     if (added != true || !mounted) return;
     try {
       final reasons = await _api.reasons(widget.scope);
@@ -867,9 +874,10 @@ class _ReturnFormScreenState extends State<ReturnFormScreen> {
   }
 }
 
-/// "Manage Return Reasons": the unit's reasons, and a field to add one. Pops true when one was added.
+/// "Manage Return Reasons": the unit's reasons, and a field to add one for who may. Pops true when one was added.
 class _ReasonsDialog extends StatefulWidget {
-  const _ReasonsDialog({required this.api, required this.scope, required this.reasons});
+  const _ReasonsDialog({required this.api, required this.scope, required this.reasons, required this.mayAdd});
+  final bool mayAdd;
   final SalesReturnApi api;
   final SalesScope scope;
   final List<String> reasons;
@@ -932,7 +940,7 @@ class _ReasonsDialogState extends State<_ReasonsDialog> {
                 IconButton(tooltip: 'Close', onPressed: () => Navigator.of(context).pop(_added), icon: const Icon(Icons.close_rounded, color: AppColors.accent, size: 28)),
               ]),
             ),
-            Padding(
+            if (widget.mayAdd) Padding(
               padding: const EdgeInsets.fromLTRB(22, 4, 22, 8),
               child: Row(children: [
                 Expanded(

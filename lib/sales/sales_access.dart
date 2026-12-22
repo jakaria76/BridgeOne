@@ -188,7 +188,8 @@ class SalesAccess {
 
   static Set<String> _actionsOf(String? key, List<Map<String, dynamic>> groups, List<Map<String, dynamic>> overrides) {
     const all = {'create', 'edit', 'view', 'delete', 'approve', 'export', 'import', 'assign', 'manage'};
-    final allowed = <String>{};
+    // The ERP gives its My Workspace pages to every login; a Deny takes one away.
+    final allowed = <String>{if (key?.startsWith('employee.') ?? false) ...const ['view', 'create', 'edit', 'delete']};
     for (final g in groups) {
       if (g['fullAccess'] == true) {
         allowed.addAll(all);

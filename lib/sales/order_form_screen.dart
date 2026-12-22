@@ -7,8 +7,12 @@ import 'package:flutter/services.dart';
 import '../core/money.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
+import '../customers/add_customer_dialog.dart';
+import '../customers/customer_api.dart' show CustomerApi;
 import '../widgets/animated_logo.dart';
+import '../inventory/store_issue_form_screen.dart' show IssueFilePicker, pickIssueFile;
 import 'order_api.dart';
+import 'order_dialogs.dart';
 import 'order_screen.dart';
 import 'quotation_api.dart' show QuotationItem;
 import 'quotation_form_screen.dart';
@@ -23,16 +27,25 @@ class _Line {
   OrderLineInput get input => OrderLineInput(itemId: item.id, qty: qty, unitPrice: rate, discountPercent: discountPercent, vatPercent: vatPercent, aitPercent: aitPercent);
 }
 
-/// Sales › Create Sales Order in three steps: the customer (with shipping, terms and
+/// Sales › Create Sales Order (or Edit Sales Order for a pending one) in three steps: the customer (with shipping, terms and
 /// options), the items at their Sales Config rates, then a review with extra discount,
 /// charges and payment method before Place order. Returns the placed order.
 class OrderFormScreen extends StatefulWidget {
-  const OrderFormScreen({super.key, required this.api, required this.scope});
+  const OrderFormScreen({super.key, required this.api, required this.scope, this.editId, this.customers, this.pickFile = pickIssueFile});
+
+  /// Picks an attachment (camera or a file of the phone).
+  final IssueFilePicker pickFile;
   final SalesOrderApi api;
   final SalesScope scope;
 
-  static Future<({String id, String number})?> open(BuildContext context, {required SalesOrderApi api, required SalesScope scope}) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrderFormScreen(api: api, scope: scope)));
+  /// The pending order to edit; null for a new one.
+  final String? editId;
+
+  /// Saves a customer added from the form (the same login's, unless a test gives its own).
+  final CustomerApi? customers;
+
+  static Future<({String id, String number})?> open(BuildContext context, {required SalesOrderApi api, required SalesScope scope, String? editId}) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => OrderFormScreen(api: api, scope: scope, editId: editId)));
 
   @override
   State<OrderFormScreen> createState() => _OrderFormScreenState();
@@ -43,6 +56,12 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   var _step = 0;
   OrderMasters? _masters;
   String? _error;
+  OrderForEdit? _edit;
+  bool get _editing => widget.editId != null;
+
+  /// Set when this login may create customers: the add-customer icon shows.
+  late final _customers = widget.customers ?? CustomerApi(_api.db, userId: _api.userId);
+  SalesScope? _customerScope;
 
   String? _territoryId;
   late String? _officeId = (widget.scope.offices.where((o) => o.name.trim() == 'HO-Sales and Marketing').firstOrNull ?? widget.scope.offices.firstOrNull)?.id;
@@ -59,6 +78,11 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   String? _shipToId;
   final _shipping = TextEditingController();
   final _contact = TextEditingController();
+  final _contactPhone = TextEditingController();
+  DateTime? _poDate;
+  final _poAmount = TextEditingController();
+  final _files = <OrderFile>[];
+  final _removedFiles = <String>{};
   final _referredBy = TextEditingController();
   // Terms
   final _termDays = TextEditingController(text: '0');
@@ -77,18 +101,28 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   PreparedOrder? _preview;
   String? _previewError;
   final _discount = TextEditingController();
-  var _discountPercent = false;
+  final _discountPct = TextEditingController();
   final _delivery = TextEditingController();
   final _unloading = TextEditingController();
   var _paymentMethod = 'CASH';
   var _busy = false;
 
-  List<TextEditingController> get _controllers => [_shipping, _contact, _referredBy, _termDays, _terms, _po, _invoice, _project, _remarks, _discount, _delivery, _unloading];
+  List<TextEditingController> get _controllers => [_shipping, _contact, _contactPhone, _poAmount, _referredBy, _termDays, _terms, _po, _invoice, _project, _remarks, _discount, _discountPct, _delivery, _unloading];
 
   @override
   void initState() {
     super.initState();
     _loadMasters();
+    _loadCustomerAccess();
+  }
+
+  Future<void> _loadCustomerAccess() async {
+    try {
+      final scope = await _customers.scope();
+      if (mounted && scope.may('create') && scope.unit.id == widget.scope.unit.id) setState(() => _customerScope = scope);
+    } on SalesException {
+      // No Customer Profile access: the form works without adding customers.
+    }
   }
 
   @override
@@ -103,15 +137,64 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     setState(() => _error = null);
     try {
       final m = await _api.masters(widget.scope);
+      final edit = _editing ? await _api.forEdit(widget.scope, widget.editId!) : null;
+      if (_editing && edit == null) throw SalesException('This sales order was not found, or you may not see it.');
+      if (edit != null && !SalesOrderApi.editableStatuses.contains(edit.status)) throw SalesException('${edit.number} is no longer pending: only pending orders can be edited.');
       if (!mounted) return;
       setState(() {
         _masters = m;
-        _priceListId ??= m.dealerPriceId;
-        if (_terms.text.isEmpty) _terms.text = m.terms;
+        if (edit != null) {
+          _fill(edit, m);
+        } else {
+          _priceListId ??= m.dealerPriceId;
+          if (_terms.text.isEmpty) _terms.text = m.terms;
+        }
       });
+      if (edit != null) _loadCredit(edit.customer.id);
     } on SalesException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
+  }
+
+  /// The pending order's values in the form (the ERP's fromOrder).
+  void _fill(OrderForEdit e, OrderMasters m) {
+    final d = e.input;
+    _edit = e;
+    _customer = e.customer;
+    _territoryId = m.territories.where((t) => t.name == e.customer.territory).firstOrNull?.id;
+    _officeId = d.officeId;
+    _deliveryDate = d.expectedDeliveryDate;
+    _includesVat = d.priceIncludesVat;
+    _fromQuotation = d.quotationId != null;
+    _quotation = d.quotationId == null ? null : (id: d.quotationId!, number: e.quotationNumber ?? '');
+    _priceListId = d.priceListId;
+    _shipToId = d.shipToAddressId;
+    _shipping.text = d.shipToAddressId == null ? d.shippingAddress : (e.customer.addresses.where((a) => a.id == d.shipToAddressId).firstOrNull?.address ?? '');
+    final contact = SalesOrderApi.splitContact(d.contactPerson);
+    _contact.text = contact.person;
+    _contactPhone.text = contact.phone;
+    _poDate = d.refCustomerPoDate;
+    _poAmount.text = d.refCustomerPoAmount == null ? '' : quotationQty(d.refCustomerPoAmount!);
+    _referredBy.text = d.referredBy;
+    _termDays.text = '${d.paymentTermDays}';
+    _terms.text = d.terms;
+    _orderType = SalesOrderApi.orderTypes.contains(d.orderType) ? d.orderType : 'SALES';
+    _salesPersonId = d.salesPersonId;
+    _po.text = d.refCustomerPo;
+    _invoice.text = d.refInvoice;
+    _project.text = d.refProjectOutlet;
+    _remarks.text = d.remarks;
+    _discount.text = d.discountAmount > 0 ? quotationQty(d.discountAmount) : '';
+    _delivery.text = d.deliveryCharge > 0 ? quotationQty(d.deliveryCharge) : '';
+    _unloading.text = d.unloadingCharge > 0 ? quotationQty(d.unloadingCharge) : '';
+    _paymentMethod = d.paymentMethod;
+    final known = {for (final i in m.items) i.id: i};
+    _lines
+      ..clear()
+      ..addAll([
+        for (final (i, l) in d.lines.indexed)
+          _Line(item: known[l.itemId] ?? e.items[i], qty: l.qty, rate: l.unitPrice, discountPercent: l.discountPercent, vatPercent: l.vatPercent, aitPercent: l.aitPercent),
+      ]);
   }
 
   static double _n(TextEditingController c) => double.tryParse(c.text.trim()) ?? 0;
@@ -121,7 +204,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   OrderTotals get _running => orderTotals(_inputs, priceIncludesVat: _includesVat);
 
   /// The extra discount as an amount: typed, or as a percent of the items total.
-  double _extraDiscount(double itemsTotal) => _discountPercent ? round2(itemsTotal * _n(_discount) / 100) : _n(_discount);
+  double _extraDiscount(double itemsTotal) => _discountPct.text.trim().isNotEmpty ? round2(itemsTotal * _n(_discountPct) / 100) : _n(_discount);
 
   OrderInput _input({double discount = 0, double delivery = 0, double unloading = 0}) => OrderInput(
         officeId: _officeId ?? '',
@@ -132,11 +215,15 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
         shipToAddressId: _shipToId,
         orderType: _orderType,
         paymentMethod: _paymentMethod,
-        orderDate: _api.today,
+        orderDate: _edit?.input.orderDate ?? _api.today,
+        dueLimit: _edit?.input.dueLimit ?? 0,
+        isForeign: _edit?.input.isForeign ?? false,
         expectedDeliveryDate: _deliveryDate,
         priceIncludesVat: _includesVat,
         shippingAddress: _shipping.text,
-        contactPerson: _contact.text,
+        contactPerson: SalesOrderApi.contactOf(_contact.text, _contactPhone.text),
+        refCustomerPoDate: _poDate,
+        refCustomerPoAmount: _poAmount.text.trim().isEmpty ? null : double.tryParse(_poAmount.text.trim()),
         referredBy: _referredBy.text,
         refCustomerPo: _po.text,
         refInvoice: _invoice.text,
@@ -175,6 +262,9 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       if (_customer == null) return _toast('Select a customer.');
       if (_fromQuotation && _quotation == null) return _toast('Select the quotation, or untick Order From Quotation.');
       if (int.tryParse(_termDays.text.trim()) == null) return _toast('Payment term days must be a whole number.');
+      final phone = _contactPhone.text.trim();
+      if (phone.isNotEmpty && !RegExp(r'^\+?[0-9\-\s]{5,20}$').hasMatch(phone)) return _toast('Enter a valid shipping contact mobile number.');
+      if (_poAmount.text.trim().isNotEmpty && double.tryParse(_poAmount.text.trim()) == null) return _toast('Customer PO amount must be a number.');
       final head = SalesOrderApi.validate(_input().copyLines(const [OrderLineInput(itemId: '-', qty: 1, unitPrice: 1)]));
       if (head != null) return _toast(head);
       setState(() => _step = 1);
@@ -201,7 +291,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
 
   Future<void> _loadPreview() async {
     try {
-      final p = await _api.preview(widget.scope, _input());
+      final p = await _api.preview(widget.scope, _input(), orderId: widget.editId);
       if (mounted) setState(() => _preview = p);
     } on SalesException catch (e) {
       if (mounted) setState(() => _previewError = e.message);
@@ -216,7 +306,30 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     if (discount > base.itemsTotal) return _toast('Extra discount cannot be more than the items total.');
     setState(() => _busy = true);
     try {
-      final saved = await _api.create(widget.scope, _input(discount: discount, delivery: _n(_delivery), unloading: _n(_unloading)));
+      final input = _input(discount: discount, delivery: _n(_delivery), unloading: _n(_unloading));
+      final edit = _edit;
+      final ({String id, String number}) saved;
+      if (edit != null) {
+        await _api.update(widget.scope, edit.id, edit.version, input);
+        saved = (id: edit.id, number: edit.number);
+      } else {
+        saved = await _api.create(widget.scope, input);
+      }
+      try {
+        await _api.saveAttachments(widget.scope, saved.id, add: _files, remove: [..._removedFiles]);
+      } on SalesException catch (e) {
+        // The order is saved: only the files are not.
+        if (mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (d) => AlertDialog(
+              title: Text('${saved.number} is saved'),
+              content: Text('The attachments were not saved: ${e.message}'),
+              actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('OK'))],
+            ),
+          );
+        }
+      }
       if (mounted) Navigator.of(context).pop(saved);
     } on SalesException catch (e) {
       if (mounted) {
@@ -227,11 +340,11 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   }
 
   Future<bool> _confirmLeave() async {
-    if (_customer == null && _lines.isEmpty) return true;
+    if ((_customer == null && _lines.isEmpty) || _masters == null) return true;
     final leave = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('Discard this order?'),
+        title: Text(_editing ? 'Discard your changes?' : 'Discard this order?'),
         content: const Text('What you entered is not saved.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Keep editing')),
@@ -246,10 +359,33 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
 
   Future<void> _pickCustomer() async {
     final picked = await showDialog<OrderCustomer>(context: context, builder: (_) => OrderCustomerPicker(load: (search) => _api.customers(widget.scope, search: search, territoryId: _territoryId)));
-    if (picked == null || !mounted) return;
+    if (picked != null && mounted) await _select(picked);
+  }
+
+  Future<void> _addCustomer() async {
+    final office = _officeId, scope = _customerScope;
+    if (scope == null) return;
+    if (office == null) return _toast('Office is required.');
+    final saved = await AddCustomerDialog.open(context, api: _customers, scope: scope, officeId: office);
+    if (saved == null || !mounted) return;
+    try {
+      final customer = await _api.customer(widget.scope, saved.id);
+      if (!mounted) return;
+      if (customer == null) return _toast('Customer ${saved.code} is saved, but it is outside your sales area.');
+      _toast('Customer ${customer.name} added and selected.');
+      setState(() => _territoryId = null);
+      await _select(customer);
+    } on SalesException {
+      if (mounted) _toast('Customer ${saved.code} is saved. Pick it from Select Customer.');
+    }
+  }
+
+  /// Puts [picked] on the order with its sales force, ship-to, contact and credit terms.
+  Future<void> _select(OrderCustomer picked) async {
+    if (_edit != null && _quotation != null && picked.id != _customer?.id) return _toast('This order comes from quotation ${_quotation!.number}: its customer stays.');
     final address = picked.addresses.where((a) => a.isDefault).firstOrNull ?? picked.addresses.firstOrNull;
     setState(() {
-      if (_customer?.id != picked.id) {
+      if (_customer?.id != picked.id && _edit == null) {
         _quotation = null;
       }
       _customer = picked;
@@ -257,7 +393,8 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
       _salesPersonId = picked.salesPersonId;
       _shipToId = address?.id;
       _shipping.text = address?.address ?? picked.address ?? '';
-      _contact.text = [picked.billingContactNo, picked.phone, picked.contactPerson].firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => '')!;
+      _contact.text = picked.contactPerson ?? '';
+      _contactPhone.text = [picked.billingContactNo, picked.phone].firstWhere((v) => v != null && v.trim().isNotEmpty, orElse: () => '')!;
       _termDays.text = '${picked.creditDays}';
       _paymentMethod = picked.creditDays > 0 ? 'CREDIT' : 'CASH';
     });
@@ -334,104 +471,57 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
   }
 
   Future<void> _openSheet(String which) async {
-    final m = _masters;
-    if (m == null) return;
-    await showModalBottomSheet<void>(
+    final m = _masters, c = _customer;
+    if (m == null || c == null) return;
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (sheet) => StatefulBuilder(
-        builder: (sheet, setSheet) {
-          void set(VoidCallback fn) {
-            setState(fn);
-            setSheet(() {});
-          }
-
-          final c = _customer;
-          final fields = switch (which) {
-            'Shipping' => [
-                if (c != null && c.addresses.isNotEmpty) ...[
-                  DropdownButtonFormField<String?>(
-                    initialValue: _shipToId,
-                    isExpanded: true,
-                    decoration: salesFieldDecoration('Ship-to Address'),
-                    items: [
-                      const DropdownMenuItem<String?>(value: null, child: Text('Other (type below)')),
-                      for (final a in c.addresses) DropdownMenuItem<String?>(value: a.id, child: Text('${a.label}: ${a.address}', overflow: TextOverflow.ellipsis)),
-                    ],
-                    onChanged: (v) => set(() {
-                      _shipToId = v;
-                      final a = c.addresses.where((a) => a.id == v).firstOrNull;
-                      if (a != null) _shipping.text = a.address;
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                TextField(controller: _shipping, enabled: _shipToId == null, maxLength: 500, minLines: 1, maxLines: 3, decoration: salesFieldDecoration('Ship To').copyWith(counterText: '')),
-                const SizedBox(height: 12),
-                TextField(controller: _contact, maxLength: 150, decoration: salesFieldDecoration('Contact To').copyWith(counterText: '')),
-                const SizedBox(height: 12),
-                TextField(controller: _referredBy, maxLength: 150, decoration: salesFieldDecoration('Referred By').copyWith(counterText: '')),
-              ],
-            'Terms' => [
-                TextField(
-                  controller: _termDays,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
-                  decoration: salesFieldDecoration('Payment Term (days)'),
-                ),
-                const SizedBox(height: 12),
-                TextField(controller: _terms, maxLength: 4000, minLines: 4, maxLines: 10, decoration: salesFieldDecoration('Terms & Conditions').copyWith(alignLabelWithHint: true)),
-              ],
-            _ => [
-                DropdownButtonFormField<String>(
-                  initialValue: _orderType,
-                  isExpanded: true,
-                  decoration: salesFieldDecoration('Order Type', required: true),
-                  items: [for (final t in SalesOrderApi.orderTypes) DropdownMenuItem(value: t, child: Text(SalesOrderApi.orderTypeLabels[t]!))],
-                  onChanged: (v) => set(() => _orderType = v ?? 'SALES'),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String?>(
-                  initialValue: m.salesPersons.any((p) => p.id == _salesPersonId) ? _salesPersonId : null,
-                  isExpanded: true,
-                  decoration: salesFieldDecoration('Sales Force'),
-                  items: [
-                    const DropdownMenuItem<String?>(value: null, child: Text('None')),
-                    for (final p in m.salesPersons) DropdownMenuItem<String?>(value: p.id, child: Text(p.name, overflow: TextOverflow.ellipsis)),
-                  ],
-                  onChanged: (v) => set(() => _salesPersonId = v),
-                ),
-                const SizedBox(height: 12),
-                TextField(controller: _po, maxLength: 60, decoration: salesFieldDecoration('Ref Customer PO').copyWith(counterText: '')),
-                const SizedBox(height: 12),
-                TextField(controller: _invoice, maxLength: 60, decoration: salesFieldDecoration('Ref Invoice').copyWith(counterText: '')),
-                const SizedBox(height: 12),
-                TextField(controller: _project, maxLength: 150, decoration: salesFieldDecoration('Ref Project/Outlet').copyWith(counterText: '')),
-                const SizedBox(height: 12),
-                TextField(controller: _remarks, maxLength: 500, minLines: 2, maxLines: 4, decoration: salesFieldDecoration('Remarks').copyWith(counterText: '')),
-              ],
-          };
-          return Padding(
-            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(18, 10, 18, 18 + MediaQuery.paddingOf(sheet).bottom),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: AppColors.line, borderRadius: BorderRadius.circular(4)))),
-                const SizedBox(height: 14),
-                Text(which, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: AppColors.ink)),
-                const SizedBox(height: 14),
-                ...fields,
-                const SizedBox(height: 16),
-                SalesPrimaryButton(label: 'Done', onPressed: () => Navigator.of(sheet).pop()),
-              ]),
-            ),
-          );
-        },
-      ),
+      builder: (_) => switch (which) {
+        'Shipping' => OrderShippingDialog(
+            customer: c,
+            shipToId: _shipToId,
+            onShipTo: (v) => _shipToId = v,
+            address: _shipping,
+            project: _project,
+            person: _contact,
+            phone: _contactPhone,
+            referredBy: _referredBy,
+          ),
+        'Terms' => OrderTermsDialog(choices: m.termChoices, text: _terms.text, onChanged: (v) => _terms.text = v),
+        _ => OrderOptionsDialog(
+            type: _orderType,
+            onType: (v) => _orderType = v,
+            salesPersons: m.salesPersons,
+            salesPersonId: _salesPersonId,
+            onSalesPerson: (v) => _salesPersonId = v,
+            po: _po,
+            poDate: _poDate,
+            onPoDate: (v) => _poDate = v,
+            poAmount: _poAmount,
+            invoice: _invoice,
+            remarks: _remarks,
+            termDays: _termDays,
+            attachments: [for (final a in _edit?.attachments ?? const <OrderAttachment>[]) if (!_removedFiles.contains(a.id)) a],
+            files: _files,
+            onAttach: _attach,
+            onRemoveSaved: _removedFiles.add,
+            onRemoveFile: _files.remove,
+            today: _api.today,
+          ),
+      },
     );
     if (mounted) setState(() {});
+  }
+
+  /// Picks a file for the order; gives the reason it cannot be added, or null.
+  Future<String?> _attach() async {
+    final picked = await widget.pickFile(context);
+    if (picked == null) return null;
+    try {
+      _files.add(OrderFile.of(picked.name, picked.bytes));
+      return null;
+    } on SalesException catch (e) {
+      return e.message;
+    }
   }
 
   Future<void> _editLine([int? index]) async {
@@ -480,7 +570,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
             child: SafeArea(
               bottom: false,
               child: Column(children: [
-                QuotationHeader(title: 'Create Sales Order', onBack: () => Navigator.of(context).maybePop()),
+                QuotationHeader(title: _editing ? 'Edit Sales Order' : 'Create Sales Order', onBack: () => Navigator.of(context).maybePop()),
                 SalesSteps(step: _step),
                 Expanded(
                   child: _masters == null
@@ -527,7 +617,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
                         label: switch (_step) {
                           0 => 'Next',
                           1 => 'Review order',
-                          _ => 'Place order',
+                          _ => _editing ? 'Save order' : 'Place order',
                         },
                         busy: _busy,
                         onPressed: _masters == null || (_step == 1 && _lines.isEmpty) || (_step == 2 && _preview == null) ? null : _next,
@@ -547,7 +637,7 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
     final m = _masters!;
     final offices = widget.scope.offices;
     final credit = _credit;
-    String money(double? v) => v == null ? 'No limit' : taka(v);
+    String money(double? v) => v == null ? 'No limit' : taka(v).replaceFirst('৳ ', '');
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
       children: [
@@ -573,80 +663,102 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
           ),
           const SizedBox(height: 12),
         ],
-        SalesTapField(label: 'Select Customer', required: true, value: _customer?.label, placeholder: 'Select Customer', icon: Icons.keyboard_arrow_down_rounded, onTap: _pickCustomer),
-        const SizedBox(height: 12),
         Row(children: [
-          Expanded(child: SalesTapField(label: 'Exp. Delivery Date', required: true, value: quotationDate(_deliveryDate), icon: Icons.calendar_month_rounded, onTap: _pickDeliveryDate)),
-          const SizedBox(width: 10),
           Expanded(
-            child: DropdownButtonFormField<String>(
-              initialValue: _officeId,
-              isExpanded: true,
-              decoration: salesFieldDecoration('Select Office', required: true),
-              items: [for (final o in offices) DropdownMenuItem(value: o.id, child: Text(o.name, overflow: TextOverflow.ellipsis))],
-              onChanged: (v) => setState(() {
-                if (v != _officeId) _quotation = null;
-                _officeId = v;
-              }),
-            ),
+            child: SalesTapField(label: 'Select Customer', required: true, compact: true, value: _customer?.label, placeholder: 'Select Customer', icon: Icons.keyboard_arrow_down_rounded, onTap: _pickCustomer),
           ),
+          if (_customerScope != null)
+            IconButton(
+              tooltip: 'Add Customer',
+              onPressed: _addCustomer,
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              icon: const Icon(Icons.group_add_rounded, color: AppColors.accent, size: 28),
+            )
+          else
+            const SizedBox(width: 10),
+          Expanded(child: SalesTapField(label: 'Exp. Delivery Date', required: true, compact: true, value: quotationDate(_deliveryDate), icon: Icons.calendar_month_rounded, onTap: _pickDeliveryDate)),
         ]),
+        if (offices.length > 1 || !_editing) ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _officeId,
+            isExpanded: true,
+            decoration: salesFieldDecoration('Select Office', required: true),
+            items: [for (final o in offices) DropdownMenuItem(value: o.id, child: Text(o.name, overflow: TextOverflow.ellipsis))],
+            onChanged: (v) => setState(() {
+              if (v != _officeId && !_editing) _quotation = null;
+              _officeId = v;
+            }),
+          ),
+        ],
         if (_customer != null) ...[
           const SizedBox(height: 12),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            _Chip(label: 'Cr Lmt', value: _creditLoading ? '…' : credit == null ? '-' : money(credit.creditLimit), color: AppColors.accent),
-            _Chip(
-              label: 'CL',
-              value: _creditLoading ? '…' : credit == null ? '-' : money(credit.available),
-              color: credit?.available != null && credit!.available! < 0 ? AppColors.danger : AppColors.success,
-            ),
-            if (credit != null && credit.outstanding > 0) _Chip(label: 'Due', value: taka(credit.outstanding), color: AppColors.warning),
-            if (credit != null && credit.overdue > 0) _Chip(label: 'Overdue', value: taka(credit.overdue), color: AppColors.danger),
-          ]),
-        ],
-        const SizedBox(height: 14),
-        Row(children: [
-          for (final (i, (name, icon)) in const [('Shipping', Icons.local_shipping_outlined), ('Terms', Icons.description_outlined), ('Options', Icons.tune_rounded)].indexed) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _openSheet(name),
-                icon: Icon(icon, size: 19),
-                label: Text(name, overflow: TextOverflow.ellipsis),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(48),
-                  backgroundColor: Colors.white.withValues(alpha: 0.85),
-                  side: const BorderSide(color: Color(0xFFDDE6F5)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
+          Material(
+            color: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(14),
+            child: Row(children: [
+              for (final name in const ['Shipping', 'Terms', 'Options'])
+                Expanded(
+                  child: TextButton(
+                    onPressed: () => _openSheet(name),
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 50)),
+                    child: Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.accentStrong)),
+                  ),
                 ),
+            ]),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Row(children: [
+          Expanded(
+            child: CheckboxListTile(
+              value: _includesVat,
+              onChanged: _fromQuotation && _quotation != null ? null : (v) => setState(() => _includesVat = v ?? true),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Price Including VAT', style: TextStyle(fontSize: 15, color: AppColors.inkSoft)),
+            ),
+          ),
+          if (!_editing)
+            Expanded(
+              child: CheckboxListTile(
+                value: _fromQuotation,
+                onChanged: (v) => setState(() {
+                  _fromQuotation = v ?? false;
+                  if (!_fromQuotation && _quotation != null) {
+                    _quotation = null;
+                    _lines.clear();
+                  }
+                }),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Order From Quotation', style: TextStyle(fontSize: 15, color: AppColors.inkSoft)),
               ),
             ),
-          ],
         ]),
-        const SizedBox(height: 6),
-        CheckboxListTile(
-          value: _includesVat,
-          onChanged: _fromQuotation && _quotation != null ? null : (v) => setState(() => _includesVat = v ?? true),
-          controlAffinity: ListTileControlAffinity.leading,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Price Including VAT', style: TextStyle(fontSize: 16, color: AppColors.inkSoft)),
-        ),
-        CheckboxListTile(
-          value: _fromQuotation,
-          onChanged: (v) => setState(() {
-            _fromQuotation = v ?? false;
-            if (!_fromQuotation && _quotation != null) {
-              _quotation = null;
-              _lines.clear();
-            }
-          }),
-          controlAffinity: ListTileControlAffinity.leading,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Order From Quotation', style: TextStyle(fontSize: 16, color: AppColors.inkSoft)),
-        ),
-        if (_fromQuotation)
+        if (_fromQuotation && !_editing)
           SalesTapField(label: 'Quotation', required: true, value: _quotation?.number, placeholder: 'Select approved quotation', icon: Icons.keyboard_arrow_down_rounded, onTap: _pickQuotation),
+        if (_editing && _quotation != null)
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: Text('From quotation ${_quotation!.number}', style: const TextStyle(fontSize: 14, color: AppColors.inkMuted))),
+        if (_customer != null) ...[
+          const SizedBox(height: 4),
+          Row(children: [
+            Expanded(child: OrderTile(label: 'Cr Lmt', value: _creditLoading ? '…' : credit == null ? '-' : money(credit.creditLimit))),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OrderTile(label: 'CL', value: _creditLoading ? '…' : credit == null ? '-' : money(credit.available), color: credit?.available != null && credit!.available! < 0 ? AppColors.danger : null),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: OrderTile(label: 'Item Total', value: taka(_running.itemsTotal))),
+          ]),
+          if (credit != null && (credit.outstanding > 0 || credit.overdue > 0)) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (credit.outstanding > 0) OrderChip(label: 'Due', value: taka(credit.outstanding), color: AppColors.warning),
+              if (credit.overdue > 0) OrderChip(label: 'Overdue', value: taka(credit.overdue), color: AppColors.danger),
+            ]),
+          ],
+        ],
       ],
     );
   }
@@ -736,12 +848,14 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
           ]),
         );
     String plain(double v) => taka(v).replaceFirst('৳ ', '');
-    Widget numberField(TextEditingController c, String label, {Widget? suffix}) => TextField(
+    Widget numberField(TextEditingController c, String label, {Widget? suffix, TextEditingController? onTyped}) => TextField(
+          key: ValueKey('review-$label'),
           controller: c,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
           decoration: salesFieldDecoration(label).copyWith(isDense: true, suffixIcon: suffix),
-          onChanged: (_) => setState(() {}),
+          // The percent and the amount are one discount: typing one clears the other.
+          onChanged: (_) => setState(() => onTyped?.clear()),
         );
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
@@ -753,24 +867,16 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
             QuotationValueCard(total: t.salesTotal, label: 'Sales Total'),
             const SizedBox(height: 14),
             amountRow('Total:', plain(gross)),
+            amountRow('Total Discount:', plain(round2(t.lines.indexed.fold(0.0, (s, e) => s + e.$2.grossAmount * p.lines[e.$1].discountPercent / 100)))),
             amountRow('Item Total (after discount):', plain(t.itemsTotal)),
             amountRow('Total AIT:', plain(t.aitAmount)),
             amountRow('Total VAT:', plain(t.vatAmount)),
             const SizedBox(height: 12),
+            const Padding(padding: EdgeInsets.only(left: 4, bottom: 6), child: Text('Extra Discount', style: TextStyle(fontSize: 14.5, color: AppColors.inkSoft))),
             Row(children: [
-              Expanded(
-                child: numberField(
-                  _discount,
-                  _discountPercent ? 'Extra Discount (%)' : 'Extra Discount',
-                  suffix: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Checkbox(value: _discountPercent, visualDensity: VisualDensity.compact, onChanged: (v) => setState(() => _discountPercent = v ?? false)),
-                      const Text('%', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ]),
-                  ),
-                ),
-              ),
+              Expanded(child: numberField(_discountPct, '%', suffix: const Icon(Icons.percent_rounded), onTyped: _discount)),
+              const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('or', style: TextStyle(color: AppColors.inkMuted))),
+              Expanded(child: numberField(_discount, 'Amount', suffix: const Icon(Icons.payments_rounded), onTyped: _discountPct)),
             ]),
             if (p.invoiceDiscount > 0)
               Padding(
@@ -856,40 +962,35 @@ class _OrderFormScreenState extends State<OrderFormScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        const Text('Placed as Pending: it goes to Multilayer Approval in the ERP before delivery.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+        Text(_editing ? 'Saved as Pending: Multilayer Approval starts over for the edited order.' : 'Placed as Pending: it goes to Multilayer Approval in the ERP before delivery.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
       ],
     );
   }
 }
 
 extension on OrderInput {
-  OrderInput copyLines(List<OrderLineInput> lines) => OrderInput(
-        officeId: officeId,
-        customerId: customerId,
-        salesPersonId: salesPersonId,
-        quotationId: quotationId,
-        priceListId: priceListId,
-        shipToAddressId: shipToAddressId,
-        orderType: orderType,
-        paymentMethod: paymentMethod,
-        orderDate: this.orderDate,
-        expectedDeliveryDate: expectedDeliveryDate,
-        priceIncludesVat: priceIncludesVat,
-        shippingAddress: shippingAddress,
-        contactPerson: contactPerson,
-        referredBy: referredBy,
-        refCustomerPo: refCustomerPo,
-        refInvoice: refInvoice,
-        refProjectOutlet: refProjectOutlet,
-        paymentTermDays: paymentTermDays,
-        remarks: remarks,
-        terms: terms,
-        lines: lines,
+  OrderInput copyLines(List<OrderLineInput> lines) => copyWith(lines: lines);
+}
+
+/// A light tile: a label over a figure (Cr Lmt, CL, Item Total).
+class OrderTile extends StatelessWidget {
+  const OrderTile({super.key, required this.label, required this.value, this.color});
+  final String label, value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
+        decoration: BoxDecoration(color: AppColors.accentSoft, borderRadius: BorderRadius.circular(14)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: const TextStyle(fontSize: 13, color: AppColors.inkSoft)),
+          FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(value, style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: color ?? AppColors.accentStrong))),
+        ]),
       );
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.value, required this.color});
+class OrderChip extends StatelessWidget {
+  const OrderChip({super.key, required this.label, required this.value, required this.color});
   final String label, value;
   final Color color;
 

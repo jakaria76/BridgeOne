@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../core/database.dart';
+import '../hr/workspace_access.dart';
 import '../core/device_rules.dart';
 
 /// The SR Attendance Config rules that apply to the signed-in employee (set in the ERP).
@@ -53,6 +54,7 @@ class Punch {
 class FieldDay {
   FieldDay.fromJson(Map<String, dynamic> j)
       : linked = j['employee'] != null,
+        employeeId = (j['employee'] as Map<String, dynamic>?)?['id'] as String?,
         checkedIn = j['checkIn'] != null,
         checkedOut = j['checkOut'] != null,
         punches = [for (final p in (j['punches'] as List? ?? const [])) Punch.fromJson(p as Map<String, dynamic>)],
@@ -60,6 +62,9 @@ class FieldDay {
 
   /// False when this login is not linked to an employee in the ERP.
   final bool linked;
+
+  /// The employee linked to this login (null when [linked] is false).
+  final String? employeeId;
   final bool checkedIn;
   final bool checkedOut;
   final List<Punch> punches;
@@ -116,6 +121,8 @@ class FieldDayApi {
 
   /// Checks in or out at the given position, after the SR Attendance Config's rules.
   Future<FieldDay> punch({required bool checkIn, required double latitude, required double longitude, required double accuracy, List<int>? selfie}) => _guard(() async {
+        final refusal = await workspaceRefusal(db, userId, attendancePages, 'attendance');
+        if (refusal != null) throw AttendanceException(refusal);
         await db.transaction((tx) async {
           final q = txQuery(tx);
 

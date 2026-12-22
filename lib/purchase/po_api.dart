@@ -135,9 +135,12 @@ class PoInput {
 }
 
 class PoItem {
-  const PoItem({required this.id, required this.code, required this.name, required this.uom, this.categoryId, this.brand, required this.cost, required this.vatPercent});
+  const PoItem({required this.id, required this.code, required this.name, required this.uom, this.categoryId, this.brand, required this.cost, required this.vatPercent, this.itemType});
   final String id, code, name, uom;
   final String? categoryId, brand;
+
+  /// The item's own type (Raw Material, Service …).
+  final String? itemType;
   final double cost, vatPercent;
 }
 
@@ -302,7 +305,7 @@ class PurchaseOrderApi {
     final warehouses = await _access.q('SELECT id::text AS id, name, "officeId"::text AS office FROM warehouses WHERE "officeId"::text = ANY(@offices::text[]) ORDER BY name', p);
     final suppliers = await _access.q('SELECT id::text AS id, code, name, phone, address FROM suppliers WHERE "businessUnitId" = @unit::uuid AND "isActive" ORDER BY name', p);
     final items = await _access.q(
-      '''SELECT id::text AS id, code, name, uom, "categoryId"::text AS cat, brand, COALESCE("purchasePrice", "salesRate", 0)::float8 AS cost, "vatPercent"::float8 AS vat
+      '''SELECT id::text AS id, code, name, uom, "categoryId"::text AS cat, brand, COALESCE("purchasePrice", "salesRate", 0)::float8 AS cost, "vatPercent"::float8 AS vat, "itemType"
            FROM items WHERE "businessUnitId" = @unit::uuid AND "isActive" AND "canBePurchased" IS NOT FALSE ORDER BY name''',
       p,
     );
@@ -326,7 +329,7 @@ class PurchaseOrderApi {
       suppliers: [for (final s in suppliers) (id: s['id'] as String, code: s['code'] as String? ?? '', name: s['name'] as String, phone: s['phone'] as String?, address: s['address'] as String?)],
       items: [
         for (final i in items)
-          PoItem(id: i['id'] as String, code: i['code'] as String, name: i['name'] as String, uom: i['uom'] as String? ?? 'PCS', categoryId: i['cat'] as String?, brand: i['brand'] as String?, cost: (i['cost'] as num).toDouble(), vatPercent: (i['vat'] as num).toDouble()),
+          PoItem(id: i['id'] as String, code: i['code'] as String, name: i['name'] as String, uom: i['uom'] as String? ?? 'PCS', categoryId: i['cat'] as String?, brand: i['brand'] as String?, itemType: i['itemType'] as String?, cost: (i['cost'] as num).toDouble(), vatPercent: (i['vat'] as num).toDouble()),
       ],
       categories: [for (final c in cats) (id: c['id'] as String, name: c['name'] as String, parentId: c['parent'] as String?, level: c['level'] as int)],
       projects: [for (final c in projects) (id: '${c['code']} - ${c['name']}', label: '${c['code']} - ${c['name']}')],
@@ -603,6 +606,9 @@ class PurchaseOrderApi {
     });
   });
 
+  /// A supplier belongs to the ERP's Supplier Profile, so adding one needs Create there.
+  Future<bool> mayAddSupplier() => SalesAccess.guard(() => _access.may('/configuration/entity-master-data/supplier-profile', 'create'));
+
   /// "+ Add New Supplier" (the ERP's QuickAddSupplierModal → createSupplier): an active supplier
   /// of the office's unit, coded `SUP-00001` from the unit's SUPPLIER sequence.
   Future<({String id, String code, String name, String? phone, String? address})> addSupplier(
@@ -614,7 +620,7 @@ class PurchaseOrderApi {
     String address = '',
     bool foreign = false,
   }) => SalesAccess.guard(() async {
-    if (!scope.may('create')) throw SalesException('You do not have permission to add suppliers. Ask your administrator for it.');
+    if (!await mayAddSupplier()) throw SalesException('You do not have permission to add suppliers. Ask your administrator for Create on Supplier Profile.');
     final n = name.trim();
     if (n.isEmpty) throw SalesException('Supplier name is required.');
     if (n.length > 150) throw SalesException('Supplier name must be 150 characters or fewer.');
@@ -653,8 +659,9 @@ class PurchaseOrderApi {
   });
 
   /// Purchase Method tab: how an approved requisition will be bought (the ERP's setRequisitionMethod).
+  /// It changes the requisition, so it needs Edit on Purchase Requisition.
   Future<void> setMethod(SalesScope scope, String requisitionId, String method) => SalesAccess.guard(() async {
-    if (!scope.may('edit')) throw SalesException('You do not have permission to set the purchase method. Ask your administrator for it.');
+    if (!await _access.may('/purchase/requisitions', 'edit')) throw SalesException('You do not have permission to set the purchase method. Ask your administrator for Edit on Purchase Requisition.');
     if (!purchaseMethods.containsKey(method)) throw SalesException('Choose a valid purchase method.');
     await _inTx((raw) async {
       final t = _filtered(raw);

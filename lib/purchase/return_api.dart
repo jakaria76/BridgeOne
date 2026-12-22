@@ -159,8 +159,10 @@ class PurchaseReturnApi {
   });
 
   ReturnableReceipt _returnable(GoodsReceipt g, List<Map<String, dynamic>> returned) {
+    // Free goods were not paid for: there is nothing to credit for them.
+    final paid = [for (final l in g.lines) if (!l.free) l];
     final left = <String, double>{};
-    for (final l in g.lines) {
+    for (final l in paid) {
       final k = _key(l.itemId, l.code);
       left[k] = round3((left[k] ?? 0) + l.accepted);
     }
@@ -171,7 +173,7 @@ class PurchaseReturnApi {
       left[k] = round3(math.max(0, (left[k] ?? 0) - (r['qty'] as num).toDouble()));
     }
     final lines = <ReturnableLine>[];
-    for (final l in g.lines) {
+    for (final l in paid) {
       final k = _key(l.itemId, l.code);
       final can = math.max(0.0, math.min(left[k] ?? 0, l.accepted));
       left[k] = round3((left[k] ?? 0) - can);

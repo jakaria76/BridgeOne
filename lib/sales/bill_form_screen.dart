@@ -220,11 +220,14 @@ class _BillFormScreenState extends State<BillFormScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: Text('Create $label?'),
-        content: Text('${chosen.length} invoice${chosen.length == 1 ? '' : 's'} for ${taka(_total)}.'),
+        title: const Text('Confirmation', textAlign: TextAlign.center),
+        content: Text(
+          'Do you want to create ${billType == 'FACTORING' ? 'a factoring bill' : 'a bill'} on selected ${chosen.length} invoice${chosen.length == 1 ? '' : 's'}?\n$label total ${taka(_total)}',
+          textAlign: TextAlign.center,
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), child: Text('Create $label')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Yes')),
         ],
       ),
     );

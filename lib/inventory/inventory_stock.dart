@@ -20,8 +20,10 @@ String _text(double v) {
 /// SQL: every batch known to have come into a warehouse of @unit (goods receipts, production
 /// and opening stock) as wh, item, code, qty, expiry, at. The ERP keeps no stock per batch.
 const knownBatches = '''
-  SELECT r."warehouseId" AS wh, l."itemId" AS item, trim(substring(l.remarks FROM 'Batch: ([^|]+)')) AS code, l."acceptedQty" AS qty, NULL::timestamptz AS expiry, r."receiveDate"::timestamptz AS at
+  SELECT r."warehouseId" AS wh, l."itemId" AS item, trim(coalesce(m.p[1], b.txt)) AS code, coalesce(m.p[2]::numeric, l."acceptedQty") AS qty, NULL::timestamptz AS expiry, r."receiveDate"::timestamptz AS at
     FROM goods_receipt_lines l JOIN goods_receipts r ON r.id = l."receiptId"
+    CROSS JOIN LATERAL (SELECT trim(substring(l.remarks FROM 'Batch: ([^|]+)')) AS txt) b
+    LEFT JOIN LATERAL regexp_matches(b.txt, '([^,]+) \\((\\d+(?:\\.\\d+)?)\\)', 'g') AS m(p) ON b.txt LIKE '%), %'
    WHERE r."businessUnitId" = @unit::uuid AND r.status::text IN ('RECEIVED', 'INSPECTED')
   UNION ALL
   SELECT e."outputWarehouseId", e."itemId", b."batchNo", b.qty, b."expiryDate", b."mfgDate" FROM production_entry_batches b JOIN production_entries e ON e.id = b."entryId"

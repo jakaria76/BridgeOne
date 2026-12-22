@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
+import '../hr/workspace_access.dart';
+
+/// The ERP's Multilayer Approval. Whoever approves something has it too (AuthService).
+const approvalsPage = '/approvals';
 
 /// A page of a module, as the sidebar lists it.
 class ErpPage {
@@ -11,7 +15,7 @@ class ErpPage {
   /// What the page does, shown while it is not in the app yet.
   final String? about;
 
-  /// The ERP pages whose View opens it (any of them); null: open to every login.
+  /// The ERP pages whose View opens it (any of them).
   final List<String>? access;
 }
 
@@ -50,7 +54,7 @@ const erpSales = ErpModule('Sales', Icons.bar_chart_rounded, AppColors.accent, [
 const erpAccount = ErpModule('Account', Icons.account_balance_rounded, Color(0xFFF59E0B), [
   ErpPage('Accounts Dashboard', Icons.dashboard_outlined, 'Cash, bank, receivables and payables at a glance.', ['/accounts']),
   ErpPage('Daily Summary Report', Icons.today_outlined, "The day's sales, collections, expenses and balances.", ['/accounts/other-reports']),
-  ErpPage('Expense & Advance', Icons.receipt_outlined, 'Expenses and advances.'),
+  ErpPage('Expense & Advance', Icons.receipt_outlined, 'Expenses and advances.', ['/accounts/expenses']),
   ErpPage('Customer Due', Icons.person_search_outlined, 'What each customer owes.', ['/sales/reports']),
   ErpPage('Sales Ageing', Icons.hourglass_bottom_rounded, 'Customer dues by how long they are outstanding.', ['/sales/reports']),
 ]);
@@ -80,6 +84,8 @@ const erpRtm = ErpModule('Route to Market', Icons.local_shipping_rounded, Color(
   ErpPage('Retail Collection', Icons.payments_outlined, null, ['/rtm/collection']),
   ErpPage('Retail Delivery', Icons.local_shipping_outlined, null, ['/rtm/delivery']),
   ErpPage('Outlet Setup', Icons.storefront_outlined, null, ['/rtm/outlet-setup']),
+  ErpPage('RTM Sales Analytics', Icons.insights_outlined, null, ['/rtm/sales-analytics']),
+  ErpPage('Distributor Stock', Icons.inventory_2_outlined, null, ['/rtm/distributor-stock']),
 ]);
 
 const erpReports = ErpModule('Reports', Icons.insert_chart_rounded, Color(0xFFA855F7), [
@@ -87,24 +93,27 @@ const erpReports = ErpModule('Reports', Icons.insert_chart_rounded, Color(0xFFA8
 ]);
 
 const erpApprovals = ErpModule('Approvals', Icons.check_rounded, AppColors.teal, [
-  ErpPage('Multi-layer approvals', Icons.layers_outlined),
+  ErpPage('Multi-layer approvals', Icons.layers_outlined, null, [approvalsPage]),
 ]);
 
-/// HR: the employee's own pages, as on the ERP's My Workspace.
+/// HR: the employee's own pages, as on the ERP's My Workspace. Every login has those unless one is
+/// denied to it; with all of them denied HR is gone, Day In included.
 const erpHr = ErpModule('HR', Icons.person_rounded, Color(0xFF6366F1), [
-  ErpPage('Attendance', Icons.event_available_outlined, 'Your attendance, day by day.'),
-  ErpPage('Daily Attendance', Icons.fact_check_outlined, "Your team's attendance for a day."),
-  ErpPage('Attendance Calendar', Icons.calendar_month_outlined, 'Your month of attendance, leave and holidays.'),
-  ErpPage('Remote Attendance', Icons.share_location_outlined, 'Day In and Day Out with your location.'),
-  ErpPage('Leave Application', Icons.beach_access_outlined, 'Apply for leave and follow it.'),
-  ErpPage('Movement Application', Icons.directions_walk_rounded, 'Ask to leave the office during work.'),
-  ErpPage('Employee Directory', Icons.contacts_outlined, 'Your colleagues and how to reach them.'),
-  ErpPage('Visit Tracker', Icons.storefront_outlined, 'Your visits in the field.'),
-  ErpPage('Notice Board', Icons.campaign_outlined, 'Notices from HR.'),
-  ErpPage('Location & Device', Icons.devices_outlined, 'The phone and places you give Day In from.'),
-  ErpPage('HR & Payroll', Icons.payments_outlined, 'Your payslips and HR records.'),
-  ErpPage('My Profile', Icons.person_outline, 'Your profile.'),
-  ErpPage('Holidays & Policy', Icons.policy_outlined, 'Holidays and HR policies.'),
+  ErpPage('Payroll Dashboard', Icons.space_dashboard_outlined, 'Your day and service; for HR, the whole team and payroll.', workspacePages),
+  ErpPage('Pending Approval', Icons.pending_actions_outlined, 'HR applications waiting for approval.', ['/hrm/governance/pending-approval']),
+  ErpPage('Attendance', Icons.event_available_outlined, 'Your attendance, day by day.', attendancePages),
+  ErpPage('Daily Attendance', Icons.fact_check_outlined, "Your team's attendance for a day.", ['/employee/daily-attendance']),
+  ErpPage('Attendance Calendar', Icons.calendar_month_outlined, 'Your month of attendance, leave and holidays.', ['/employee/calendar']),
+  ErpPage('Remote Attendance', Icons.share_location_outlined, 'Day In and Day Out with your location.', attendancePages),
+  ErpPage('Leave Application', Icons.beach_access_outlined, 'Apply for leave and follow it.', leavePages),
+  ErpPage('Movement Application', Icons.directions_walk_rounded, 'Ask to leave the office during work.', leavePages),
+  ErpPage('Employee Directory', Icons.contacts_outlined, 'Your colleagues and how to reach them.', workspacePages),
+  ErpPage('Visit Tracker', Icons.storefront_outlined, 'Your visits in the field.', attendancePages),
+  ErpPage('Notice Board', Icons.campaign_outlined, 'Notices from HR.', workspacePages),
+  ErpPage('Location & Device', Icons.devices_outlined, 'The phone and places you give Day In from.', attendancePages),
+  ErpPage('HR & Payroll', Icons.payments_outlined, 'Your payslips and HR records.', ['/employee/payslips']),
+  ErpPage('My Profile', Icons.person_outline, 'Your profile.', ['/employee/profile']),
+  ErpPage('Holidays & Policy', Icons.policy_outlined, 'Holidays and HR policies.', workspacePages),
 ]);
 
 /// Every module, in menu order.
@@ -146,3 +155,6 @@ String pinKey(ErpModule module, ErpPage page) => '${module.title}|${page.title}'
 
 /// Pins before the user picks their own.
 const defaultPins = ['Sales|Sales Order', 'HR|Attendance', 'Sales|Sales Collection', 'Route to Market|Retail Order'];
+
+/// How many pages Quick Access holds.
+const maxPins = 6;

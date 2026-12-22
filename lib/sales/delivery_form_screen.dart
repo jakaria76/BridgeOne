@@ -6,10 +6,13 @@ import 'package:flutter/services.dart';
 import '../core/money.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
+import '../customers/add_customer_dialog.dart';
+import '../customers/customer_api.dart' show CustomerApi;
+import '../inventory/inventory_widgets.dart' show pickInventory;
 import '../widgets/animated_logo.dart';
 import 'delivery_api.dart';
 import 'order_api.dart' show SalesOrderApi;
-import 'order_form_screen.dart' show OrderCustomerPicker;
+import 'order_form_screen.dart' show OrderChip, OrderCustomerPicker, OrderTile;
 import 'order_screen.dart';
 import 'quotation_api.dart' show QuotationItem;
 import 'quotation_form_screen.dart';
@@ -25,15 +28,18 @@ class _Line {
   OrderLineInput get input => OrderLineInput(itemId: item.id, qty: qty, unitPrice: rate, discountPercent: discountPercent, vatPercent: vatPercent, aitPercent: aitPercent);
 }
 
-/// Sales › Create Sales Delivery in three steps: the customer (with shipping, terms and
-/// options), the items, then a review with extra discount, charges and payment before Save.
+/// Sales › Create Sales Delivery in three steps: the customer (with shipping, vehicle, terms
+/// and options), the items, then a review with extra discount, charges and payment before Save.
 /// With [orderId] it delivers that approved order: its customer and prices are fixed, and
 /// the items step asks how much of each order line goes now. Returns the saved delivery.
 class DeliveryFormScreen extends StatefulWidget {
-  const DeliveryFormScreen({super.key, required this.api, required this.scope, this.orderId});
+  const DeliveryFormScreen({super.key, required this.api, required this.scope, this.orderId, this.customers});
   final SalesDeliveryApi api;
   final SalesScope scope;
   final String? orderId;
+
+  /// Customer Profile, for the add-customer icon (tests pass a fake).
+  final CustomerApi? customers;
 
   static Future<({String id, String number, String challanNo})?> open(BuildContext context, {required SalesDeliveryApi api, required SalesScope scope, String? orderId}) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => DeliveryFormScreen(api: api, scope: scope, orderId: orderId)));
@@ -63,6 +69,23 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
   final _contactMobile = TextEditingController();
   String? _shipToId;
   final _shipping = TextEditingController();
+  final _referredBy = TextEditingController();
+  final _buyerName = TextEditingController();
+  final _buyerMobile = TextEditingController();
+  // Vehicle
+  String? _vehicleId;
+  var _otherVehicle = false;
+  final _vehicleNo = TextEditingController();
+  final _vehicleSize = TextEditingController();
+  final _vehicleName = TextEditingController();
+  final _chassis = TextEditingController();
+  final _provider = TextEditingController();
+  final _vehicleContact = TextEditingController();
+  String? _driverId;
+  final _driverName = TextEditingController();
+  final _driverPhone = TextEditingController();
+  final _transporter = TextEditingController();
+  final _security = TextEditingController();
   // Terms
   final _picked = <int>{};
   final _orderTerms = TextEditingController();
@@ -73,6 +96,16 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
   DateTime? _poDate;
   final _remarks = TextEditingController();
   final _termDays = TextEditingController(text: '0');
+  final _challan = TextEditingController();
+  final _vatChallan = TextEditingController();
+  final _refInvoice = TextEditingController();
+  TimeOfDay? _time;
+
+  /// Set when this login may create customers: the add-customer icon shows.
+  late final _customers = widget.customers ?? CustomerApi(_api.db, userId: _api.userId);
+  SalesScope? _customerScope;
+  CustomerCredit? _credit;
+  var _creditLoading = false;
 
   final _lines = <_Line>[];
   final _orderQty = <String, TextEditingController>{};
@@ -94,11 +127,37 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
   void initState() {
     super.initState();
     _load();
+    if (!_fromOrder) _loadCustomerAccess();
+  }
+
+  Future<void> _loadCustomerAccess() async {
+    try {
+      final scope = await _customers.scope();
+      if (mounted && scope.may('create') && scope.unit.id == widget.scope.unit.id) setState(() => _customerScope = scope);
+    } on SalesException {
+      // No Customer Profile access: the form works without adding customers.
+    }
+  }
+
+  Future<void> _loadCredit(String customerId) async {
+    setState(() => _creditLoading = true);
+    try {
+      final c = await _api.credit(widget.scope, customerId);
+      if (mounted && (_order?.customerId ?? _customer?.id) == customerId) setState(() => _credit = c);
+    } on SalesException {
+      // The tiles show "-".
+    } finally {
+      if (mounted) setState(() => _creditLoading = false);
+    }
   }
 
   @override
   void dispose() {
-    for (final c in [_project, _contactName, _contactMobile, _shipping, _orderTerms, _po, _remarks, _termDays, _discountPercent, _discountAmount, _delivery, _unloading, _paid, ..._orderQty.values]) {
+    for (final c in [
+      _project, _contactName, _contactMobile, _shipping, _referredBy, _buyerName, _buyerMobile, _vehicleNo, _vehicleSize, _vehicleName, _chassis, _provider, _vehicleContact, //
+      _driverName, _driverPhone, _transporter, _security, _orderTerms, _po, _remarks, _termDays, _challan, _vatChallan, _refInvoice, //
+      _discountPercent, _discountAmount, _delivery, _unloading, _paid, ..._orderQty.values,
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -139,6 +198,7 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
         }
         _warehouseId ??= m.warehouseOf(_officeId);
       });
+      if (o != null) _loadCredit(o.customerId);
     } on SalesException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -180,6 +240,29 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
 
   String get _contact => [_contactName.text.trim(), _contactMobile.text.trim()].where((v) => v.isNotEmpty).join(', ');
 
+  static String _hhmm(TimeOfDay t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  DeliveryTransport get _transport => DeliveryTransport(
+        vehicleId: _otherVehicle ? null : _vehicleId,
+        vehicleNo: _vehicleNo.text,
+        vehicleSize: _otherVehicle ? _vehicleSize.text : '',
+        vehicleName: _otherVehicle ? _vehicleName.text : '',
+        chassisNumber: _otherVehicle ? _chassis.text : '',
+        serviceProvider: _otherVehicle ? _provider.text : '',
+        vehicleContact: _otherVehicle ? _vehicleContact.text : '',
+        driverEmployeeId: _driverId,
+        driverName: _driverName.text,
+        driverPhone: _driverPhone.text,
+        transporterName: _transporter.text,
+        securityCode: _security.text,
+      );
+
+  /// One line for the review: vehicle no · driver.
+  String get _vehicleSummary {
+    final driver = _masters?.drivers.where((d) => d.id == _driverId).firstOrNull?.name ?? _driverName.text.trim();
+    return [_vehicleNo.text.trim(), driver].where((v) => v.isNotEmpty).join(' · ');
+  }
+
   String get _terms => _fromOrder
       ? _orderTerms.text
       : [for (final (n, i) in (_picked.toList()..sort()).indexed) '${n + 1}. ${_masters!.terms[i].text}'].join('\n');
@@ -209,6 +292,14 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
         paidAmount: round2(_paidAmount),
         orderLines: [for (final p in _orderPicks) (orderLineId: p.line.orderLineId, qty: p.qty)],
         lines: [for (final l in _lines) l.input],
+        deliveryTime: _time == null ? null : _hhmm(_time!),
+        challanNo: _challan.text,
+        vatChallanNo: _vatChallan.text,
+        refInvoice: _refInvoice.text,
+        referredBy: _referredBy.text,
+        buyerName: _buyerName.text,
+        buyerMobile: _buyerMobile.text,
+        transport: _transport,
       );
 
   // ── Steps ──────────────────────────────────────────────────────────────────
@@ -220,6 +311,8 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
       if (_warehouseId == null) return _toast(_masters!.warehouseOf(_officeId) == null ? 'This office has no warehouse. Add one in Configuration.' : 'Select a warehouse.');
       if (!_fromOrder && _customer == null) return _toast('Select a customer.');
       if (int.tryParse(_termDays.text.trim()) == null) return _toast('Payment term days must be a whole number.');
+      final header = SalesDeliveryApi.validate(_input());
+      if (header != null && !header.startsWith('Add at least') && !header.startsWith('Enter a delivery quantity')) return _toast(header);
       setState(() => _step = 1);
     } else if (_step == 1) {
       for (final l in _order?.lines ?? const <OrderLineForDelivery>[]) {
@@ -300,10 +393,33 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
       context: context,
       builder: (_) => OrderCustomerPicker(load: (search) => _api.customers(widget.scope, search: search, territoryId: _territoryId)),
     );
-    if (picked == null || !mounted) return;
+    if (picked != null && mounted) _select(picked);
+  }
+
+  Future<void> _addCustomer() async {
+    final office = _officeId, scope = _customerScope;
+    if (scope == null) return;
+    if (office == null) return _toast('Office is required.');
+    final saved = await AddCustomerDialog.open(context, api: _customers, scope: scope, officeId: office);
+    if (saved == null || !mounted) return;
+    try {
+      final customer = await _api.customer(widget.scope, saved.id);
+      if (!mounted) return;
+      if (customer == null) return _toast('Customer ${saved.code} is saved, but it is outside your sales area.');
+      _toast('Customer ${customer.name} added and selected.');
+      setState(() => _territoryId = null);
+      _select(customer);
+    } on SalesException {
+      if (mounted) _toast('Customer ${saved.code} is saved. Pick it from Select Customer.');
+    }
+  }
+
+  /// Puts [picked] on the delivery with its sales force, ship-to, contact and credit terms.
+  void _select(OrderCustomer picked) {
     final address = picked.addresses.where((a) => a.isDefault).firstOrNull;
     setState(() {
       _customer = picked;
+      _credit = null;
       _salesPersonId = picked.salesPersonId ?? _salesPersonId;
       _shipToId = address?.id;
       _shipping.text = address?.address ?? picked.address ?? '';
@@ -312,6 +428,7 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
       _termDays.text = '${picked.creditDays}';
       _paymentMethod = picked.creditDays > 0 ? 'CREDIT' : 'CASH';
     });
+    _loadCredit(picked.id);
   }
 
   Future<void> _pickDate() async {
@@ -393,7 +510,152 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
           maxLines: 3,
           decoration: salesFieldDecoration('Shipping Address', icon: Icons.edit_location_alt_rounded).copyWith(counterText: ''),
         ),
+        const SizedBox(height: 12),
+        TextField(controller: _referredBy, maxLength: 150, decoration: salesFieldDecoration('Referred By', icon: Icons.record_voice_over_outlined).copyWith(counterText: '')),
+        const SizedBox(height: 16),
+        const Text('Buyer (walk-in customer)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.inkSoft)),
+        const SizedBox(height: 8),
+        TextField(key: const Key('ship-Name'), controller: _buyerName, maxLength: 150, decoration: salesFieldDecoration('Name', icon: Icons.badge_outlined).copyWith(counterText: '')),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('ship-Mobile'),
+          controller: _buyerMobile,
+          keyboardType: TextInputType.phone,
+          maxLength: 30,
+          decoration: salesFieldDecoration('Mobile No', icon: Icons.phone_iphone_rounded).copyWith(counterText: ''),
+        ),
       ]),
+    );
+  }
+
+  /// A registered vehicle: its number, and its usual driver unless one is chosen.
+  void _pickVehicle(DeliveryVehicle v) {
+    _otherVehicle = false;
+    _vehicleId = v.id;
+    _vehicleNo.text = v.number;
+    if (v.driverEmployeeId != null && _driverId == null) _driverId = v.driverEmployeeId;
+    if ((v.driverName ?? '').isNotEmpty && _driverName.text.trim().isEmpty) _driverName.text = v.driverName!;
+    if ((v.driverContact ?? '').isNotEmpty && _driverPhone.text.trim().isEmpty) _driverPhone.text = v.driverContact!;
+    if ((v.securityCode ?? '').isNotEmpty && _security.text.trim().isEmpty) _security.text = v.securityCode!;
+  }
+
+  void _openVehicle() {
+    final m = _masters!;
+    Widget field(TextEditingController c, String label, int max, {IconData? icon, bool phone = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextField(
+            key: Key('vehicle-$label'),
+            controller: c,
+            maxLength: max,
+            keyboardType: phone ? TextInputType.phone : null,
+            decoration: salesFieldDecoration(label, icon: icon).copyWith(counterText: ''),
+          ),
+        );
+    Widget info(String label, String? value) => (value ?? '').trim().isEmpty
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 118, child: Text(label, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted))),
+              Expanded(child: Text(value!, style: const TextStyle(fontSize: 14, color: AppColors.ink))),
+            ]),
+          );
+    _dialog(
+      'Vehicle',
+      (set) {
+        final vehicle = m.vehicles.where((v) => v.id == _vehicleId).firstOrNull;
+        final driver = m.drivers.where((d) => d.id == _driverId).firstOrNull;
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_otherVehicle) ...[
+            Row(children: [
+              const Expanded(child: Text('Vehicle not in the list', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.inkSoft))),
+              TextButton(
+                onPressed: () => set(() {
+                  _otherVehicle = false;
+                  _vehicleNo.clear();
+                  for (final c in [_vehicleSize, _vehicleName, _chassis, _provider, _vehicleContact]) {
+                    c.clear();
+                  }
+                }),
+                child: const Text('PICK FROM LIST'),
+              ),
+            ]),
+            field(_vehicleNo, 'Vehicle Number (Others)', 40, icon: Icons.local_shipping_outlined),
+            field(_vehicleSize, 'Vehicle Size', 50),
+            field(_vehicleName, 'Vehicle Name', 100),
+            field(_chassis, 'Chassis No', 60),
+            field(_provider, 'Service Provider', 150),
+            field(_vehicleContact, 'Service Provider Contact No', 30, phone: true),
+          ] else ...[
+            SalesTapField(
+              label: 'Vehicle Number',
+              value: _vehicleNo.text.trim().isEmpty ? null : _vehicleNo.text.trim(),
+              placeholder: m.vehicles.isEmpty ? 'No vehicle is registered' : 'Select/Search Vehicle Number',
+              icon: Icons.keyboard_arrow_down_rounded,
+              onTap: () async {
+                final picked = await pickInventory<String>(
+                  context,
+                  'Vehicle Number',
+                  [
+                    for (final v in m.vehicles)
+                      (value: v.id, title: v.number, subtitle: [v.name, v.size, v.driverEmployeeName ?? v.driverName].whereType<String>().where((x) => x.isNotEmpty).join(' · '), search: '${v.number} ${v.name ?? ''}'),
+                    (value: '', title: 'Others', subtitle: 'A vehicle that is not in the list: type its details', search: 'others'),
+                  ],
+                  clearable: _vehicleId != null,
+                );
+                if (picked == null) return;
+                set(() {
+                  final v = m.vehicles.where((v) => v.id == picked.value).firstOrNull;
+                  if (v != null) {
+                    _pickVehicle(v);
+                  } else if (picked.value == '') {
+                    _otherVehicle = true;
+                    _vehicleId = null;
+                    _vehicleNo.clear();
+                  } else {
+                    _vehicleId = null;
+                    _vehicleNo.clear();
+                  }
+                });
+              },
+            ),
+            const SizedBox(height: 8),
+            if (vehicle != null) ...[
+              info('Vehicle Size', vehicle.size),
+              info('Chassis No', vehicle.chassisNumber),
+              info('Vehicle Name', vehicle.name),
+              info('Service Provider', vehicle.serviceProvider),
+              info('Contact No', vehicle.contactNumber),
+              const SizedBox(height: 8),
+            ],
+          ],
+          SalesTapField(
+            label: 'Driver',
+            value: driver?.name,
+            placeholder: 'Select driver (employee)',
+            icon: Icons.keyboard_arrow_down_rounded,
+            onTap: () async {
+              final picked = await pickInventory<String>(
+                context,
+                'Driver',
+                [for (final d in m.drivers) (value: d.id, title: d.name, subtitle: [d.code, d.mobile].whereType<String>().where((x) => x.isNotEmpty).join(' · '), search: '${d.name} ${d.code ?? ''} ${d.mobile ?? ''}')],
+                clearable: _driverId != null,
+              );
+              if (picked == null) return;
+              set(() {
+                _driverId = picked.value;
+                final d = m.drivers.where((d) => d.id == picked.value).firstOrNull;
+                if ((d?.mobile ?? '').isNotEmpty && _driverPhone.text.trim().isEmpty) _driverPhone.text = d!.mobile!;
+              });
+            },
+          ),
+          const SizedBox(height: 12),
+          field(_driverName, 'Driver Name (External)', 100, icon: Icons.person_outline_rounded),
+          field(_driverPhone, 'Contact No', 30, icon: Icons.call_rounded, phone: true),
+          field(_security, 'Security Code', 40, icon: Icons.password_rounded),
+          field(_transporter, 'Transporter', 150, icon: Icons.business_rounded),
+        ]);
+      },
     );
   }
 
@@ -472,6 +734,29 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
         ),
         const SizedBox(height: 12),
         TextField(controller: _remarks, maxLength: 500, minLines: 1, maxLines: 3, decoration: salesFieldDecoration('Remarks', icon: Icons.map_outlined).copyWith(counterText: '')),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: TextField(key: const Key('opt-Challan'), controller: _challan, maxLength: 30, decoration: salesFieldDecoration('Challan No').copyWith(counterText: '', hintText: 'Blank = next number'))),
+          const SizedBox(width: 10),
+          Expanded(child: TextField(controller: _vatChallan, maxLength: 40, decoration: salesFieldDecoration('VAT Challan No').copyWith(counterText: ''))),
+        ]),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: TextField(controller: _refInvoice, maxLength: 60, decoration: salesFieldDecoration('Ref Invoice').copyWith(counterText: ''))),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SalesTapField(
+              label: 'Delivery Time',
+              value: _time?.format(context),
+              placeholder: 'Time',
+              icon: Icons.schedule_rounded,
+              onTap: () async {
+                final picked = await showTimePicker(context: context, initialTime: _time ?? TimeOfDay.now(), helpText: 'Delivery Time');
+                if (picked != null) set(() => _time = picked);
+              },
+            ),
+          ),
+        ]),
       ]),
     );
   }
@@ -581,6 +866,8 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
     final offices = widget.scope.offices;
     final warehouses = [for (final w in m.warehouses) if (w.officeId == _officeId) w];
     final hasCustomer = o != null || _customer != null;
+    final credit = _credit;
+    String money(double? v) => v == null ? 'No limit' : taka(v).replaceFirst('৳ ', '');
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
       children: [
@@ -609,7 +896,10 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
               onChanged: (v) => setState(() {
                 _territoryId = v;
                 final name = m.territories.where((t) => t.id == v).firstOrNull?.name;
-                if (v != null && _customer != null && _customer!.territory != name) _customer = null;
+                if (v != null && _customer != null && _customer!.territory != name) {
+                  _customer = null;
+                  _credit = null;
+                }
               }),
             ),
             const SizedBox(height: 12),
@@ -617,10 +907,20 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
         ],
         Row(children: [
           if (o == null) ...[
-            Expanded(child: SalesTapField(label: 'Select Customer', required: true, value: _customer?.label, placeholder: 'Select Customer', icon: Icons.keyboard_arrow_down_rounded, onTap: _pickCustomer)),
-            const SizedBox(width: 10),
+            Expanded(
+              child: SalesTapField(label: 'Select Customer', required: true, compact: true, value: _customer?.label, placeholder: 'Select Customer', icon: Icons.keyboard_arrow_down_rounded, onTap: _pickCustomer),
+            ),
+            if (_customerScope != null)
+              IconButton(
+                tooltip: 'Add Customer',
+                onPressed: _addCustomer,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                icon: const Icon(Icons.group_add_rounded, color: AppColors.accent, size: 28),
+              )
+            else
+              const SizedBox(width: 10),
           ],
-          Expanded(child: SalesTapField(label: 'Create Date', value: quotationDate(_date), icon: Icons.calendar_month_rounded, onTap: _pickDate)),
+          Expanded(child: SalesTapField(label: 'Create Date', compact: true, value: quotationDate(_date), icon: Icons.calendar_month_rounded, onTap: _pickDate)),
         ]),
         const SizedBox(height: 12),
         Row(children: [
@@ -657,15 +957,16 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
           const Padding(padding: EdgeInsets.fromLTRB(4, 8, 4, 0), child: Text('This office has no warehouse. Add one in Configuration.', style: TextStyle(fontSize: 13, color: AppColors.danger))),
         if (hasCustomer) ...[
           const SizedBox(height: 14),
-          Container(
-            decoration: BoxDecoration(color: AppColors.accentSoft, borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.accent, width: 1.2)),
+          Material(
+            color: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(14),
             child: Row(children: [
-              for (final (name, onTap) in [('Shipping', _openShipping), ('Terms', _openTerms), ('Options', _openOptions)])
+              for (final (name, onTap) in [('Shipping', _openShipping), ('Vehicle', _openVehicle), ('Terms', _openTerms), ('Options', _openOptions)])
                 Expanded(
-                  child: InkWell(
-                    onTap: onTap,
-                    borderRadius: BorderRadius.circular(18),
-                    child: SizedBox(height: 52, child: Center(child: Text(name, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: AppColors.accent)))),
+                  child: TextButton(
+                    onPressed: onTap,
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 50), padding: const EdgeInsets.symmetric(horizontal: 2)),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: Text(name, style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.accentStrong))),
                   ),
                 ),
             ]),
@@ -679,6 +980,33 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Price Including VAT', style: TextStyle(fontSize: 16, color: AppColors.inkSoft)),
         ),
+        if (hasCustomer) ...[
+          Row(children: [
+            Expanded(child: OrderTile(label: 'Cr Lmt', value: _creditLoading ? '…' : credit == null ? '-' : money(credit.creditLimit))),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OrderTile(label: 'CL', value: _creditLoading ? '…' : credit == null ? '-' : money(credit.available), color: credit?.available != null && credit!.available! < 0 ? AppColors.danger : null),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: OrderTile(label: 'Item Total', value: taka(orderTotals(_allLines, priceIncludesVat: _includesVat).itemsTotal))),
+          ]),
+          if (credit != null && (credit.outstanding > 0 || credit.overdue > 0)) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (credit.outstanding > 0) OrderChip(label: 'Due', value: taka(credit.outstanding), color: AppColors.warning),
+              if (credit.overdue > 0) OrderChip(label: 'Overdue', value: taka(credit.overdue), color: AppColors.danger),
+            ]),
+          ],
+          if (_vehicleSummary.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Row(children: [
+                const Icon(Icons.local_shipping_outlined, size: 18, color: AppColors.inkMuted),
+                const SizedBox(width: 6),
+                Expanded(child: Text(_vehicleSummary, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft))),
+              ]),
+            ),
+        ],
       ],
     );
   }
@@ -879,6 +1207,9 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
               'Delivery ${orderDate(_date)} · ${_masters!.warehouses.where((w) => w.id == _warehouseId).firstOrNull?.name ?? ''}',
               if ((p.shippingAddress ?? '').isNotEmpty) 'Ship to: ${p.shippingAddress}',
               if (_contact.isNotEmpty) 'Contact: $_contact',
+              if (_vehicleSummary.isNotEmpty) 'Vehicle: $_vehicleSummary',
+              if (_challan.text.trim().isNotEmpty) 'Challan: ${_challan.text.trim()}',
+              if (_time != null) 'Delivery time: ${_time!.format(context)}',
               _includesVat ? 'Prices include VAT' : 'Prices exclude VAT',
             ].join('\n'),
             style: const TextStyle(fontSize: 14, height: 1.5, color: AppColors.inkSoft),
@@ -889,35 +1220,6 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
       ],
     );
   }
-}
-
-extension on DeliveryInput {
-  DeliveryInput withPaid(double paid) => DeliveryInput(
-        officeId: officeId,
-        warehouseId: warehouseId,
-        salesOrderId: salesOrderId,
-        customerId: customerId,
-        deliveryDate: deliveryDate,
-        salesPersonId: salesPersonId,
-        shipToAddressId: shipToAddressId,
-        shippingAddress: shippingAddress,
-        contactPerson: contactPerson,
-        refCustomerPo: refCustomerPo,
-        refCustomerPoDate: refCustomerPoDate,
-        refProjectOutlet: refProjectOutlet,
-        remarks: remarks,
-        terms: terms,
-        salesType: salesType,
-        paymentMethod: paymentMethod,
-        paymentTermDays: paymentTermDays,
-        priceIncludesVat: priceIncludesVat,
-        discountAmount: discountAmount,
-        deliveryCharge: deliveryCharge,
-        unloadingCharge: unloadingCharge,
-        paidAmount: paid,
-        orderLines: orderLines,
-        lines: lines,
-      );
 }
 
 /// An order line: ordered, delivered, what is left, and the quantity going now.

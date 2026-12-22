@@ -74,7 +74,7 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
 
   bool get _editing => widget.id != null;
   bool get _maySave => widget.scope.may(_editing ? 'edit' : 'create');
-  bool get _mayAdd => widget.scope.may('create') || widget.scope.may('edit');
+  bool get _mayAdd => widget.scope.may('create');
 
   @override
   void initState() {

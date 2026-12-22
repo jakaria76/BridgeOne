@@ -64,8 +64,11 @@ BoxDecoration _glass([double radius = 20]) => BoxDecoration(
 /// RTM › Retail Order: today's outlets of the picked Base Point › Route › Market, with what
 /// each ordered, and Take Order (at the outlet only: within 50 m of its saved location).
 class RetailOrderScreen extends StatefulWidget {
-  const RetailOrderScreen({super.key, required this.auth, this.now, this.locator, this.photo, this.share, this.shareFile});
+  const RetailOrderScreen({super.key, required this.auth, this.now, this.locator, this.photo, this.share, this.shareFile, this.focus});
   final AuthService auth;
+
+  /// A scanned outlet (Quick Access › Scan QR): its Base Point › Route › Market, searched by its code.
+  final ({List<String> path, String code})? focus;
   final DateTime? now;
   final Locator? locator;
   final PhotoPicker? photo;
@@ -74,7 +77,8 @@ class RetailOrderScreen extends StatefulWidget {
   /// Shares the order PDF.
   final FileSharer? shareFile;
 
-  static Future<void> open(BuildContext context, AuthService auth) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RetailOrderScreen(auth: auth)));
+  static Future<void> open(BuildContext context, AuthService auth, {({List<String> path, String code})? focus}) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => RetailOrderScreen(auth: auth, focus: focus)));
 
   @override
   State<RetailOrderScreen> createState() => _RetailOrderScreenState();
@@ -88,7 +92,8 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
   List<SheetOutlet>? _rows;
   String? _error;
   bool _loading = false;
-  String _search = '';
+  late String _search = widget.focus?.code ?? '';
+  late final _searchText = TextEditingController(text: _search);
   _Filter _filter = _Filter.all;
   String? _busyOutlet;
 
@@ -102,14 +107,23 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
     _start();
   }
 
+  @override
+  void dispose() {
+    _searchText.dispose();
+    super.dispose();
+  }
+
   Future<void> _start() async {
     setState(() => _error = null);
     try {
       final areas = await _api.areas();
       if (!mounted) return;
+      final path = widget.focus?.path ?? const <String>[];
       setState(() {
         _areas = areas;
-        _basePoint = areas.basePoints.firstOrNull?.id;
+        _basePoint = path.elementAtOrNull(0) ?? areas.basePoints.firstOrNull?.id;
+        _route = path.elementAtOrNull(1);
+        _market = path.elementAtOrNull(2);
       });
       await _load();
     } on OutletException catch (e) {
@@ -503,6 +517,7 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
                               ),
                               const SizedBox(height: 12),
                               TextField(
+                                controller: _searchText,
                                 onChanged: (v) => setState(() => _search = v.trim()),
                                 decoration: InputDecoration(
                                   hintText: 'Search by Outlet Name',

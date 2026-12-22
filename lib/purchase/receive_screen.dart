@@ -50,10 +50,16 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> {
   List<String> _itemTypes = const [];
   List<PurchaseOrderRow>? _orders;
   List<GoodsReceipt>? _receipts;
-  late _Filter _filter = _initial;
   String? _error;
 
-  _Filter get _initial => (officeId: null, supplierId: null, from: _api.today.subtract(const Duration(days: 31)), to: _api.today, type: null, itemType: null);
+  /// Only the newest search, filter or tab may fill the list.
+  var _asked = 0;
+
+  /// Each tab has its own filter. Every order still due shows, however old it is; receipts show the last month.
+  late final _filters = [_initialOf(0), _initialOf(1)];
+  _Filter get _filter => _filters[_tab];
+  _Filter _initialOf(int tab) =>
+      (officeId: null, supplierId: null, from: tab == 0 ? null : _api.today.subtract(const Duration(days: 31)), to: tab == 0 ? null : _api.today, type: null, itemType: null);
 
   @override
   void initState() {
@@ -69,6 +75,8 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> {
   }
 
   Future<void> _load() async {
+    final asked = ++_asked;
+    bool current() => mounted && asked == _asked;
     setState(() => _error = null);
     try {
       final scope = _scope ?? await _api.scope();
@@ -77,14 +85,14 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> {
       final f = _filter;
       if (_tab == 0) {
         final rows = await _api.approvedOrders(scope, search: _search.text, officeId: f.officeId, supplierId: f.supplierId, from: f.from, to: f.to);
-        if (mounted) setState(() => _orders = rows);
+        if (current()) setState(() => _orders = rows);
       } else {
         final rows = await _api.list(scope, search: _search.text, officeId: f.officeId, supplierId: f.supplierId, from: f.from, to: f.to, type: f.type, itemType: f.itemType);
-        if (mounted) setState(() => _receipts = rows);
+        if (current()) setState(() => _receipts = rows);
       }
       if (mounted) setState(() => _scope = scope);
     } on SalesException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (current()) setState(() => _error = e.message);
     }
   }
 
@@ -104,7 +112,7 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> {
   Future<void> _receive(PurchaseOrderRow po) async {
     final saved = await ReceiveFormScreen.open(context, api: _api, scope: _scope!, order: po);
     if (saved == null || !mounted) return;
-    _toast(saved.status == 'DRAFT' ? '${saved.number} saved; stock is booked once its Goods Receipt approval is complete.' : '${saved.number} posted: goods received into ${po.warehouse ?? 'the warehouse'}.');
+    _toast(saved.status == 'DRAFT' ? '${saved.number} saved; stock is booked once its Goods Receipt approval is complete.' : '${saved.number} posted: the goods are in stock.');
     await _reload();
   }
 
@@ -193,11 +201,11 @@ class _ReceiveListScreenState extends State<ReceiveListScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (_) => _FilterSheet(scope: scope, options: o, itemTypes: _itemTypes, initial: _filter, reset: _initial, today: _api.today, receipts: _tab == 1),
+      builder: (_) => _FilterSheet(scope: scope, options: o, itemTypes: _itemTypes, initial: _filter, reset: _initialOf(_tab), today: _api.today, receipts: _tab == 1),
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _filter = picked;
+      _filters[_tab] = picked;
       _orders = null;
       _receipts = null;
     });
@@ -517,6 +525,7 @@ class ReceiveDetailsScreen extends StatelessWidget {
                     row('Total VAT', _n(vat)),
                     row('Discount (${discountPct.toStringAsFixed(2)}%)', _n(discount)),
                     row('Others Cost', _n(g.othersCost)),
+                    if (g.vds > 0) row('VDS', _n(g.vds)),
                     if (g.returned > 0) row('Returned', _n(g.returned)),
                     row('Pending', _n(g.pending)),
                     row('Net Amount', _n(g.total), bold: true),

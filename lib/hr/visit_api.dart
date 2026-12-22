@@ -1,4 +1,5 @@
 import '../core/database.dart';
+import 'workspace_access.dart';
 import '../core/device.dart';
 import '../core/device_rules.dart';
 
@@ -149,6 +150,8 @@ class VisitApi {
 
   /// Logs a visit here and now at the phone's position.
   Future<void> create({required String name, required String address, required String reason, required double latitude, required double longitude, double? accuracy}) => _guard(() async {
+        final refusal = await workspaceRefusal(db, userId, attendancePages, 'visits');
+        if (refusal != null) throw VisitException(refusal);
         if (name.trim().isEmpty) throw VisitException('Enter the visit name.');
         if (address.trim().isEmpty) throw VisitException('Enter the address.');
         if (reason.trim().isEmpty) throw VisitException('Enter the reason for the visit.');

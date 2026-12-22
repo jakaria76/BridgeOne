@@ -85,9 +85,11 @@ class _PurchaseOrderFormScreenState extends State<PurchaseOrderFormScreen> {
     setState(() => _error = null);
     try {
       final o = await widget.api.options(widget.scope);
+      final maySupplier = await widget.api.mayAddSupplier();
       if (!mounted) return;
       setState(() {
         _o = o;
+        _maySupplier = maySupplier;
         final e = widget.edit;
         if (e == null) {
           _officeId = o.defaultOfficeId;
@@ -174,6 +176,8 @@ class _PurchaseOrderFormScreenState extends State<PurchaseOrderFormScreen> {
       _toast(e.message);
     }
   }
+
+  var _maySupplier = false;
 
   Future<void> _addSupplier() async {
     final officeId = _officeId;
@@ -541,7 +545,7 @@ class _PurchaseOrderFormScreenState extends State<PurchaseOrderFormScreen> {
       _drop<String>('Inventory Type', _inventoryType, [for (final t in _inventoryTypes) (t, t)], (v) => setState(() => _inventoryType = v ?? 'Inventory Item')),
       Align(
         alignment: Alignment.centerRight,
-        child: TextButton.icon(onPressed: widget.scope.may('create') ? _addSupplier : null, icon: const Icon(Icons.add_rounded), label: const Text('Add New Supplier')),
+        child: TextButton.icon(onPressed: _maySupplier ? _addSupplier : null, icon: const Icon(Icons.add_rounded), label: const Text('Add New Supplier')),
       ),
       SalesTapField(label: 'Supplier', value: supplier?.name, placeholder: 'Select Supplier', icon: Icons.keyboard_arrow_down_rounded, onTap: _pickSupplier, required: true),
       _text('ship', 'Shipping Address', max: 100),
