@@ -4,16 +4,17 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../auth/auth_service.dart';
+import '../core/app_icons.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../sales/quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField, salesFieldDecoration;
-import '../sales/quotation_screen.dart' show QuotationEmpty, QuotationHeader, QuotationProblem, quotationDate, quotationGradient, quotationQty;
+import '../sales/quotation_screen.dart' show QuotationEmpty, QuotationProblem, quotationDate, quotationGradient, quotationQty;
 import '../sales/report_screen.dart' show SalesPickSheet, reportResultViews, shareReportCsv;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'outlet_api.dart' show AreaNode, OutletException;
 import 'outlet_screen.dart' show OptionSheet;
+import 'rtm_style.dart';
 import 'retail_order_api.dart';
 import 'rtm_access.dart';
 import 'rtm_order_report_api.dart';
@@ -41,11 +42,11 @@ class _Page extends StatelessWidget {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: RtmCanvas(
           child: SafeArea(
             bottom: false,
             child: Column(children: [
-              QuotationHeader(title: title, trailing: trailing),
+              RtmHeader(title: title, trailing: trailing),
               Expanded(child: onRefresh == null ? list : LogoRefresh(onRefresh: onRefresh!, child: list)),
             ]),
           ),
@@ -145,7 +146,7 @@ class _RtmSalesAnalyticsScreenState extends State<RtmSalesAnalyticsScreen> {
           hintText: 'Search ${rtmReports.length} reports',
           prefixIcon: const Icon(Icons.search_rounded),
           filled: true,
-          fillColor: Colors.white.withValues(alpha: 0.85),
+          fillColor: Colors.white,
           contentPadding: const EdgeInsets.symmetric(vertical: 16),
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Colors.white)),
           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Colors.white)),
@@ -155,7 +156,7 @@ class _RtmSalesAnalyticsScreenState extends State<RtmSalesAnalyticsScreen> {
       for (final r in shown) ...[
         Material(
           key: Key('report-${r.key}'),
-          color: Colors.white.withValues(alpha: 0.92),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(20),
           child: InkWell(
             borderRadius: BorderRadius.circular(20),
@@ -163,12 +164,16 @@ class _RtmSalesAnalyticsScreenState extends State<RtmSalesAnalyticsScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
               child: Row(children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(gradient: quotationGradient, borderRadius: BorderRadius.circular(16)),
-                  child: Icon(r.icon, color: Colors.white),
-                ),
+                // The team's logo for the report, else its icon on the page's gradient.
+                if (appIconAsset(r.label) != null)
+                  AppIcon(r.label, fallback: r.icon, size: 48)
+                else
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(gradient: quotationGradient, borderRadius: BorderRadius.circular(16)),
+                    child: Icon(r.icon, color: Colors.white),
+                  ),
                 const SizedBox(width: 14),
                 Expanded(child: Text(r.label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink))),
                 const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft),
@@ -578,7 +583,7 @@ class _RtmOrderReportScreenState extends State<RtmOrderReportScreen> {
           label: Text('$label ($n)'),
           labelStyle: TextStyle(color: on ? Colors.white : color, fontWeight: FontWeight.w600),
           selectedColor: color,
-          backgroundColor: Colors.white.withValues(alpha: 0.9),
+          backgroundColor: Colors.white,
           side: BorderSide(color: color.withValues(alpha: 0.5)),
           onSelected: (_) => setState(() => _stage = s),
         ),
@@ -699,7 +704,7 @@ class _OrderCard extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
         key: Key('order-${o.number}'),
-        color: Colors.white.withValues(alpha: 0.94),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
@@ -935,7 +940,7 @@ class _RtmOutletReportScreenState extends State<RtmOutletReportScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: _only == m ? m.color.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.9),
+                  color: _only == m ? m.color.withValues(alpha: 0.15) : Colors.white,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: _only == m ? m.color : Colors.white),
                 ),
@@ -1007,7 +1012,7 @@ class _OutletMap extends StatelessWidget {
           child: Center(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.95), borderRadius: BorderRadius.circular(16), boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8)]),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 8)]),
               child: child,
             ),
           ),
@@ -1048,7 +1053,7 @@ class _OutletLine extends StatelessWidget {
       key: Key('outlet-${o.code}'),
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
-      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.94), borderRadius: BorderRadius.circular(18)),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(Icons.location_on_rounded, color: m.color, size: 26),
         const SizedBox(width: 10),

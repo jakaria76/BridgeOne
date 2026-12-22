@@ -6,10 +6,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../auth/auth_service.dart';
 import '../core/money.dart';
 import '../core/place.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem, leaveDate;
 import '../profile/profile_photo.dart' show ProfilePhotos;
+import 'rtm_style.dart';
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
 import 'outlet_screen.dart' show OutletMap, openInGoogleMaps;
@@ -145,15 +145,15 @@ class _OutletDetailsScreenState extends State<OutletDetailsScreen> {
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
-            gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE9EEFA)]),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-            boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+            color: Colors.white,
+            border: Border.all(color: rtmLine),
+            boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          child: Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: AppColors.ink)),
             const Padding(padding: EdgeInsets.only(top: 10, bottom: 4), child: Divider(height: 1, color: AppColors.line)),
             ...children,
-          ]),
+          ])),
         ),
       );
 
@@ -161,17 +161,17 @@ class _OutletDetailsScreenState extends State<OutletDetailsScreen> {
   Widget build(BuildContext context) {
     final o = _outlet;
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           bottom: false,
           child: Column(children: [
             Container(
-              color: Colors.white.withValues(alpha: 0.5),
-              padding: const EdgeInsets.all(8),
+              decoration: rtmHeaderDecoration,
+              padding: rtmHeaderPadding,
               child: Row(children: [
                 IconButton(tooltip: 'Back', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink)),
                 const SizedBox(width: 12),
-                const Expanded(child: Text('Outlet Details', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink))),
+                const Expanded(child: Text('Outlet Details', style: rtmTitleStyle)),
               ]),
             ),
             Expanded(
@@ -270,9 +270,9 @@ class _OutletDetailsScreenState extends State<OutletDetailsScreen> {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
-          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE6EBFA)]),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-          boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+          color: Colors.white,
+          border: Border.all(color: rtmLine),
+          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
         ),
         child: Row(children: [
           GestureDetector(
@@ -280,7 +280,7 @@ class _OutletDetailsScreenState extends State<OutletDetailsScreen> {
             child: Container(
               width: 92,
               height: 92,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: Colors.white, width: 3), boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 8)]),
+              decoration: BoxDecoration(shape: BoxShape.circle, color: Colors.white, border: Border.all(color: Colors.white, width: 3), boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 8)]),
               clipBehavior: Clip.antiAlias,
               child: _picture != null
                   ? Image.memory(_picture!, fit: BoxFit.cover, semanticLabel: 'Outlet picture')

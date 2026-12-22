@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'access/developer_api.dart';
 import 'auth/auth_service.dart';
 import 'core/api_client.dart';
 import 'core/app_settings.dart';
@@ -23,6 +22,7 @@ import 'screens/splash_screen.dart';
 import 'security/app_lock.dart';
 import 'security/lock_screen.dart';
 import 'settings/reminders.dart';
+import 'notifications/push_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,7 +36,6 @@ Future<void> main() async {
   SalesAccess.chosenUnit = AppSettings.instance.unitOf;
   ProfilePhotos.store = CloudinaryStore.fromJson(env);
   ItemImages.base = env['ERP_PUBLIC_URL'] as String?;
-  DeveloperApi.smtp = SmtpConfig.fromJson(env);
   final settings = AppSettings.instance;
   void applySettings() {
     unawaited(SecureScreen.setAlways(settings.blockScreenshots));
@@ -45,6 +44,9 @@ Future<void> main() async {
 
   settings.addListener(applySettings);
   applySettings();
+  // Push notifications (Firebase), when the build has the project's google-services.json.
+  unawaited(PushService.init());
+  AuthService.beforeSignOut = PushService.unregister;
   final auth = AuthService(Database(url: _databaseUrl(env)), ApiClient());
   AppLock.instance.attach(auth);
   unawaited(auth.restore());
@@ -99,12 +101,7 @@ class _BridgeOneAppState extends State<BridgeOneApp> {
               lock: AppLock.instance,
               auth: auth,
               ready: _splashDone,
-              // A corner ribbon on every page while a developer runs the app as master.
-              child: ListenableBuilder(
-                listenable: auth,
-                builder: (context, page) => auth.developer && auth.signedIn ? Banner(message: 'DEVELOPER', location: BannerLocation.topEnd, color: const Color(0xFF312E81), child: page) : page!,
-                child: child!,
-              ),
+              child: child!,
             ),
           ),
         ),
@@ -117,7 +114,7 @@ class _BridgeOneAppState extends State<BridgeOneApp> {
           final Widget page = !_splashDone || auth.restoring
               ? SplashScreen(key: const ValueKey('splash'), onFinished: () => setState(() => _splashDone = true))
               : auth.signedIn
-              // A new key when the login changes (a developer coming or going): the home starts afresh.
+              // A new key when the login changes: the home starts afresh.
               ? HomeScreen(key: ValueKey('home-${auth.user!.id}'), auth: auth)
               : LoginScreen(key: const ValueKey('login'), auth: auth);
           return AnimatedSwitcher(duration: const Duration(milliseconds: 450), child: page);

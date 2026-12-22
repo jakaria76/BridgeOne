@@ -325,7 +325,7 @@ void main() {
     expect(api.created!.employeeId, 'e9');
     expect(api.created!.phone, '01733333333');
     expect(api.created!.groupId, 'g1');
-    expect(find.text('PERMISSION GROUPS'), findsOneWidget);
+    expect(find.text('Permission groups'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -544,12 +544,11 @@ void main() {
     await open(tester, FakeAccess(actor: const AccessActor(id: 'me', name: 'A', master: false, grants: {})));
     expect(find.textContaining('cannot manage access'), findsOneWidget);
     expect(find.text('People & their access'), findsNothing);
-    expect(find.text('Business setup (CPanel)'), findsNothing, reason: 'only master logins see the CPanel');
   });
 
-  testWidgets('a master sees the CPanel in Team Access', (tester) async {
+  testWidgets('there is no CPanel in Team Access, not even for a master', (tester) async {
     await open(tester, FakeAccess());
-    await tester.scrollUntilVisible(find.text('Business setup (CPanel)'), 200);
-    expect(find.text('Business setup (CPanel)'), findsOneWidget);
+    expect(find.textContaining('CPanel'), findsNothing);
+    expect(find.text('BRIDGE ONE DEVELOPERS'), findsNothing);
   });
 }

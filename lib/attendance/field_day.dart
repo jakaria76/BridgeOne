@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../core/database.dart';
 import '../hr/workspace_access.dart';
 import '../core/device_rules.dart';
+import 'sales_area.dart';
 
 /// The SR Attendance Config rules that apply to the signed-in employee (set in the ERP).
 class CheckInRules {
@@ -93,7 +94,7 @@ class AttendanceException implements Exception {
 ///
 /// The employee is always the one linked to the signed-in login (`employees.userId`).
 class FieldDayApi {
-  FieldDayApi(this.db, {required this.userId, required this.userName, required this.deviceId});
+  FieldDayApi(this.db, {required this.userId, required this.userName, required this.deviceId, this.places});
   final Database db;
   final String userId;
 
@@ -103,6 +104,10 @@ class FieldDayApi {
   /// This phone's ID: attendance is given only from the employee's approved phone
   /// (HR › Location & Device). Null when it could not be read.
   final String? deviceId;
+
+  /// Bangladesh's districts and upazilas, to put Sales Setup on the map; without them there is no
+  /// sales area.
+  final Future<BdPlaces> Function()? places;
 
   static const selfieUnavailable = 'Your attendance rules ask for a selfie, which this app cannot save yet. Give Day In from the ERP, or ask your administrator.';
 
@@ -118,6 +123,35 @@ class FieldDayApi {
   }
 
   Future<FieldDay> today() => _guard(() => _today(db.query));
+
+  /// The phone and places registered for attendance, seen from this phone ([deviceId]). Null when
+  /// the login has no employee.
+  Future<Registration?> registration() => _guard(() async {
+        final self = await _self(db.query);
+        return self == null ? null : DeviceRules.registration(db.query, self['id'] as String, deviceId);
+      });
+
+  /// The employee's sales area from Sales Setup, with the circle that covers it. Null when the
+  /// login has no employee, the employee is not assigned in Sales Setup, or [places] is not given.
+  Future<SalesArea?> area() => _guard(() async {
+        final self = await _self(db.query);
+        final read = places;
+        return self == null || read == null ? null : SalesAreaApi.forEmployee(db.query, self['id'] as String, places: read);
+      });
+
+  /// Widens the sales area for this employee to the choice nearest [radiusM] (the minimum, 2 km
+  /// or 4 km more); null or the minimum goes back to the minimum. Gives the area as it is then.
+  Future<SalesArea?> chooseAreaRadius(double? radiusM) => _guard(() async {
+        final self = await _self(db.query);
+        if (self == null) throw AttendanceException('Your login is not linked to an employee record yet.');
+        final now = await area();
+        final min = now?.minimum?.radiusM;
+        if (now == null || min == null) throw AttendanceException('Your sales area is not on the map yet.');
+        final pick = radiusM == null ? null : now.nearestOption(radiusM);
+        final keep = pick == null || pick <= min ? null : pick;
+        await SalesAreaApi.choose(db.query, self['id'] as String, keep);
+        return area();
+      });
 
   /// Checks in or out at the given position, after the SR Attendance Config's rules.
   Future<FieldDay> punch({required bool checkIn, required double latitude, required double longitude, required double accuracy, List<int>? selfie}) => _guard(() async {
@@ -172,7 +206,16 @@ class FieldDayApi {
               final where = place == 'FIXED_POINT' ? 'the Day In point' : 'the nearest outlet of your area';
               final block = config['outsideAction'] == 'BLOCK';
               if (checkIn) {
-                if (distanceM == null) {
+                // No outlet located yet: the circle covering the sales area instead.
+                final read = this.places;
+                final area = distanceM == null && place == 'NEAR_OUTLET' && read != null ? (await SalesAreaApi.forEmployee(q, employeeId, places: read))?.circle : null;
+                if (area != null) {
+                  final beyond = area.distanceTo(latitude, longitude) - area.radiusM;
+                  if (beyond > 0) {
+                    if (block) throw AttendanceException('You are ${SalesArea.size(beyond)} outside your sales area; give Day In inside it.');
+                    outOfArea = true;
+                  }
+                } else if (distanceM == null) {
                   if (block) throw AttendanceException('No outlet of your area has a location yet, so your Day In place cannot be checked. Ask your supervisor.');
                   outOfArea = true;
                 } else if (distanceM > radius) {

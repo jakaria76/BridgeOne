@@ -49,3 +49,7 @@ app.*.map.json
 
 # Database link, bundled into the app as an asset (secret: never commit)
 env/*.json
+
+# Firebase: the project config (android/app) and never a service account key
+android/app/google-services.json
+*service-account*.json

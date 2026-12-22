@@ -293,26 +293,25 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: RegistrationScreen(auth: auth)));
     await tester.pumpAndSettle();
 
-    expect(find.text('REGISTERED DEVICES'), findsOneWidget);
-    expect(find.text('No device registered'), findsOneWidget);
-    expect(find.text('No location registered'), findsOneWidget);
+    // The steps, this phone not registered yet with one button to do it, places optional.
+    expect(find.text('Register\nthis phone'), findsOneWidget);
+    expect(find.text('YOUR PHONE'), findsOneWidget);
+    expect(find.text('Not registered'), findsOneWidget);
+    expect(find.text('YOUR PLACES · OPTIONAL'), findsOneWidget);
+    expect(find.byKey(const Key('add-place')), findsOneWidget);
     expect(find.text('Approvals'), findsNothing);
 
-    await tester.tap(find.byType(FloatingActionButton));
-    await tester.pumpAndSettle();
-    expect(find.text('Add Location'), findsOneWidget);
-    await tester.tap(find.text('Device Registration'));
+    await tester.tap(find.byKey(const Key('register-this-phone')));
     await tester.pumpAndSettle();
     expect(find.text('phone-1'), findsOneWidget);
-    expect(find.text('Rubel phone (Xiaomi 14)'), findsOneWidget);
+    expect(find.text('Rubel phone (Xiaomi 14)'), findsWidgets); // on the card and in the dialog
     await tester.tap(find.text('Register'));
     await tester.pumpAndSettle();
 
     expect(db.devices.single['deviceId'], 'phone-1');
-    expect(find.text('No device registered'), findsNothing);
-    expect(find.text('Pending'), findsOneWidget);
-    expect(find.text('This phone'), findsOneWidget);
-    expect(find.text('Withdraw'), findsOneWidget);
+    expect(find.text('Waiting for approval'), findsOneWidget);
+    expect(find.byKey(const Key('register-this-phone')), findsNothing);
+    expect(find.text('Withdraw registration'), findsOneWidget);
   });
 
   testWidgets('an approver opens the approvals and approves', (tester) async {

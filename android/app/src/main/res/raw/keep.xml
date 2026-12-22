@@ -1,3 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Named only from Dart (lib/settings/reminders.dart), so a release build would drop it. -->
-<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notify" />
+<!-- Named only from Dart (lib/settings/reminders.dart) or by the push sender (bin/push_sender.dart),
+     so a release build would drop them. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/ic_notify,@drawable/ic_stat_bridge,@drawable/notification_logo" />

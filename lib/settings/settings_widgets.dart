@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 
-import '../core/soft_background.dart';
+import '../core/app_icons.dart';
 import '../core/theme.dart';
+
+/// The app's page colours, as on the Sales, HR and Menu tabs.
+const settingsCanvas = Color(0xFFF2F5FA);
+const _cardLine = Color(0xFFEDF1F6);
+const _rowLine = Color(0xFFF0F3F7);
 
 void settingsToast(BuildContext context, String text, {bool error = false}) {
   ScaffoldMessenger.of(context)
@@ -23,7 +28,8 @@ Future<bool> settingsConfirm(BuildContext context, {required String title, requi
     ) ??
     false;
 
-/// A settings page: back button, title and an action over a list on the soft background.
+/// A settings page in the app's style: a white band with the back button, title and an action,
+/// over the list on the light grey page.
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.title, required this.children, this.subtitle, this.action, this.bottom}) : itemCount = 0, itemBuilder = null;
 
@@ -41,19 +47,26 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        body: SoftBackground(
+        backgroundColor: settingsCanvas,
+        body: ColoredBox(
+          color: settingsCanvas,
           child: SafeArea(
             bottom: false,
             child: Column(children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+                decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: _cardLine))),
+                padding: const EdgeInsets.fromLTRB(6, 10, 16, 10),
                 child: Row(children: [
-                  IconButton(tooltip: 'Back', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink)),
-                  const SizedBox(width: 12),
+                  IconButton(
+                    tooltip: 'Back',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+                    icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink),
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink)),
+                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: AppColors.ink)),
                       if (subtitle != null) Text(subtitle!, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted)),
                     ]),
                   ),
@@ -71,7 +84,7 @@ class SettingsPage extends StatelessWidget {
               ),
               if (bottom != null)
                 Container(
-                  color: Colors.white.withValues(alpha: 0.5),
+                  decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: _cardLine))),
                   padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.paddingOf(context).bottom),
                   child: bottom,
                 ),
@@ -81,14 +94,17 @@ class SettingsPage extends StatelessWidget {
       );
 }
 
+/// A group's title over its card, as on the Menu tab ("SECURITY" shows as "Security").
 class SettingsLabel extends StatelessWidget {
   const SettingsLabel(this.text, {super.key});
   final String text;
 
+  static String sentence(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1).toLowerCase();
+
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
-        child: Text(text, style: const TextStyle(fontSize: 14, letterSpacing: 1, fontWeight: FontWeight.w500, color: AppColors.inkSoft)),
+        padding: const EdgeInsets.fromLTRB(8, 22, 4, 8),
+        child: Semantics(header: true, child: Text(sentence(text), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink))),
       );
 }
 
@@ -99,25 +115,17 @@ class SettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-        decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))]),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: Material(
-            color: Colors.transparent,
-            child: Ink(
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [Color(0xFFF8F9FE), Color(0xFFE6EBFA)]),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Column(children: [
-                for (final (i, c) in children.indexed) ...[
-                  if (i > 0) Divider(height: 1, color: AppColors.ink.withValues(alpha: 0.06)),
-                  c,
-                ],
-              ]),
-            ),
-          ),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), boxShadow: const [BoxShadow(color: Color(0x0A0F172A), blurRadius: 14, offset: Offset(0, 4))]),
+        child: Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: _cardLine)),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: [
+            for (final (i, c) in children.indexed) ...[
+              if (i > 0) const Divider(height: 1, thickness: 1, color: _rowLine),
+              c,
+            ],
+          ]),
         ),
       );
 }
@@ -139,7 +147,8 @@ class SettingsIcon extends StatelessWidget {
       );
 }
 
-/// A row: icon, name with what it is, its value, and an arrow or [trailing].
+/// A row as on the Sales tab: the team's icon for [text] (assets/app_icons, else [icon] in a
+/// [color] square), the name with what it is, its value, and an arrow or [trailing].
 class SettingsRow extends StatelessWidget {
   const SettingsRow({super.key, required this.icon, required this.color, required this.text, this.caption, this.value, this.onTap, this.trailing, this.danger = false});
   final IconData icon;
@@ -153,15 +162,16 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
           child: Row(children: [
-            SettingsIcon(icon, color),
+            AppIcon(text, fallback: icon, color: color, size: 40),
             const SizedBox(width: 16),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(text, style: TextStyle(fontSize: 16, color: danger ? AppColors.danger : AppColors.ink, fontWeight: danger ? FontWeight.w600 : FontWeight.w400)),
-                if (caption != null) Text(caption!, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(text, style: TextStyle(fontSize: 17, color: danger ? AppColors.danger : AppColors.ink, fontWeight: danger ? FontWeight.w600 : FontWeight.w500)),
+                if (caption != null) Padding(padding: const EdgeInsets.only(top: 2), child: Text(caption!, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted, height: 1.3))),
               ]),
             ),
             if (value != null) ...[
@@ -169,7 +179,7 @@ class SettingsRow extends StatelessWidget {
               ConstrainedBox(constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.36), child: Text(value!, maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: const TextStyle(fontSize: 14.5, color: AppColors.inkSoft))),
             ],
             ?trailing,
-            if (trailing == null && onTap != null && !danger) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft, size: 22)),
+            if (trailing == null && onTap != null && !danger) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted, size: 24)),
           ]),
         ),
       );
@@ -190,10 +200,10 @@ class SettingsSwitch extends StatelessWidget {
         value: value,
         onChanged: onChanged,
         activeTrackColor: AppColors.accent,
-        contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-        secondary: SettingsIcon(icon, color),
-        title: Text(text, style: const TextStyle(fontSize: 16, color: AppColors.ink)),
-        subtitle: caption == null ? null : Text(caption!, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+        contentPadding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+        secondary: AppIcon(text, fallback: icon, color: color, size: 40),
+        title: Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: AppColors.ink)),
+        subtitle: caption == null ? null : Text(caption!, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted, height: 1.3)),
       );
 }
 
@@ -263,7 +273,7 @@ class SettingsNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.75), borderRadius: BorderRadius.circular(18)),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), border: Border.all(color: _cardLine)),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Icon(Icons.info_rounded, size: 22, color: AppColors.inkSoft),
           const SizedBox(width: 14),
@@ -310,11 +320,11 @@ class SettingsField extends StatelessWidget {
             hintText: hint,
             suffixIcon: suffix,
             filled: true,
-            fillColor: Colors.white.withValues(alpha: enabled ? 0.85 : 0.45),
+            fillColor: enabled ? Colors.white : const Color(0xFFF8FAFC),
             contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-            border: border(Colors.white),
-            enabledBorder: border(Colors.white),
-            disabledBorder: border(Colors.white),
+            border: border(_cardLine),
+            enabledBorder: border(_cardLine),
+            disabledBorder: border(_cardLine),
             focusedBorder: border(AppColors.accent, 1.6),
           ),
         ),

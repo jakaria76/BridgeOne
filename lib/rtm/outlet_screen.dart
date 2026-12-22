@@ -9,10 +9,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../auth/auth_service.dart';
 import '../core/place.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem, leaveDate;
 import '../profile/profile_photo.dart' show ProfilePhotos;
+import 'rtm_style.dart';
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
 import 'outlet_details_screen.dart';
@@ -113,8 +113,8 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    color: Colors.white.withValues(alpha: 0.5),
-    padding: const EdgeInsets.all(8),
+    decoration: rtmHeaderDecoration,
+    padding: rtmHeaderPadding,
     child: Row(
       children: [
         IconButton(
@@ -126,7 +126,7 @@ class _Header extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink),
+            style: rtmTitleStyle,
           ),
         ),
       ],
@@ -237,7 +237,7 @@ class _OutletListScreenState extends State<OutletListScreen> {
     final rows = _rows;
     return Scaffold(
       floatingActionButton: _OutletButton(onPressed: _create),
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           bottom: false,
           child: Column(
@@ -372,9 +372,9 @@ class OutletCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
-          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE9EEFA)]),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-          boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+          color: Colors.white,
+          border: Border.all(color: rtmLine),
+          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -671,7 +671,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
     labelText: label,
     floatingLabelBehavior: FloatingLabelBehavior.auto,
     filled: true,
-    fillColor: Colors.white.withValues(alpha: 0.85),
+    fillColor: Colors.white,
     contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
     suffixIcon: suffix,
     border: OutlineInputBorder(
@@ -680,7 +680,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
     ),
     enabledBorder: OutlineInputBorder(
       borderRadius: _fieldShape,
-      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.9)),
+      borderSide: BorderSide(color: rtmLine),
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: _fieldShape,
@@ -811,7 +811,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
   Widget build(BuildContext context) {
     final form = _form;
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           child: Column(
             children: [
@@ -869,7 +869,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
                                 Expanded(child: _readonly(_input.longitude?.toStringAsFixed(7) ?? (_locating ? 'Locating…' : 'Longitude'))),
                                 const SizedBox(width: 12),
                                 Material(
-                                  color: Colors.white.withValues(alpha: 0.85),
+                                  color: Colors.white,
                                   borderRadius: BorderRadius.circular(14),
                                   child: IconButton(
                                     tooltip: 'Refresh location',

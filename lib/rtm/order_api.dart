@@ -360,6 +360,15 @@ String officeSerialCode(String? officeName) {
   return '1100';
 }
 
+/// The SR level layer, as the ERP's layerRoles: the first layer saved as SR level in RTM
+/// Configuration; with no roles saved, the Base Point layer, else the customer (territory) layer.
+/// [layers] are ordered by level, with `code`, `name`, `isTerritory`, `saved` and `isSrLevel`.
+String? srLevelLayer(List<Map<String, dynamic>> layers) {
+  if (layers.any((l) => l['saved'] != null)) return layers.where((l) => l['isSrLevel'] == true).firstOrNull?['id'] as String?;
+  bool basePoint(Map<String, dynamic> l) => (l['code'] as String? ?? '').toUpperCase() == 'BP' || (l['name'] as String? ?? '').trim().toLowerCase() == 'base point';
+  return (layers.where(basePoint).firstOrNull ?? layers.where((l) => l['isTerritory'] == true).firstOrNull)?['id'] as String?;
+}
+
 /// RTM › Create Retail Order, ported from the ERP's retail-order.service.ts and
 /// sales.service.ts createOrder: today's priced items (Standard Price Setup), the outlet's
 /// offers, the distributor's stock, and saving the order (numbered `RO-<office><YY><MM><00001>`)
@@ -678,13 +687,12 @@ class OrderApi {
     if (await _feature(q, self['businessUnitId'], 'orderCreateAboveSrLevel', true)) return;
     final roles = await q(
       '''
-      SELECT l.id, r."isSrLevel" FROM sales_territory_layers l LEFT JOIN rtm_layer_roles r ON r."layerId" = l.id WHERE l."businessUnitId" = @unit''',
+      SELECT l.id, l.code, l.name, l."isTerritory", r."layerId" AS saved, r."isSrLevel"
+        FROM sales_territory_layers l LEFT JOIN rtm_layer_roles r ON r."layerId" = l.id
+       WHERE l."businessUnitId" = @unit ORDER BY l.level''',
       {'unit': self['businessUnitId']},
     );
-    final srLayers = [
-      for (final r in roles)
-        if (r['isSrLevel'] == true) r['id'] as String,
-    ];
+    final srLayers = [?srLevelLayer(roles)];
     final placed = srLayers.isEmpty
         ? false
         : (await q(

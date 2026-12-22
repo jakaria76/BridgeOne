@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import '../core/money.dart';
 import '../core/theme.dart';
 import 'create_order_screen.dart' show ItemImages;
+import 'rtm_style.dart';
 import 'order_api.dart';
 import '../widgets/animated_logo.dart';
 
@@ -148,9 +149,9 @@ class ItemQtyTile extends StatelessWidget {
         width: 98,
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.92),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: free ? AppColors.success.withValues(alpha: 0.5) : Colors.white),
+          border: Border.all(color: free ? AppColors.success.withValues(alpha: 0.5) : rtmLine),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -263,9 +264,10 @@ class OrderOutletCard extends StatelessWidget {
 }
 
 BoxDecoration orderCardDecoration() => BoxDecoration(
-  color: Colors.white.withValues(alpha: 0.92),
+  color: Colors.white,
   borderRadius: BorderRadius.circular(20),
-  boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+  border: Border.all(color: rtmLine),
+  boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
 );
 
 /// ORDER TRANSACTION: Item Total, discounts, Collection, Ledger Balance, VAT and Net Payable.

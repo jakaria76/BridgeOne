@@ -49,6 +49,14 @@ class Reminders {
     iOS: DarwinNotificationDetails(),
   );
 
+  /// A tap on a notification shown here (a reminder, or a push shown while the app was open):
+  /// its payload. Set by push notifications; the plugin keeps one handler for the whole app.
+  static void Function(String? payload)? onTap;
+
+  /// Push notifications (Firebase): the channel the server names, also for pushes that come while
+  /// the app is closed (AndroidManifest.xml).
+  static const updatesChannel = AndroidNotificationChannel('updates', 'Updates', description: 'Approvals, your applications, payslips and notices', importance: Importance.high);
+
   Future<void> _init() => _ready ??= () async {
         zones.initializeTimeZones();
         await _plugin.initialize(
@@ -56,8 +64,50 @@ class Reminders {
             android: AndroidInitializationSettings('ic_notify'),
             iOS: DarwinInitializationSettings(requestAlertPermission: false, requestBadgePermission: false, requestSoundPermission: false),
           ),
+          onDidReceiveNotificationResponse: (r) => onTap?.call(r.payload),
         );
+        await _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.createNotificationChannel(updatesChannel);
       }();
+
+  /// Shows a push that came while the app was open (Android shows the others itself).
+  /// Bridge One's "B" in the status bar, the coloured logo beside the text, the whole text when
+  /// opened, and [label] (Approvals, Stock, Updates) next to the app's name.
+  Future<void> showUpdate({required int id, required String title, required String body, String? label, String? payload}) async {
+    if (!supported) return;
+    await _init();
+    await _plugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          updatesChannel.id,
+          updatesChannel.name,
+          channelDescription: updatesChannel.description,
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: 'ic_stat_bridge',
+          largeIcon: const DrawableResourceAndroidBitmap('notification_logo'),
+          color: AppColors.accent,
+          subText: label,
+          visibility: NotificationVisibility.private,
+          styleInformation: BigTextStyleInformation(body, contentTitle: '<b>${_html(title)}</b>', htmlFormatContentTitle: true, summaryText: label),
+        ),
+        iOS: const DarwinNotificationDetails(),
+      ),
+      payload: payload,
+    );
+  }
+
+  static String _html(String s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+  /// The payload of the notification that opened the app, when one did.
+  Future<String?> launchPayload() async {
+    if (!supported) return null;
+    await _init();
+    final launch = await _plugin.getNotificationAppLaunchDetails();
+    return launch?.didNotificationLaunchApp == true ? launch?.notificationResponse?.payload : null;
+  }
 
   /// Asks to show notifications (Android 13 and later, iOS); true when allowed.
   Future<bool> allow() async {

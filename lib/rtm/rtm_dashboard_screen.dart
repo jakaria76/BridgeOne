@@ -4,12 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
+import '../core/app_icons.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../sales/sales_access.dart' show SalesException;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'rtm_style.dart';
 import 'rtm_dashboard_api.dart';
 import 'rtm_outlet_status_screen.dart';
 
@@ -148,17 +149,17 @@ class _RtmDashboardScreenState extends State<RtmDashboardScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: RtmCanvas(
           child: SafeArea(
             bottom: false,
             child: Column(children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
+                decoration: rtmHeaderDecoration,
+                padding: rtmHeaderPadding,
                 child: Row(children: [
                   IconButton(tooltip: 'Back', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink)),
                   const SizedBox(width: 12),
-                  const Expanded(child: Text('RTM Dashboard', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink))),
+                  const Expanded(child: Text('RTM Dashboard', style: rtmTitleStyle)),
                 ]),
               ),
               Expanded(
@@ -329,7 +330,7 @@ class _Periods extends StatelessWidget {
                 ),
                 labelStyle: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: selected == p ? Colors.white : AppColors.inkSoft),
                 selectedColor: AppColors.accent,
-                backgroundColor: Colors.white.withValues(alpha: 0.9),
+                backgroundColor: Colors.white,
                 side: BorderSide(color: selected == p ? AppColors.accent : AppColors.line),
                 padding: const EdgeInsets.symmetric(vertical: 8),
               ),
@@ -340,9 +341,9 @@ class _Periods extends StatelessWidget {
 
 BoxDecoration get _cardDecoration => BoxDecoration(
       borderRadius: BorderRadius.circular(20),
-      color: Colors.white.withValues(alpha: 0.92),
-      border: Border.all(color: Colors.white),
-      boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],
+      color: Colors.white,
+      border: Border.all(color: rtmLine),
+      boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 12, offset: Offset(0, 4))],
     );
 
 class _Card extends StatelessWidget {
@@ -381,18 +382,24 @@ class _Shortcuts extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Column(children: [
                         Stack(clipBehavior: Clip.none, children: [
-                          Container(
-                            width: 50,
-                            height: 50,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(15),
-                              gradient: s.onTap == null
-                                  ? const LinearGradient(colors: [Color(0xFFCBD2DE), Color(0xFFAEB7C6)])
-                                  : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color.lerp(s.color, Colors.white, 0.22)!, s.color]),
-                              boxShadow: [if (s.onTap != null) BoxShadow(color: s.color.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 3))],
+                          // The team's logo for the tile; a locked one in grey.
+                          if (appIconAsset(s.title) != null)
+                            s.onTap == null
+                                ? Opacity(opacity: 0.5, child: ColorFiltered(colorFilter: _grey, child: AppIcon(s.title, fallback: s.icon, color: s.color, size: 50)))
+                                : AppIcon(s.title, fallback: s.icon, color: s.color, size: 50)
+                          else
+                            Container(
+                              width: 50,
+                              height: 50,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(15),
+                                gradient: s.onTap == null
+                                    ? const LinearGradient(colors: [Color(0xFFCBD2DE), Color(0xFFAEB7C6)])
+                                    : LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color.lerp(s.color, Colors.white, 0.22)!, s.color]),
+                                boxShadow: [if (s.onTap != null) BoxShadow(color: s.color.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 3))],
+                              ),
+                              child: Icon(s.icon, color: Colors.white, size: 25),
                             ),
-                            child: Icon(s.icon, color: Colors.white, size: 25),
-                          ),
                           if (s.onTap == null)
                             Positioned(
                               right: -5,
@@ -1399,3 +1406,6 @@ class _RangeSheetState extends State<_RangeSheet> {
     );
   }
 }
+
+/// Greys a locked tile's logo.
+const _grey = ColorFilter.matrix(<double>[0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0, 0, 0, 1, 0]);

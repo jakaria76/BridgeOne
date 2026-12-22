@@ -4,10 +4,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import 'outlet_details_screen.dart' show LinkOpener, OutletDetailsScreen;
 import 'rtm_dashboard_api.dart' show RtmOutlet;
+import 'rtm_style.dart';
 
 Future<void> _launch(Uri uri) async {
   try {
@@ -52,7 +52,7 @@ class _RtmOutletStatusScreenState extends State<RtmOutletStatusScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: RtmCanvas(
           child: SafeArea(
             bottom: false,
             child: Column(children: [
@@ -101,7 +101,7 @@ class _RtmOutletStatusScreenState extends State<RtmOutletStatusScreen> {
                     hintText: 'Search outlet, code, place or phone',
                     prefixIcon: const Icon(Icons.search_rounded),
                     filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.85),
+                    fillColor: Colors.white,
                     contentPadding: const EdgeInsets.symmetric(vertical: 14),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
                   ),
@@ -154,7 +154,7 @@ class _OutletRow extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
         key: Key('status-outlet-${o.id}'),
-        color: Colors.white.withValues(alpha: 0.95),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
           borderRadius: BorderRadius.circular(18),

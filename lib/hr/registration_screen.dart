@@ -46,7 +46,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   Registrations? _data;
   String? _error;
   bool _loading = true;
-  bool _menu = false;
   final _busy = <String>{};
 
   @override
@@ -88,7 +87,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   }
 
   Future<void> _registerPhone() async {
-    setState(() => _menu = false);
     final api = _api, data = _data;
     if (api == null || data == null) return;
     if (!data.ready) return _toast(context, _error ?? 'Phone registration is not set up in the ERP database yet. Ask your administrator.', error: true);
@@ -97,9 +95,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Device Registration'),
+        title: const Text('Register this phone?'),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Are you sure you want to register this phone for online attendance? Once approved, you sign in and give attendance only from it.'),
+          const Text('Once your approver approves it, you give Day In only from this phone.'),
           const SizedBox(height: 14),
           Container(
             padding: const EdgeInsets.all(12),
@@ -121,7 +119,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   }
 
   Future<void> _addPlace() async {
-    setState(() => _menu = false);
     final api = _api, data = _data;
     if (api == null || data == null) return;
     if (!data.ready) return _toast(context, 'Place registration is not set up in the ERP database yet. Ask your administrator.', error: true);
@@ -150,12 +147,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   @override
   Widget build(BuildContext context) {
     final data = _data;
-    Widget section(String title) => Padding(
-          padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
-          child: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted)),
-        );
+    final api = _api;
     final devices = data?.devices ?? const <RegisteredDevice>[];
     final places = data?.places ?? const <RegisteredPlace>[];
+    final mine = data?.thisPhone;
+    final approvedElsewhere = devices.where((d) => d.status == 'Approved' && !d.isThisPhone).firstOrNull;
+    final pendingElsewhere = devices.where((d) => d.status == 'Pending' && !d.isThisPhone).firstOrNull;
+    // Step 1 register, 2 wait for approval, 3 done.
+    final step = mine == null ? 1 : (mine.status == 'Approved' ? 3 : 2);
+    final usable = data != null && data.ready && data.linked;
+    final older = [for (final d in devices) if (d != mine && d != approvedElsewhere && d != pendingElsewhere) d];
     return Scaffold(
       appBar: AppBar(
         title: const Text('Location & Device'),
@@ -169,43 +170,48 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Stack(children: [
-        SafeArea(
-          top: false,
-          child: data == null && _loading
-              ? const Center(child: LogoLoader())
-              : LogoRefresh(
-                  onRefresh: _load,
-                  child: ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
-                    children: [
-                      if (_error != null) ...[const SizedBox(height: 8), HrProblem(text: _error!, onRetry: _load)],
-                      if (data != null && !data.ready) ...[
-                        const SizedBox(height: 8),
-                        const HrProblem(text: 'Phone and place registration is not set up in the ERP database yet, so attendance works from any phone for now. Ask your administrator.'),
+      body: SafeArea(
+        top: false,
+        child: data == null && _loading
+            ? const Center(child: LogoLoader())
+            : LogoRefresh(
+                onRefresh: _load,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                  children: [
+                    if (_error != null) ...[const SizedBox(height: 8), HrProblem(text: _error!, onRetry: _load)],
+                    if (data != null && !data.ready) ...[
+                      const SizedBox(height: 8),
+                      const HrProblem(text: 'Phone and place registration is not set up in the ERP database yet, so attendance works from any phone for now. Ask your administrator.'),
+                    ],
+                    if (data != null && data.ready && !data.linked) ...[
+                      const SizedBox(height: 8),
+                      const HrProblem(text: "This login isn't linked to an employee in the ERP, so there is nothing to register. Ask HR to link it."),
+                    ],
+                    if (usable) ...[
+                      const SizedBox(height: 8),
+                      _Steps(step: approvedElsewhere != null && mine == null ? 0 : step),
+                      const SizedBox(height: 22),
+                      const _Section('YOUR PHONE', 'Day In works only from your registered phone.'),
+                      _PhoneCard(
+                        phoneName: api?.device.name ?? 'This phone',
+                        mine: mine,
+                        approvedElsewhere: approvedElsewhere,
+                        pendingElsewhere: pendingElsewhere,
+                        busy: _busy.contains('phone') || (mine != null && _busy.contains(mine.id)),
+                        onRegister: _registerPhone,
+                        onWithdraw: mine?.status == 'Pending'
+                            ? () => _confirm('Withdraw this phone?', '${mine!.name} will not be registered.', 'Withdraw', () => _run(mine.id, () => _api!.withdrawDevice(mine.id), 'Registration withdrawn.'))
+                            : null,
+                      ),
+                      if (older.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        const Padding(padding: EdgeInsets.only(left: 4, bottom: 8), child: Text('Earlier phones', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.inkMuted))),
+                        for (final d in older) Padding(padding: const EdgeInsets.only(bottom: 10), child: _DeviceCard(device: d)),
                       ],
-                      if (data != null && data.ready && !data.linked) ...[
-                        const SizedBox(height: 8),
-                        const HrProblem(text: "This login isn't linked to an employee in the ERP, so there is nothing to register. Ask HR to link it."),
-                      ],
-                      section('REGISTERED DEVICES'),
-                      if (data != null && devices.isEmpty)
-                        const Padding(padding: EdgeInsets.only(bottom: 8), child: _Empty(icon: Icons.phone_android_rounded, title: 'No device registered', text: 'Register this phone to punch attendance from it.')),
-                      for (final d in devices)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: _DeviceCard(
-                            device: d,
-                            busy: _busy.contains(d.id),
-                            onWithdraw: d.status == 'Pending'
-                                ? () => _confirm('Withdraw this phone?', '${d.name} will not be registered.', 'Withdraw', () => _run(d.id, () => _api!.withdrawDevice(d.id), 'Registration withdrawn.'))
-                                : null,
-                          ),
-                        ),
-                      section('REGISTERED LOCATIONS'),
-                      if (data != null && places.isEmpty)
-                        const _Empty(icon: Icons.map_outlined, title: 'No location registered', text: 'Add the places you are allowed to punch attendance from.'),
+                      const SizedBox(height: 26),
+                      const _Section('YOUR PLACES · OPTIONAL', 'Your office or home office. Being inside one counts as being in your area.'),
                       for (final p in places)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -220,96 +226,184 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                             ),
                           ),
                         ),
+                      if (places.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 10, left: 4),
+                          child: Text('No place added. You can skip this if you work in the field.', style: TextStyle(color: AppColors.inkMuted, height: 1.35)),
+                        ),
+                      OutlinedButton.icon(
+                        key: const Key('add-place'),
+                        onPressed: _addPlace,
+                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                        icon: const Icon(Icons.add_location_alt_outlined),
+                        label: const Text('Add a place'),
+                      ),
                     ],
-                  ),
-                ),
-        ),
-        // The + menu: a scrim with the two actions above the button.
-        if (_menu)
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: () => setState(() => _menu = false),
-              child: ColoredBox(
-                color: AppColors.ink.withValues(alpha: 0.55),
-                child: SafeArea(
-                  child: Align(
-                    alignment: Alignment.bottomRight,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 24, 96),
-                      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                        _MenuAction(label: 'Device Registration', icon: Icons.phone_android_rounded, onTap: _registerPhone),
-                        const SizedBox(height: 18),
-                        _MenuAction(label: 'Add Location', icon: Icons.map_rounded, onTap: _addPlace),
-                      ]),
-                    ),
-                  ),
+                  ],
                 ),
               ),
-            ),
-          ),
-      ]),
-      floatingActionButton: data != null && data.linked
-          ? FloatingActionButton(
-              tooltip: _menu ? 'Close' : 'Register',
-              onPressed: () => setState(() => _menu = !_menu),
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.white,
-              shape: const CircleBorder(),
-              child: AnimatedRotation(turns: _menu ? 0.125 : 0, duration: const Duration(milliseconds: 180), child: const Icon(Icons.add_rounded, size: 30)),
-            )
-          : null,
+      ),
     );
   }
 }
 
-class _Empty extends StatelessWidget {
-  const _Empty({required this.icon, required this.title, required this.text});
-  final IconData icon;
-  final String title;
-  final String text;
+/// The three steps: register, approval, Day In; [step] is the one the employee is on
+/// (0: another phone is registered).
+class _Steps extends StatelessWidget {
+  const _Steps({required this.step});
+  final int step;
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = ['Register\nthis phone', 'Approver\napproves', 'Give\nDay In'];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (i, label) in labels.indexed) ...[
+            Expanded(
+              child: Semantics(
+                label: 'Step ${i + 1}: ${label.replaceAll('\n', ' ')}${i + 1 < step ? ', done' : i + 1 == step ? ', now' : ''}',
+                child: ExcludeSemantics(
+                  child: Column(children: [
+                    _StepDot(number: i + 1, done: i + 1 < step || step == 3 && i == 2, now: i + 1 == step && step != 3),
+                    const SizedBox(height: 8),
+                    Text(label, textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, height: 1.25, fontWeight: i + 1 == step ? FontWeight.w700 : FontWeight.w500, color: i + 1 <= step ? AppColors.ink : AppColors.inkMuted)),
+                  ]),
+                ),
+              ),
+            ),
+            if (i < labels.length - 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 15),
+                child: SizedBox(width: 24, child: Divider(thickness: 2, color: i + 1 < step ? AppColors.success : AppColors.line)),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StepDot extends StatelessWidget {
+  const _StepDot({required this.number, required this.done, required this.now});
+  final int number;
+  final bool done, now;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = done ? AppColors.success : (now ? AppColors.accent : AppColors.line);
+    return Container(
+      width: 32,
+      height: 32,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: done || now ? color : AppColors.surface, shape: BoxShape.circle, border: Border.all(color: color, width: 2)),
+      child: done
+          ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+          : Text('$number', style: TextStyle(fontWeight: FontWeight.w700, color: now ? Colors.white : AppColors.inkMuted)),
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section(this.title, this.text);
+  final String title, text;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Column(children: [
-          Container(
-            width: 72,
-            height: 72,
-            decoration: BoxDecoration(color: AppColors.violet.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
-            child: Icon(icon, size: 34, color: AppColors.violet),
-          ),
-          const SizedBox(height: 12),
-          Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
-          const SizedBox(height: 4),
-          Text(text, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.inkMuted, height: 1.35)),
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted)),
+          const SizedBox(height: 3),
+          Text(text, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft, height: 1.35)),
         ]),
       );
 }
 
-class _MenuAction extends StatelessWidget {
-  const _MenuAction({required this.label, required this.icon, required this.onTap});
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
+/// This phone's registration, with the one thing to do next.
+class _PhoneCard extends StatelessWidget {
+  const _PhoneCard({required this.phoneName, required this.mine, required this.approvedElsewhere, required this.pendingElsewhere, required this.busy, required this.onRegister, this.onWithdraw});
+  final String phoneName;
+  final RegisteredDevice? mine, approvedElsewhere, pendingElsewhere;
+  final bool busy;
+  final VoidCallback onRegister;
+  final VoidCallback? onWithdraw;
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(4)),
-            child: Text(label, style: const TextStyle(fontSize: 16, color: AppColors.ink)),
-          ),
-          const SizedBox(width: 18),
-          Container(
-            width: 56,
-            height: 56,
-            decoration: const BoxDecoration(color: AppColors.accentSoft, shape: BoxShape.circle, boxShadow: softShadow),
-            child: Icon(icon, color: AppColors.accentStrong),
-          ),
-        ]),
-      );
+  Widget build(BuildContext context) {
+    final m = mine;
+    final (String title, String text, Color color, IconData icon) = switch (m?.status) {
+      'Approved' => ('Registered', 'You can give Day In from this phone.', AppColors.success, Icons.verified_rounded),
+      'Pending' => ('Waiting for approval', 'Your approver has been told. You can give Day In once they approve it.', AppColors.orange, Icons.hourglass_top_rounded),
+      _ when approvedElsewhere != null => (
+          'Registered to another phone',
+          'Your attendance is on ${approvedElsewhere!.name}. Give Day In from it, or ask your approver to revoke it so you can register this one.',
+          AppColors.danger,
+          Icons.phonelink_erase_rounded,
+        ),
+      _ when pendingElsewhere != null => (
+          'Another phone is waiting',
+          '${pendingElsewhere!.name} is waiting for approval for you. Withdraw it from that phone to register this one.',
+          AppColors.orange,
+          Icons.phonelink_erase_rounded,
+        ),
+      _ => ('Not registered', 'Register this phone to give Day In from it. Your approver will be told.', AppColors.accent, Icons.phone_android_rounded),
+    };
+    final canRegister = m == null && approvedElsewhere == null && pendingElsewhere == null;
+    return Container(
+      key: const Key('phone-card'),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: color.withValues(alpha: 0.35)), boxShadow: softShadow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+              child: Icon(icon, color: color, size: 26),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(m?.name ?? phoneName, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+                const SizedBox(height: 2),
+                Text(title, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: color)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          Text(text, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft, height: 1.4)),
+          if (m != null && m.decidedBy != null) ...[
+            const SizedBox(height: 4),
+            Text('${m.status} by ${m.decidedBy}', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+          ],
+          if (canRegister) ...[
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              key: const Key('register-this-phone'),
+              onPressed: busy ? null : onRegister,
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52), backgroundColor: AppColors.accent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)), textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              icon: busy ? const SizedBox(width: 20, height: 20, child: LogoLoader(color: Colors.white)) : const Icon(Icons.app_registration_rounded),
+              label: const Text('Register this phone'),
+            ),
+          ],
+          if (onWithdraw != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: busy
+                  ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: LogoLoader()))
+                  : TextButton(onPressed: onWithdraw, style: TextButton.styleFrom(foregroundColor: AppColors.danger, minimumSize: const Size(44, 44)), child: const Text('Withdraw registration')),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _Fact extends StatelessWidget {
@@ -326,10 +420,8 @@ class _Fact extends StatelessWidget {
 }
 
 class _DeviceCard extends StatelessWidget {
-  const _DeviceCard({required this.device, this.busy = false, this.onWithdraw});
+  const _DeviceCard({required this.device});
   final RegisteredDevice device;
-  final bool busy;
-  final VoidCallback? onWithdraw;
 
   @override
   Widget build(BuildContext context) {
@@ -356,10 +448,6 @@ class _DeviceCard extends StatelessWidget {
             Text('Registered ${leaveDate(d.createdAt.toUtc().add(const Duration(hours: 6)))}$by', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
           ]),
         ),
-        if (onWithdraw != null)
-          busy
-              ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: LogoLoader()))
-              : TextButton(onPressed: onWithdraw, style: TextButton.styleFrom(foregroundColor: AppColors.danger), child: const Text('Withdraw')),
       ]),
     );
   }

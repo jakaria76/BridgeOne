@@ -6,12 +6,12 @@ import 'package:share_plus/share_plus.dart';
 import '../auth/auth_service.dart';
 import '../core/money.dart';
 import '../core/place.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrEmpty, HrProblem, leaveDate;
 import '../profile/profile_photo.dart' show ProfilePhotos;
 import 'create_order_screen.dart' show CreateOrderScreen, OrderOutcome;
 import 'order_api.dart' show OrderApi, OrderDetail;
+import 'rtm_style.dart';
 import 'order_summary.dart';
 import 'outlet_api.dart';
 import 'outlet_details_screen.dart';
@@ -56,9 +56,9 @@ bool _matches(_Filter f, SheetOutlet o) => switch (f) {
 
 BoxDecoration _glass([double radius = 20]) => BoxDecoration(
   borderRadius: BorderRadius.circular(radius),
-  gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE9EEFA)]),
-  border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-  boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+  color: Colors.white,
+  border: Border.all(color: rtmLine),
+  boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
 );
 
 /// RTM › Retail Order: today's outlets of the picked Base Point › Route › Market, with what
@@ -388,9 +388,9 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.85),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white),
+          border: Border.all(color: rtmLine),
         ),
         child: Row(
           children: [
@@ -425,14 +425,14 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
         if (_matches(_filter, o) && (_search.isEmpty || o.name.toLowerCase().contains(_search.toLowerCase()) || o.code.toLowerCase().contains(_search.toLowerCase()))) o,
     ];
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           bottom: false,
           child: Column(
             children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
+                decoration: rtmHeaderDecoration,
+                padding: rtmHeaderPadding,
                 child: Row(
                   children: [
                     IconButton(
@@ -444,7 +444,7 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
                     const Expanded(
                       child: Text(
                         'Retail Order',
-                        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink),
+                        style: rtmTitleStyle,
                       ),
                     ),
                     IconButton(
@@ -523,7 +523,7 @@ class _RetailOrderScreenState extends State<RetailOrderScreen> {
                                   hintText: 'Search by Outlet Name',
                                   prefixIcon: const Icon(Icons.search_rounded),
                                   filled: true,
-                                  fillColor: Colors.white.withValues(alpha: 0.85),
+                                  fillColor: Colors.white,
                                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
                                 ),
                               ),
@@ -723,7 +723,7 @@ class RetailOutletCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Container(
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.75), borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
             child: Column(
               children: [
                 InkWell(

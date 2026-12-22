@@ -4,9 +4,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem, leaveDate;
+import 'rtm_style.dart';
 import 'collection_api.dart';
 import 'order_api.dart' show paymentMethods;
 import 'outlet_api.dart';
@@ -22,9 +22,9 @@ Future<String?> scanOutletCode(BuildContext context) => Navigator.of(context).pu
 
 BoxDecoration _glass([double radius = 20]) => BoxDecoration(
   borderRadius: BorderRadius.circular(radius),
-  gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE9EEFA)]),
-  border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-  boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+  color: Colors.white,
+  border: Border.all(color: rtmLine),
+  boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
 );
 
 const _gradient = LinearGradient(colors: [Color(0xFF3B4FD8), Color(0xFF6D3FE0)]);
@@ -220,9 +220,9 @@ class _RetailCollectionScreenState extends State<RetailCollectionScreen> {
         constraints: const BoxConstraints(minHeight: 64),
         padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.85),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white),
+          border: Border.all(color: rtmLine),
         ),
         child: Row(
           children: [
@@ -262,14 +262,14 @@ class _RetailCollectionScreenState extends State<RetailCollectionScreen> {
     double sum(double Function(CollectionRow r) f) => (rows ?? const <CollectionRow>[]).fold(0, (t, r) => t + f(r));
     List<(String, String)> nodes(String? parent) => [for (final n in areas?.under(parent) ?? const []) (n.id, n.name)];
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           bottom: false,
           child: Column(
             children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
+                decoration: rtmHeaderDecoration,
+                padding: rtmHeaderPadding,
                 child: Row(
                   children: [
                     IconButton(
@@ -281,7 +281,7 @@ class _RetailCollectionScreenState extends State<RetailCollectionScreen> {
                     const Expanded(
                       child: Text(
                         'Retail Collection',
-                        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink),
+                        style: rtmTitleStyle,
                       ),
                     ),
                     IconButton(
@@ -387,7 +387,7 @@ class _RetailCollectionScreenState extends State<RetailCollectionScreen> {
                               const SizedBox(height: 16),
                               Container(
                                 padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(16)),
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
                                 child: SingleChildScrollView(
                                   scrollDirection: Axis.horizontal,
                                   child: Row(
@@ -437,7 +437,7 @@ class _RetailCollectionScreenState extends State<RetailCollectionScreen> {
                                     hintText: 'Search by outlet name, code or mobile…',
                                     prefixIcon: const Icon(Icons.search_rounded),
                                     suffixIcon: _search.text.isEmpty ? null : IconButton(tooltip: 'Clear search', onPressed: () => setState(_search.clear), icon: const Icon(Icons.close_rounded)),
-                                    fillColor: Colors.white.withValues(alpha: 0.85),
+                                    fillColor: Colors.white,
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
                                     enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
                                   ),
@@ -641,7 +641,7 @@ class CollectionCard extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Container(
-            decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.75), borderRadius: BorderRadius.circular(14)),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
             child: IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

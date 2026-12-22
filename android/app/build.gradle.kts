@@ -4,6 +4,13 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Push notifications need the Firebase project's google-services.json here (Firebase Console ›
+// Project settings › Android app com.marinersgroup.bridge_one). Without it the app builds and
+// runs as before, only without push.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.marinersgroup.bridge_one"
     // flutter_local_notifications needs 37 or later.

@@ -121,6 +121,11 @@ const _aliases = <String, String>{
   'rtm sales analytics': 'sales-analytics',
   'sales dashboard': 'sales',
   'distributor stock': 'stock-report',
+  // RTM Dashboard › Quick Access.
+  'delivery': 'retail-delivery',
+  'collection': 'retail-collection',
+  'outlet': 'outlet-setup',
+  'expense/ta-da': 'expense',
 };
 
 /// The icons the team made (assets/app_icons/): name ("sales-order") to asset, SVG before PNG.

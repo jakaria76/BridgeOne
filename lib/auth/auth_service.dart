@@ -73,7 +73,7 @@ class AppUser {
   final String role;
   final String initials;
 
-  /// A master login of the ERP: it opens everything, and only it sees the CPanel.
+  /// A master login of the ERP: it opens everything.
   final bool master;
   final String? employeeCode;
   final String? employeeName;
@@ -147,70 +147,6 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Signs out with [message] on the login screen.
   Future<void> endSession(String message) => _end(message);
-
-  // ── Developer (CPanel) session ──
-
-  /// How long a developer session lasts at most; closing the app ends it sooner.
-  static const developerHours = 4;
-
-  /// When a Bridge One developer signed in through the CPanel; null when no one did.
-  DateTime? developerSince;
-
-  /// The login the phone had before, given back when the developer session ends.
-  ({AppUser user, DateTime? expiresAt, String? stamp})? _before;
-
-  /// A developer is signed in: the app runs as their master login, until it closes.
-  bool get developer => developerSince != null;
-
-  /// Runs the app as the master login [id] (checked by the CPanel sign-in). Only in memory: the
-  /// saved login of this phone is not touched, so closing the app ends it.
-  Future<void> startDeveloper(String id) async {
-    final AppUser? u;
-    try {
-      u = await _loadUser(id);
-    } on DbException catch (e) {
-      throw AuthException(e.message);
-    }
-    if (u == null) throw AuthException('This CPanel login can no longer sign in.');
-    if (!developer) _before = user == null ? null : (user: user!, expiresAt: expiresAt, stamp: _passwordStamp);
-    final now = DateTime.now();
-    user = u;
-    developerSince = now;
-    expiresAt = now.add(const Duration(hours: developerHours));
-    _passwordStamp = null;
-    freshSignIn = true;
-    notice = null;
-    _scheduleEnd();
-    notifyListeners();
-  }
-
-  /// Ends the developer session and gives the phone back to the login it had (with its App Lock).
-  Future<void> endDeveloper([String? message]) async {
-    if (!developer) return;
-    developerSince = null;
-    final b = _before;
-    _before = null;
-    _timer?.cancel();
-    if (b == null) {
-      user = null;
-      expiresAt = null;
-      _passwordStamp = null;
-      notice = message;
-    } else {
-      user = b.user;
-      expiresAt = b.expiresAt;
-      _passwordStamp = b.stamp;
-      freshSignIn = false;
-      if (expiresAt != null && !expiresAt!.isAfter(DateTime.now())) {
-        await _forget();
-        notice = 'Your 12-hour login has ended. Please sign in again.';
-      } else {
-        if (expiresAt != null) _scheduleEnd();
-        unawaited(_refreshUser());
-      }
-    }
-    notifyListeners();
-  }
 
   /// On app start: a saved login that has not run out opens the app straight away.
   Future<void> restore() async {
@@ -295,7 +231,6 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
-    if (developer) return endDeveloper();
     await _forget();
     notifyListeners();
   }
@@ -421,7 +356,6 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _refreshUser() async {
     final id = user?.id;
     if (id == null) return;
-    if (developer) return _refreshDeveloper(id);
     try {
       final fresh = await _loadUser(id);
       if (fresh == null) {
@@ -455,26 +389,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// A developer's login that is no longer a master, or can no longer sign in, ends the session.
-  Future<void> _refreshDeveloper(String id) async {
-    try {
-      final r = await db.one('SELECT "isMaster" AND "isActive" AS ok FROM users WHERE id = @id', {'id': id});
-      final fresh = r?['ok'] == true ? await _loadUser(id) : null;
-      if (!developer || user?.id != id) return;
-      if (fresh == null) {
-        await endDeveloper('Your CPanel login can no longer sign in.');
-        return;
-      }
-      user = fresh;
-      notifyListeners();
-    } on DbException {
-      // Offline: keep it.
-    } catch (e) {
-      debugPrint('Could not refresh the developer: $e');
-    }
-  }
-
-  String get _endMessage => developer ? 'The developer session has ended.' : 'Your 12-hour login has ended. Please sign in again.';
+  static const _endMessage = 'Your 12-hour login has ended. Please sign in again.';
 
   void _scheduleEnd() {
     _timer?.cancel();
@@ -484,14 +399,24 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _end(String message) async {
     if (!signedIn) return;
-    if (developer) return endDeveloper(message);
     await _forget();
     notice = message;
     notifyListeners();
   }
 
+  /// Runs before the login is forgotten (sign-out, the 12 hours over): push notifications stop
+  /// coming to this phone for it.
+  static Future<void> Function()? beforeSignOut;
+
   Future<void> _forget() async {
     _timer?.cancel();
+    if (user != null) {
+      try {
+        await beforeSignOut?.call();
+      } catch (e) {
+        debugPrint('Before sign-out: $e');
+      }
+    }
     user = null;
     _passwordStamp = null;
     expiresAt = null;

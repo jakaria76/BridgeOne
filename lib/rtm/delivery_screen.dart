@@ -3,9 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem, leaveDate;
+import 'rtm_style.dart';
 import 'collection_api.dart';
 import 'collection_screen.dart' show CodeScanner, scanOutletCode;
 import 'delivery_api.dart';
@@ -17,9 +17,9 @@ import '../widgets/logo_refresh.dart';
 
 BoxDecoration _glass([double radius = 20]) => BoxDecoration(
   borderRadius: BorderRadius.circular(radius),
-  gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE9EEFA)]),
-  border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-  boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+  color: Colors.white,
+  border: Border.all(color: rtmLine),
+  boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
 );
 
 const _gradient = LinearGradient(colors: [Color(0xFF3B4FD8), Color(0xFF6D3FE0)]);
@@ -278,14 +278,14 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
     List<(String, String)> nodes(String? parent) => [for (final n in areas?.under(parent) ?? const []) (n.id, n.name)];
     final distributors = _distributors;
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           bottom: false,
           child: Column(
             children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
+                decoration: rtmHeaderDecoration,
+                padding: rtmHeaderPadding,
                 child: Row(
                   children: [
                     IconButton(
@@ -297,7 +297,7 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
                     const Expanded(
                       child: Text(
                         'Delivery',
-                        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink),
+                        style: rtmTitleStyle,
                       ),
                     ),
                     IconButton(
@@ -323,7 +323,7 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
                               if (areas.basePoints.isEmpty) const HrProblem(text: 'You are not placed on any Base Point in Sales Setup, so there are no orders to deliver. Ask the administrator.'),
                               Container(
                                 padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(18)),
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
                                 child: Container(
                                   height: 46,
                                   alignment: Alignment.center,
@@ -399,7 +399,7 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
                               const SizedBox(height: 16),
                               Container(
                                 padding: const EdgeInsets.all(5),
-                                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(18)),
+                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
                                 child: Row(
                                   children: [
                                     for (final s in <DeliveryStatus?>[null, ...DeliveryStatus.values])
@@ -437,7 +437,7 @@ class _RetailDeliveryScreenState extends State<RetailDeliveryScreen> {
                                     hintText: 'Search by outlet, code, mobile or order…',
                                     prefixIcon: const Icon(Icons.search_rounded),
                                     suffixIcon: _search.text.isEmpty ? null : IconButton(tooltip: 'Clear search', onPressed: () => setState(_search.clear), icon: const Icon(Icons.close_rounded)),
-                                    fillColor: Colors.white.withValues(alpha: 0.85),
+                                    fillColor: Colors.white,
                                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
                                     enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
                                   ),
@@ -554,9 +554,9 @@ class _Field extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: 64),
       padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.85),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white),
+        border: Border.all(color: rtmLine),
       ),
       child: Row(
         children: [
@@ -697,7 +697,7 @@ class DeliveryOrderCard extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(left: 8),
             child: Container(
-              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.75), borderRadius: BorderRadius.circular(14)),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
               child: IntrinsicHeight(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../approvals/approval_api.dart';
+import '../approvals/approval_details_screen.dart';
 import '../approvals/approval_screen.dart';
+import '../approvals/approval_sources.dart';
 import '../auth/auth_service.dart';
 import '../core/soft_background.dart';
 import '../core/theme.dart';
@@ -11,13 +14,19 @@ import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'notification_api.dart';
 
-/// Notifications: All, Approvals, Stock and System. A tap marks a notification read; a
-/// document waiting for approval opens Multi Layer Approval, a notice the Notice Board.
+/// Notifications: All, Approvals, Stock and System. A tap marks a notification read; anything
+/// waiting for this login's approval opens straight on that document (Multi Layer Approval's
+/// details, with Approve and Reject), a notice the Notice Board.
 class NotificationScreen extends StatefulWidget {
-  const NotificationScreen({super.key, required this.auth});
+  const NotificationScreen({super.key, required this.auth, this.openKey});
   final AuthService auth;
 
-  static Future<void> open(BuildContext context, AuthService auth) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationScreen(auth: auth)));
+  /// A tapped push's key (`n:id` or `a:user:source:document:stage`): that one
+  /// opens as soon as the page has loaded.
+  final String? openKey;
+
+  static Future<void> open(BuildContext context, AuthService auth, {String? openKey}) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => NotificationScreen(auth: auth, openKey: openKey)));
 
   @override
   State<NotificationScreen> createState() => _NotificationScreenState();
@@ -36,14 +45,75 @@ class _NotificationScreenState extends State<NotificationScreen> {
     _load();
   }
 
+  late final _approvals = ApprovalApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name);
+  late String? _openKey = widget.openKey;
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
       final feed = await _api.load();
-      if (mounted) setState(() => _feed = feed);
+      if (!mounted) return;
+      setState(() => _feed = feed);
+      _openPushed(feed);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     }
+  }
+
+  /// The tapped push's notification, once.
+  void _openPushed(NotificationFeed feed) {
+    final key = _openKey;
+    if (key == null) return;
+    _openKey = null;
+    final parts = key.split(':');
+    final id = switch (parts.first) {
+      'n' when parts.length == 2 => parts[1],
+      'a' when parts.length >= 4 => 'approval:${parts[2]}:${parts[3]}',
+      'notice' when parts.length >= 3 => 'notice:${parts[2]}',
+      _ => null,
+    };
+    final n = feed.items.where((n) => n.id == id).firstOrNull;
+    if (n != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(n));
+  }
+
+  /// The waiting document a stored "… to approve" notification is about, read fresh (it may have
+  /// been decided since). A logo shows while it is looked up.
+  Future<ApprovalItem?> _waitingFor(AppNotification n) async {
+    final source = approvalSources.where((s) => s.id == approvalSourceOf(n)).firstOrNull;
+    if (source == null) return null;
+    final inbox = feedApprovals(source.id);
+    if (inbox.isNotEmpty) return approvalFor(n, inbox);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(canPop: false, child: Center(child: SizedBox(width: 56, height: 56, child: LogoLoader()))),
+    );
+    try {
+      return approvalFor(n, await _approvals.list(ApprovalView.private, only: source));
+    } catch (_) {
+      return null;
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+  }
+
+  /// The inbox documents of [source] already on the page.
+  List<ApprovalItem> feedApprovals(String source) => [
+        for (final n in _feed?.items ?? const <AppNotification>[])
+          if (n.approval case final a? when a.source.id == source) a,
+      ];
+
+  /// Opens [item] with Approve and Reject; after a decision the page and the bell count again.
+  Future<void> _decide(ApprovalItem item) async {
+    final done = await Navigator.of(context).push<String>(MaterialPageRoute(builder: (_) => ApprovalDetailsScreen(api: _approvals, item: item, title: approvalTitle(item.source))));
+    if (!mounted) return;
+    if (done != null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(done)));
+      NotificationApi.changed.value++;
+    }
+    await _load();
   }
 
   Future<void> _open(AppNotification n) async {
@@ -52,9 +122,32 @@ class _NotificationScreenState extends State<NotificationScreen> {
       _load();
     }
     if (!mounted) return;
-    if (n.approval != null || n.kind == 'approval') {
+    // Anything to approve opens on its document: one tap, then Approve.
+    final item = n.approval ?? (approvalSourceOf(n) != null ? await _waitingFor(n) : null);
+    if (!mounted) return;
+    if (item != null) {
+      await _decide(item);
+    } else if (n.kind == 'approval') {
       await MultiLayerApprovalScreen.open(context, widget.auth);
       _load();
+    } else if (approvalSourceOf(n) != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (d) => AlertDialog(
+          title: Text(n.title),
+          content: Text([if (n.body != null && n.body!.trim().isNotEmpty) n.body!.trim(), 'It is no longer waiting for you: it has been decided, or it is with someone else now.'].join('\n\n')),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(d);
+                MultiLayerApprovalScreen.open(context, widget.auth);
+              },
+              child: const Text('Multi Layer Approval'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(d), child: const Text('Close')),
+          ],
+        ),
+      );
     } else if (n.kind == 'notice') {
       await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NoticeScreen(notice: n.notice!)));
     } else {

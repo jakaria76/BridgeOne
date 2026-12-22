@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,11 +9,14 @@ import 'package:latlong2/latlong.dart';
 
 import '../auth/auth_service.dart';
 import '../core/battery.dart';
+import '../core/device_rules.dart';
 import '../core/place.dart';
 import '../core/theme.dart';
+import '../hr/registration_screen.dart';
 import '../settings/reminders.dart';
 import 'day_tracking.dart';
 import 'field_day.dart';
+import 'sales_area.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 
@@ -48,11 +52,29 @@ class AttendanceView extends StatefulWidget {
 }
 
 class _AttendanceViewState extends State<AttendanceView> {
-  FieldDayApi _fieldDay([String? deviceId]) => FieldDayApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, deviceId: deviceId);
+  FieldDayApi _fieldDay([String? deviceId]) =>
+      FieldDayApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, deviceId: deviceId, places: () => BdPlaces.load(() => rootBundle.loadString(BdPlaces.asset)));
   final _map = MapController();
 
   FieldDay? _day;
   String? _dayError;
+
+  /// This phone's and the employee's places' registration (null until read, or when unreadable).
+  Registration? _reg;
+
+  /// Whether the registration has been read once (or failed): until then the punch slot waits,
+  /// so Day In does not flash before the "Register your phone" card replaces it.
+  bool _regRead = false;
+
+  /// The sales area from Sales Setup (null until read, or when not assigned there).
+  SalesArea? _area;
+
+  /// Whether the sales area has been read once (or failed).
+  bool _areaRead = false;
+
+  /// The page shows at once, complete, when today, the registration and the area are read:
+  /// until then one loader, so nothing appears and then moves or changes.
+  bool get _ready => (_day != null || _dayError != null) && _regRead && _areaRead;
   String? _punchError;
   bool _busy = false;
 
@@ -86,6 +108,8 @@ class _AttendanceViewState extends State<AttendanceView> {
   // ── Data ──
 
   Future<void> _load() async {
+    unawaited(_loadRegistration());
+    unawaited(_loadArea());
     try {
       final day = await _fieldDay().today();
       if (!mounted) return;
@@ -99,6 +123,71 @@ class _AttendanceViewState extends State<AttendanceView> {
     } on AttendanceException catch (e) {
       if (mounted) setState(() => _dayError = e.message);
     }
+  }
+
+  Future<void> _loadRegistration() async {
+    try {
+      final phone = await widget.auth.thisDevice();
+      final reg = await _fieldDay(phone?.id).registration();
+      if (mounted) setState(() => _reg = reg);
+    } on AttendanceException {
+      // Unreadable now: the punch itself still checks the phone.
+    } catch (_) {
+      // Same: the punch checks again.
+    } finally {
+      if (mounted && !_regRead) setState(() => _regRead = true);
+    }
+  }
+
+  /// This phone is not approved, and there is a Day In or Day Out still to give.
+  bool _needsPhone(FieldDay? day) => _reg != null && !_reg!.phoneOk && day != null && day.linked && !day.checkedOut;
+
+  Future<void> _loadArea() async {
+    try {
+      final area = await _fieldDay().area();
+      if (mounted) setState(() => _area = area);
+    } on AttendanceException {
+      // Not shown when it cannot be read.
+    } catch (_) {
+      // Same.
+    } finally {
+      if (mounted && !_areaRead) setState(() => _areaRead = true);
+    }
+  }
+
+  /// Lets the employee widen their area (never below the minimum), then saves it.
+  Future<void> _changeRadius() async {
+    final area = _area;
+    if (area?.minimum == null) return;
+    final picked = await showModalBottomSheet<({double? radiusM})>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (_) => _RadiusSheet(area: area!),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      final next = await _fieldDay().chooseAreaRadius(picked.radiusM);
+      if (!mounted) return;
+      setState(() => _area = next);
+      _showArea();
+    } on AttendanceException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  /// The whole sales area on the map.
+  void _showArea() {
+    final c = _area?.circle;
+    if (c == null || !_mapReady) return;
+    final dLat = c.radiusM / 111320, dLng = c.radiusM / (111320 * math.cos(c.lat * math.pi / 180));
+    _map.fitCamera(CameraFit.bounds(bounds: LatLngBounds(LatLng(c.lat - dLat, c.lng - dLng), LatLng(c.lat + dLat, c.lng + dLng)), padding: const EdgeInsets.all(20)));
+  }
+
+  /// HR › Location & Device: register this phone or a place, then back here with the new state.
+  Future<void> _openRegistration() async {
+    await RegistrationScreen.open(context, widget.auth);
+    if (mounted) await _load();
   }
 
   Future<void> _startGps() async {
@@ -286,6 +375,16 @@ class _AttendanceViewState extends State<AttendanceView> {
   @override
   Widget build(BuildContext context) {
     final day = _day;
+    if (!_ready) {
+      return ListView(
+        key: const Key('attendance-loading'),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        children: [
+          if (widget.header != null) widget.header!,
+          SizedBox(height: MediaQuery.sizeOf(context).height * 0.6, child: const Center(child: LogoLoader())),
+        ],
+      );
+    }
     return LogoRefresh(
       onRefresh: _refresh,
       child: ListView(
@@ -294,9 +393,14 @@ class _AttendanceViewState extends State<AttendanceView> {
         children: [
           if (widget.header != null) ...[widget.header!, const SizedBox(height: 20)],
           FadeIn(child: _clockRow(day)),
+          // Always on top: whether this phone and a place are registered.
+          if (_reg case final reg? when reg.required && day?.linked != false) ...[const SizedBox(height: 14), _RegistrationStrip(reg: reg, onTap: _openRegistration)],
+          // Day In only from a registered phone: until then, the way to register it, first of all.
+          if (_needsPhone(day)) ...[const SizedBox(height: 12), FadeIn(child: _RegisterPhoneCard(reg: _reg!, onTap: _openRegistration))],
           const SizedBox(height: 18),
           FadeIn(delay: const Duration(milliseconds: 60), child: _mapCard()),
           if (_gps != _Gps.ok && _gps != _Gps.waiting) ...[const SizedBox(height: 12), _gpsProblem()],
+          if (_area case final area?) ...[const SizedBox(height: 12), _AreaCard(area: area, here: _pos, onShow: _mapReady && area.circle != null ? _showArea : null, onChange: area.minimum != null ? _changeRadius : null)],
           if (_dayError != null) ...[const SizedBox(height: 12), _Notice(text: _dayError!, actionLabel: 'Retry', onAction: _load)],
           if (day != null && !day.linked) ...[
             const SizedBox(height: 12),
@@ -308,7 +412,11 @@ class _AttendanceViewState extends State<AttendanceView> {
             child: _punchError == null ? const SizedBox(width: double.infinity) : Padding(padding: const EdgeInsets.only(top: 12), child: _Notice(text: _punchError!)),
           ),
           const SizedBox(height: 16),
-          FadeIn(delay: const Duration(milliseconds: 110), child: _punchButton(day)),
+          FadeIn(
+            delay: const Duration(milliseconds: 110),
+            // Day In only from a registered phone: until then, the way to register it.
+            child: _needsPhone(day) ? const _WaitsForPhone() : _punchButton(day),
+          ),
           if (day?.rules != null) ...[const SizedBox(height: 14), _rules(day!.rules!, day)],
           const SizedBox(height: 28),
           const Text("TODAY'S PUNCHES", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted)),
@@ -400,6 +508,8 @@ class _AttendanceViewState extends State<AttendanceView> {
                         children: [
                           TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.marinersgroup.bridge_one'),
                           CircleLayer(circles: [
+                            if (_area?.circle case final c?)
+                              CircleMarker(point: LatLng(c.lat, c.lng), radius: c.radiusM, useRadiusInMeter: true, color: AppColors.success.withValues(alpha: 0.07), borderColor: AppColors.success.withValues(alpha: 0.7), borderStrokeWidth: 2),
                             CircleMarker(point: here, radius: p!.accuracy, useRadiusInMeter: true, color: AppColors.accent.withValues(alpha: 0.12), borderColor: AppColors.accent.withValues(alpha: 0.4), borderStrokeWidth: 1),
                           ]),
                           MarkerLayer(markers: [Marker(point: here, width: 24, height: 24, child: const _YouDot())]),
@@ -633,6 +743,352 @@ class _EmptyPunches extends StatelessWidget {
 }
 
 /// A problem or a note, with an optional action.
+/// Phone and location registration, side by side; a tap opens Location & Device.
+class _RegistrationStrip extends StatelessWidget {
+  const _RegistrationStrip({required this.reg, required this.onTap});
+  final Registration reg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final (phoneText, phoneColor) = switch (reg.phone) {
+      PhoneState.approved || PhoneState.notRequired => ('Registered', AppColors.success),
+      PhoneState.pending => ('Waiting for approval', AppColors.orange),
+      PhoneState.otherPhone => ('Another phone', AppColors.danger),
+      PhoneState.none => ('Not registered', AppColors.danger),
+    };
+    final (placeText, placeColor) = reg.placesApproved > 0
+        ? (reg.placesApproved == 1 ? 'Registered' : 'Registered (${reg.placesApproved})', AppColors.success)
+        : reg.placesPending > 0
+            ? ('Waiting for approval', AppColors.orange)
+            : ('Not added', AppColors.inkMuted);
+    return Row(
+      children: [
+        Expanded(child: _RegistrationChip(key: const Key('phone-status'), icon: Icons.smartphone_rounded, title: 'Phone', text: phoneText, color: phoneColor, onTap: onTap)),
+        const SizedBox(width: 10),
+        Expanded(child: _RegistrationChip(key: const Key('place-status'), icon: Icons.place_rounded, title: 'Location', text: placeText, color: placeColor, onTap: onTap)),
+      ],
+    );
+  }
+}
+
+class _RegistrationChip extends StatelessWidget {
+  const _RegistrationChip({super.key, required this.icon, required this.title, required this.text, required this.color, required this.onTap});
+  final IconData icon;
+  final String title, text;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = color == AppColors.success;
+    return Semantics(
+      button: true,
+      label: '$title: $text',
+      child: Material(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 52),
+            padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: 0.25))),
+            child: ExcludeSemantics(
+              child: Row(
+                children: [
+                  Icon(icon, size: 20, color: color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(title, style: const TextStyle(fontSize: 12, color: AppColors.inkMuted, height: 1.2)),
+                        Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: color, height: 1.25)),
+                      ],
+                    ),
+                  ),
+                  Icon(ok ? Icons.check_circle_rounded : Icons.chevron_right_rounded, size: 18, color: color),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In place of Day In while this phone is not approved: what to do, and the way there.
+class _RegisterPhoneCard extends StatelessWidget {
+  const _RegisterPhoneCard({required this.reg, required this.onTap});
+  final Registration reg;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final other = reg.otherPhoneName ?? 'another phone';
+    final (title, text, button, color) = switch (reg.phone) {
+      PhoneState.pending => ('Waiting for approval', 'This phone is registered and waiting for your approver. You can give Day In once it is approved.', 'View registration', AppColors.orange),
+      PhoneState.otherPhone => (
+          'Registered to another phone',
+          reg.otherPhoneApproved ? 'Your attendance is registered to $other. Give Day In from that phone, or ask your approver to revoke it and register this one.' : '$other is waiting for approval for you. Ask your approver to reject it, then register this phone.',
+          'Open registration',
+          AppColors.danger,
+        ),
+      _ => ('Register your phone', 'Day In can only be given from your registered phone. Register this phone; once your approver approves it, you can give Day In here.', 'Register phone', AppColors.accent),
+    };
+    return Container(
+      key: const Key('register-phone'),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: color.withValues(alpha: 0.3)), boxShadow: softShadow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
+                child: Icon(reg.phone == PhoneState.pending ? Icons.hourglass_top_rounded : Icons.phonelink_lock_rounded, color: color, size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(text, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft, height: 1.4)),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: onTap,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              backgroundColor: color,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+            icon: Icon(reg.phone == PhoneState.none ? Icons.app_registration_rounded : Icons.open_in_new_rounded),
+            label: Text(button),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where the Day In button goes while the phone is not approved.
+class _WaitsForPhone extends StatelessWidget {
+  const _WaitsForPhone();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        key: const Key('day-in-waits'),
+        constraints: const BoxConstraints(minHeight: 58),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(color: AppColors.control, borderRadius: BorderRadius.circular(16)),
+        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.lock_outline_rounded, size: 20, color: AppColors.inkMuted),
+          SizedBox(width: 8),
+          Flexible(child: Text('Day In opens once your phone is approved', textAlign: TextAlign.center, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.inkMuted))),
+        ]),
+      );
+}
+
+/// The sales area from Sales Setup: what is assigned, the circle covering it, and whether
+/// the phone is inside it now.
+class _AreaCard extends StatelessWidget {
+  const _AreaCard({required this.area, required this.here, required this.onShow, required this.onChange});
+  final SalesArea area;
+  final Position? here;
+  final VoidCallback? onShow;
+
+  /// Opens the radius choice; null when the area is not on the map.
+  final VoidCallback? onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = area.circle;
+    final p = here;
+    final beyond = c == null || p == null ? null : c.distanceTo(p.latitude, p.longitude) - c.radiusM;
+    final (String? status, Color color) = beyond == null
+        ? (null, AppColors.inkMuted)
+        : beyond <= 0
+            ? ('Inside', AppColors.success)
+            : ('${SalesArea.size(beyond)} outside', AppColors.orange);
+    final small = TextButton.styleFrom(minimumSize: const Size(44, 40), padding: const EdgeInsets.symmetric(horizontal: 10), visualDensity: VisualDensity.compact);
+    return Container(
+      key: const Key('sales-area'),
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.map_outlined, size: 20, color: AppColors.success),
+              const SizedBox(width: 8),
+              const Expanded(child: Text('YOUR SALES AREA', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted))),
+              if (status != null)
+                Semantics(
+                  label: beyond! <= 0 ? 'You are inside your area' : 'You are ${SalesArea.size(beyond)} outside your area',
+                  child: ExcludeSemantics(
+                    child: Container(
+                      key: const Key('area-status'),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(beyond <= 0 ? Icons.check_circle_rounded : Icons.error_outline_rounded, size: 15, color: color),
+                        const SizedBox(width: 5),
+                        Text(status, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color)),
+                      ]),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (final a in area.assigned)
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(text: a.contains(': ') ? a.substring(a.indexOf(': ') + 2) : a, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                if (a.contains(': ')) TextSpan(text: '  ${a.substring(0, a.indexOf(': '))}', style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+              ]),
+            ),
+          const SizedBox(height: 4),
+          Text(
+            c == null
+                ? 'Its places are not on the map yet.'
+                : '${SalesArea.size(c.radiusM)} around ${area.centre}${area.widened ? ' · widened from ${SalesArea.size(area.minimum!.radiusM)}' : ''}',
+            key: const Key('area-radius'),
+            style: const TextStyle(fontSize: 14, color: AppColors.inkSoft, height: 1.35),
+          ),
+          if (onShow != null || onChange != null) ...[
+            const SizedBox(height: 4),
+            Row(children: [
+              if (onShow != null) TextButton.icon(onPressed: onShow, style: small, icon: const Icon(Icons.zoom_out_map_rounded, size: 18), label: const Text('Show on map')),
+              if (onChange != null)
+                TextButton.icon(
+                  key: const Key('change-radius'),
+                  onPressed: onChange,
+                  style: small,
+                  icon: const Icon(Icons.open_in_full_rounded, size: 18),
+                  label: Text(area.widened ? 'Change radius' : 'Widen radius'),
+                ),
+            ]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Picks one of three radii: the area's minimum, 2 km more or 4 km more. Pops with the radius,
+/// or with null for the minimum.
+class _RadiusSheet extends StatefulWidget {
+  const _RadiusSheet({required this.area});
+  final SalesArea area;
+
+  @override
+  State<_RadiusSheet> createState() => _RadiusSheetState();
+}
+
+class _RadiusSheetState extends State<_RadiusSheet> {
+  late final List<double> _options = widget.area.options;
+  late double _value = widget.area.circle!.radiusM;
+
+  @override
+  Widget build(BuildContext context) {
+    final min = _options.first;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Your area radius', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: AppColors.ink)),
+            const SizedBox(height: 6),
+            Text(
+              'At least ${SalesArea.size(min)}, so it covers every place under you. You can add 2 km or 4 km to it.',
+              style: const TextStyle(fontSize: 14, color: AppColors.inkSoft, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            for (final (i, option) in _options.indexed) ...[
+              _RadiusOption(
+                key: Key('radius-$i'),
+                title: SalesArea.size(option),
+                subtitle: i == 0 ? 'Minimum: just covers your area' : '+${i * 2} km beyond the minimum',
+                selected: (_value - option).abs() < 1,
+                onTap: () => setState(() => _value = option),
+              ),
+              const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 10),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, (radiusM: _value <= min ? null : _value)),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52), backgroundColor: AppColors.success, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One radius to choose, with a check when chosen.
+class _RadiusOption extends StatelessWidget {
+  const _RadiusOption({super.key, required this.title, required this.subtitle, required this.selected, required this.onTap});
+  final String title, subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.success : AppColors.line;
+    return Semantics(
+      selected: selected,
+      button: true,
+      label: '$title, $subtitle',
+      child: Material(
+        color: selected ? AppColors.success.withValues(alpha: 0.08) : AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 60),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: color, width: selected ? 2 : 1)),
+            child: ExcludeSemantics(
+              child: Row(
+                children: [
+                  Icon(selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded, color: selected ? AppColors.success : AppColors.inkMuted),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                        Text(subtitle, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Notice extends StatelessWidget {
   const _Notice({required this.text, this.actionLabel, this.onAction, this.info = false});
   final String text;

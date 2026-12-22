@@ -73,13 +73,14 @@ import '../sales/party_due_screen.dart';
 import '../sales/analytics_screen.dart';
 import '../sales/report_screen.dart';
 import '../sales/target_report_screen.dart';
+import '../notifications/notification_api.dart';
 import '../notifications/notification_screen.dart';
+import '../notifications/push_service.dart';
 import '../sales/order_screen.dart';
 import '../sales/quotation_screen.dart';
 import '../sales/sales_dashboard_screen.dart';
 import '../settings/company_screen.dart';
 import '../settings/settings_screen.dart';
-import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'all_reports_screen.dart';
 import 'erp_menu.dart';
@@ -107,9 +108,6 @@ const _about = {
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.auth});
   final AuthService auth;
-
-  /// Opens any page of the menu from outside the home (the CPanel); null while no home is shown.
-  static void Function(ErpModule module, ErpPage page)? openPage;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -140,7 +138,19 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(ProfilePhotos.sync(widget.auth.db, widget.auth.user!.id));
     unawaited(_loadPins());
     unawaited(_syncTracking());
-    HomeScreen.openPage = _openPage;
+    unawaited(_registerPush());
+  }
+
+  /// Push notifications for this login on this phone; a tapped push opens the Notifications page.
+  Future<void> _registerPush() async {
+    final auth = widget.auth;
+    await PushService.register(
+      auth.db,
+      auth.user!.id,
+      onOpen: (data) {
+        if (mounted && data['tab'] != null) unawaited(NotificationScreen.open(context, auth, openKey: data['key'] as String?));
+      },
+    );
   }
 
   /// After the phone restarts, or the app was closed, the tracking service is gone: start it
@@ -154,12 +164,6 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       debugPrint('Day tracking on start: $e');
     }
-  }
-
-  @override
-  void dispose() {
-    if (HomeScreen.openPage == _openPage) HomeScreen.openPage = null;
-    super.dispose();
   }
 
   Future<void> _loadPins() async {
@@ -857,12 +861,13 @@ class _ModuleMenu extends StatelessWidget {
         const _Section('Modules'),
         for (final (m, pages) in menuFor(user.opens)) _MenuGroup(id: '${user.id}/${m.title}', icon: m.icon, color: m.color, title: m.title, options: [for (final page in pages) (page.title, page.icon, then(() => onPage(m, page)))]),
         const _Section('Account'),
-        _MenuTile(icon: Icons.person_outline, title: 'My profile', onTap: then(onProfile)),
-        _MenuTile(icon: Icons.lock_outline, title: 'Change password', onTap: then(() => ChangePasswordScreen.open(context, auth))),
-        _MenuTile(icon: Icons.account_tree_outlined, title: 'Company', trailing: company, onTap: then(() => ChangeBranchScreen.open(context, auth))),
+        // The team's icons (assets/app_icons), as on the Menu tab.
+        _MenuTile(icon: Icons.person_outline, iconTitle: 'My Profile Account', color: const Color(0xFF3B82F6), title: 'My profile', onTap: then(onProfile)),
+        _MenuTile(icon: Icons.lock_outline, iconTitle: 'Change Password', color: const Color(0xFFF59E0B), title: 'Change password', onTap: then(() => ChangePasswordScreen.open(context, auth))),
+        _MenuTile(icon: Icons.account_tree_outlined, iconTitle: 'Branches', color: const Color(0xFF0D9488), title: 'Company', trailing: company, onTap: then(() => ChangeBranchScreen.open(context, auth))),
         const _Section('App'),
-        _MenuTile(icon: Icons.settings_outlined, title: 'Settings', onTap: then(onSettings)),
-        _MenuTile(icon: Icons.notifications_none_rounded, title: 'Notifications', onTap: then(() => NotificationScreen.open(context, auth))),
+        _MenuTile(icon: Icons.settings_outlined, iconTitle: 'Settings', color: const Color(0xFF64748B), title: 'Settings', onTap: then(onSettings)),
+        _MenuTile(icon: Icons.notifications_none_rounded, iconTitle: 'Notifications', color: const Color(0xFFEC4899), title: 'Notifications', onTap: then(() => NotificationScreen.open(context, auth))),
       ],
     );
   }
@@ -884,8 +889,12 @@ class _Section extends StatelessWidget {
 
 /// A row in the sidebar or the create sheet.
 class _MenuTile extends StatelessWidget {
-  const _MenuTile({required this.icon, required this.title, required this.onTap, this.trailing});
+  const _MenuTile({required this.icon, required this.iconTitle, required this.color, required this.title, required this.onTap, this.trailing});
   final IconData icon;
+
+  /// The name of its icon in assets/app_icons ([icon] when there is none).
+  final String iconTitle;
+  final Color color;
   final String title;
   final VoidCallback onTap;
   final String? trailing;
@@ -909,7 +918,7 @@ class _MenuTile extends StatelessWidget {
             ),
             child: Row(
               children: [
-                SizedBox(width: 36, child: Icon(icon, color: AppColors.inkSoft, size: 22)),
+                SizedBox(width: 36, child: Center(child: AppIcon(iconTitle, fallback: icon, color: color, size: 30))),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(

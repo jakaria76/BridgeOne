@@ -6,6 +6,7 @@ import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/hr/leave_api.dart';
 import 'package:bridge_one/hr/workspace_access.dart';
+import 'package:bridge_one/notifications/notification_api.dart';
 import 'package:bridge_one/purchase/po_api.dart';
 import 'package:bridge_one/sales/return_api.dart';
 import 'package:bridge_one/sales/sales_access.dart';
@@ -304,5 +305,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Sales'), findsOneWidget);
     expect(find.text('Inventory'), findsNothing);
+  });
+
+  testWidgets('the bell shows the unread notifications in red, and clears when they are read', (tester) async {
+    tester.view
+      ..physicalSize = const Size(1080, 4800)
+      ..devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    var unread = 3;
+    final db = FakeDb((sql, _) => sql.contains('count(*)::int AS n FROM user_notifications') ? [{'n': unread}] : const []);
+    final auth = AuthService(db, ApiClient(baseUrl: 'http://erp.test'))..user = AppUser(id: 'u1', name: 'Momin', phone: '01700000000', role: 'USER', initials: 'M', opens: sr);
+    addTearDown(auth.dispose);
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: auth)));
+    await tester.pumpAndSettle();
+    final badge = find.byKey(const Key('unread-badge'));
+    expect(find.descendant(of: badge, matching: find.text('3')), findsOneWidget);
+    expect(find.byTooltip('Notifications, 3 unread'), findsOneWidget);
+
+    // Read on the Notifications page (or a push came): counted again.
+    unread = 120;
+    NotificationApi.changed.value++;
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: badge, matching: find.text('99+')), findsOneWidget);
+    unread = 0;
+    NotificationApi.changed.value++;
+    await tester.pumpAndSettle();
+    expect(badge, findsNothing);
+    expect(find.byTooltip('Notifications'), findsOneWidget);
   });
 }

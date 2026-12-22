@@ -57,9 +57,12 @@ class _Home extends StatefulWidget {
   State<_Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<_Home> {
+class _HomeState extends State<_Home> with WidgetsBindingObserver {
   late DateTime _now = DateTime.now();
   Timer? _clock;
+
+  /// Unread notifications: the red number on the bell.
+  int _unread = 0;
 
   /// This month's Accounts figures; null while loading, or when this login has none to see.
   AccountsDashboard? _money;
@@ -72,12 +75,35 @@ class _HomeState extends State<_Home> {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 30), (_) => setState(() => _now = DateTime.now()));
     unawaited(_loadMoney());
+    unawaited(_loadUnread());
+    NotificationApi.changed.addListener(_loadUnread);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     _clock?.cancel();
+    NotificationApi.changed.removeListener(_loadUnread);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// Back in the app: notifications may have come meanwhile.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_loadUnread());
+  }
+
+  Future<void> _loadUnread() async {
+    final user = widget.auth.user;
+    if (user == null) return;
+    final n = await NotificationApi(widget.auth.db, userId: user.id, userName: user.name).unread();
+    if (mounted && n != _unread) setState(() => _unread = n);
+  }
+
+  Future<void> _openNotifications() async {
+    await NotificationScreen.open(context, widget.auth);
+    unawaited(_loadUnread());
   }
 
   Future<void> _loadMoney() async {
@@ -102,7 +128,7 @@ class _HomeState extends State<_Home> {
   /// Pull to refresh: the user's name, office and photo again from the ERP, and the figures.
   Future<void> _refresh() async {
     final auth = widget.auth;
-    await Future.wait([auth.refreshUser(), ProfilePhotos.sync(auth.db, auth.user!.id), _loadMoney()]);
+    await Future.wait([auth.refreshUser(), ProfilePhotos.sync(auth.db, auth.user!.id), _loadMoney(), _loadUnread()]);
     if (mounted) setState(() => _now = DateTime.now());
   }
 
@@ -137,14 +163,14 @@ class _HomeState extends State<_Home> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 8, 16, _underBar(context)),
             children: [
-              _DarkTopBar(auth: widget.auth, onMenu: widget.onMenu, onSearch: _search, onBell: () => NotificationScreen.open(context, widget.auth)),
+              _DarkTopBar(auth: widget.auth, onMenu: widget.onMenu, onSearch: _search, onBell: _openNotifications, unread: _unread),
               const SizedBox(height: 16),
               FadeIn(
                 child: _ProfileCard(auth: widget.auth, now: _now, onTap: widget.onProfile),
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 14),
               _DarkHeading('QUICK ACCESS', action: 'Manage', onAction: widget.onManagePins),
-              const SizedBox(height: 10),
+              const SizedBox(height: 4),
               _DarkCard(
                 child: quick.isEmpty
                     ? const Padding(
@@ -158,28 +184,34 @@ class _HomeState extends State<_Home> {
                     : _DarkGrid(actions: quick, onTap: _openPin, delay: 60),
               ),
               if (_seesMoney && (money != null || _moneyLoading)) ...[
-                const SizedBox(height: 26),
+                const SizedBox(height: 14),
                 _DarkHeading('Overview', big: true, action: 'This month', onAction: _openAccounts),
-                const SizedBox(height: 12),
-                if (money == null)
-                  const _DarkCard(
-                    child: SizedBox(height: 140, child: Center(child: LogoLoader(size: 56))),
-                  )
-                else ...[
-                  _Overview(data: money, onTap: _openAccounts),
-                  const SizedBox(height: 14),
-                  _BalanceCard(data: money, onTap: _openAccounts),
-                  const SizedBox(height: 14),
-                  _TrendCard(data: money),
-                  const SizedBox(height: 14),
-                  _ReceivableCard(data: money, now: _now, onTap: _openAccounts),
-                  const SizedBox(height: 14),
-                  _MostExpenseCard(data: money, now: _now),
-                ],
+                const SizedBox(height: 4),
+                // Every card at once; until the figures come, grey bars where they go.
+                _Wait(
+                  waiting: money == null,
+                  child: Builder(builder: (context) {
+                    final data = money ?? _emptyDashboard(_now);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _Overview(data: data, onTap: _openAccounts),
+                        const SizedBox(height: 14),
+                        _BalanceCard(data: data, onTap: _openAccounts),
+                        const SizedBox(height: 14),
+                        _TrendCard(data: data),
+                        const SizedBox(height: 14),
+                        _ReceivableCard(data: data, now: _now, onTap: _openAccounts),
+                        const SizedBox(height: 14),
+                        _MostExpenseCard(data: data, now: _now),
+                      ],
+                    );
+                  }),
+                ),
               ],
-              const SizedBox(height: 26),
+              const SizedBox(height: 16),
               const _DarkHeading('ALL MENU'),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _DarkCard(
                 child: _DarkGrid(
                   actions: [
@@ -200,9 +232,12 @@ class _HomeState extends State<_Home> {
 
 /// Logo and company on the left; menu, search and notifications in a glass pill on the right.
 class _DarkTopBar extends StatelessWidget {
-  const _DarkTopBar({required this.auth, required this.onMenu, required this.onSearch, required this.onBell});
+  const _DarkTopBar({required this.auth, required this.onMenu, required this.onSearch, required this.onBell, this.unread = 0});
   final AuthService auth;
   final VoidCallback onMenu, onSearch, onBell;
+
+  /// Unread notifications, shown in red on the bell.
+  final int unread;
 
   @override
   Widget build(BuildContext context) {
@@ -228,11 +263,25 @@ class _DarkTopBar extends StatelessWidget {
         ),
         const SizedBox(width: 10),
         Expanded(
-          child: Text(
-            company.toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: _Hc.text),
+          // The app's name, with the business unit the login works in under it.
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'BridgeOne',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 0.2, color: _Hc.text, height: 1.15),
+              ),
+              if (company != 'Bridge One')
+                Text(
+                  company,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _Hc.muted, height: 1.2),
+                ),
+            ],
           ),
         ),
         const SizedBox(width: 8),
@@ -243,7 +292,7 @@ class _DarkTopBar extends StatelessWidget {
             border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
             boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 14, offset: Offset(0, 4))],
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [button(Icons.menu_rounded, 'Menu', onMenu), button(Icons.search_rounded, 'Search', onSearch), button(Icons.notifications_none_rounded, 'Notifications', onBell)]),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [button(Icons.menu_rounded, 'Menu', onMenu), button(Icons.search_rounded, 'Search', onSearch), _Bell(unread: unread, onTap: onBell)]),
         ),
       ],
     );
@@ -421,7 +470,10 @@ class _DarkHeading extends StatelessWidget {
         TextButton(
           onPressed: onAction,
           style: TextButton.styleFrom(
-            minimumSize: const Size(44, 40),
+            // Close to its heading: no extra room above and below the text.
+            minimumSize: const Size(44, 36),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 6),
             foregroundColor: _Hc.accent,
             textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
@@ -430,6 +482,49 @@ class _DarkHeading extends StatelessWidget {
         ),
     ],
   );
+}
+
+/// The bell of the top bar, with the unread count in a red badge (99+ at most).
+class _Bell extends StatelessWidget {
+  const _Bell({required this.unread, required this.onTap});
+  final int unread;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = unread > 99 ? '99+' : '$unread';
+    return IconButton(
+      onPressed: onTap,
+      tooltip: unread > 0 ? 'Notifications, $unread unread' : 'Notifications',
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      color: _Hc.text,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(unread > 0 ? Icons.notifications_rounded : Icons.notifications_none_rounded, size: 23),
+          if (unread > 0)
+            Positioned(
+              top: -6,
+              right: -8,
+              child: Container(
+                key: const Key('unread-badge'),
+                constraints: const BoxConstraints(minWidth: 18),
+                height: 18,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: Colors.white, width: 1.5),
+                  boxShadow: const [BoxShadow(color: Color(0x40EF4444), blurRadius: 4, offset: Offset(0, 1))],
+                ),
+                child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800, height: 1)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 /// A white rounded card with a faint border and a soft shadow.
@@ -521,7 +616,7 @@ class _Pill extends StatelessWidget {
   final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => _Wait.of(context) ? const _Bar(width: 70, height: 20, radius: 20) : Container(
     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
     decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
     child: Row(
@@ -540,6 +635,85 @@ class _Pill extends StatelessWidget {
     ),
   );
 }
+
+/// Whether the Overview's figures are still on their way from the database.
+class _Wait extends InheritedWidget {
+  const _Wait({required this.waiting, required super.child});
+  final bool waiting;
+
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Wait>()?.waiting ?? false;
+
+  @override
+  bool updateShouldNotify(_Wait old) => old.waiting != waiting;
+}
+
+/// A soft, pulsing grey bar where a figure will go.
+class _Bar extends StatefulWidget {
+  const _Bar({required this.width, required this.height, this.radius = 6});
+  final double width, height, radius;
+
+  @override
+  State<_Bar> createState() => _BarState();
+}
+
+class _BarState extends State<_Bar> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: Tween(begin: 0.45, end: 1.0).animate(_pulse),
+    child: Container(
+      key: const Key('figure-waiting'),
+      width: widget.width,
+      height: widget.height,
+      decoration: BoxDecoration(color: _Hc.raised, borderRadius: BorderRadius.circular(widget.radius)),
+    ),
+  );
+}
+
+/// A figure: its text, or a grey bar of about its size while it is on its way.
+class _Num extends StatelessWidget {
+  const _Num(this.text, {required this.style, required this.width});
+  final String text;
+  final TextStyle style;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => _Wait.of(context)
+      ? Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: _Bar(width: width, height: (style.fontSize ?? 14) * 0.95))
+      : Text(text, style: style);
+}
+
+/// Zeros and the last 12 months: the Overview's shape while its figures load.
+AccountsDashboard _emptyDashboard(DateTime now) => AccountsDashboard(
+  from: DateTime(now.year, now.month),
+  to: now,
+  year: now.year,
+  payable: 0,
+  receivable: 0,
+  cashInHand: 0,
+  cashAtBank: 0,
+  income: 0,
+  expense: 0,
+  periodCashInHand: 0,
+  periodCashAtBank: 0,
+  opening: 0,
+  receive: 0,
+  payments: 0,
+  closing: 0,
+  ratios: const [],
+  monthly: const [],
+  trend: [
+    for (var i = 11; i >= 0; i--)
+      if (DateTime(now.year, now.month - i) case final m) (month: '${_months[m.month - 1]} ${m.year}', income: 0.0, expense: 0.0, sales: 0.0, purchase: 0.0),
+  ],
+);
 
 /// Revenue, cost of sales, gross profit, expense and net profit for this month.
 class _Overview extends StatelessWidget {
@@ -648,9 +822,10 @@ class _FigureCard extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
-          child: Text(
+          child: _Num(
             _fullTaka(value),
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _Hc.text),
+            width: 110,
           ),
         ),
         const SizedBox(height: 8),
@@ -695,9 +870,10 @@ class _BalanceCard extends StatelessWidget {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
+                        _Num(
                           _shortTaka(total),
                           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _Hc.text),
+                          width: 56,
                         ),
                         const Text('total', style: TextStyle(fontSize: 11.5, color: _Hc.muted)),
                       ],
@@ -726,11 +902,13 @@ class _BalanceCard extends StatelessWidget {
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                Text(
+                                _Num(
                                   _shortTaka(p.$2),
                                   style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: _Hc.text),
+                                  width: 52,
                                 ),
-                                Text(_pct(positive > 0 ? math.max(0, p.$2) / positive * 100 : 0), style: const TextStyle(fontSize: 11.5, color: _Hc.muted)),
+                                const SizedBox(height: 2),
+                                _Num(_pct(positive > 0 ? math.max(0, p.$2) / positive * 100 : 0), style: const TextStyle(fontSize: 11.5, color: _Hc.muted), width: 30),
                               ],
                             ),
                           ],
@@ -866,9 +1044,10 @@ class _TrendCardState extends State<_TrendCard> {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
+            child: _Num(
               _fullTaka(total),
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _Hc.text),
+              width: 140,
             ),
           ),
           const SizedBox(height: 6),
@@ -877,7 +1056,7 @@ class _TrendCardState extends State<_TrendCard> {
           SizedBox(
             height: 150,
             width: double.infinity,
-            child: CustomPaint(painter: _LinePainter(values, [for (final m in trend) m.month.split(' ').first], color)),
+            child: _Wait.of(context) ? const _Bar(width: double.infinity, height: 150, radius: 14) : CustomPaint(painter: _LinePainter(values, [for (final m in trend) m.month.split(' ').first], color)),
           ),
         ],
       ),
@@ -993,12 +1172,13 @@ class _ReceivableCard extends StatelessWidget {
             const SizedBox(height: 4),
             FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
+              child: _Num(
                 value,
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color),
+                width: 56,
               ),
             ),
-            if (sub != null) Text(sub, style: const TextStyle(fontSize: 11, color: _Hc.faint)),
+            if (sub != null) ...[const SizedBox(height: 2), _Num(sub, style: const TextStyle(fontSize: 11, color: _Hc.faint), width: 40)],
           ],
         ),
       ),
@@ -1066,7 +1246,20 @@ class _MostExpenseCard extends StatelessWidget {
           const SizedBox(height: 2),
           Text('${_longMonths[now.month - 1]} ${now.year}', style: const TextStyle(fontSize: 12.5, color: _Hc.muted)),
           const SizedBox(height: 12),
-          if (top.isEmpty)
+          if (_Wait.of(context))
+            for (final w in const [0.9, 0.7, 0.5])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FractionallySizedBox(widthFactor: w, child: const _Bar(width: double.infinity, height: 13)),
+                    const SizedBox(height: 8),
+                    const _Bar(width: double.infinity, height: 6, radius: 4),
+                  ],
+                ),
+              )
+          else if (top.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 18),
               child: Center(
@@ -1218,6 +1411,14 @@ class _FloatingBar extends StatelessWidget {
   static const height = _barH + _lift + 12;
   static const _barH = 66.0, _lift = 22.0, _button = 58.0, _notch = 37.0;
 
+  /// Saturation 1.6 on what the glass blurs (as frosted glass keeps colours lively).
+  static const _saturate = ColorFilter.matrix([
+    1.47244, -0.42912, -0.04332, 0, 0, //
+    -0.12756, 1.17088, -0.04332, 0, 0, //
+    -0.12756, -0.42912, 1.55668, 0, 0, //
+    0, 0, 0, 1, 0,
+  ]);
+
   @override
   Widget build(BuildContext context) {
     final inset = MediaQuery.viewPaddingOf(context).bottom;
@@ -1247,41 +1448,48 @@ class _FloatingBar extends StatelessWidget {
                     foregroundPainter: _BarEdge(shape),
                     child: ClipPath(
                       clipper: shape,
+                      // Frosted glass: what scrolls behind is blurred and its colours kept lively, under a
+                      // thin white tint and a sheen at the top.
                       child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                        filter: ui.ImageFilter.compose(outer: _saturate, inner: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24)),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.withValues(alpha: 0.78), Colors.white.withValues(alpha: 0.62)]),
+                            gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.withValues(alpha: 0.42), Colors.white.withValues(alpha: 0.26)]),
                           ),
-                          child: Row(
-                            children: [
-                              for (final s in slots)
-                                Expanded(
-                                  child: s.tab == null
-                                      ? Semantics(
-                                          button: true,
-                                          label: s.label,
-                                          child: InkWell(
-                                            onTap: onCreate,
-                                            child: Align(
-                                              alignment: Alignment.bottomCenter,
-                                              child: Padding(
-                                                padding: const EdgeInsets.only(bottom: 8),
-                                                child: ExcludeSemantics(
-                                                  child: Text(
-                                                    s.label,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: idle),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.center, colors: [Colors.white.withValues(alpha: 0.38), Colors.white.withValues(alpha: 0)]),
+                            ),
+                            child: Row(
+                              children: [
+                                for (final s in slots)
+                                  Expanded(
+                                    child: s.tab == null
+                                        ? Semantics(
+                                            button: true,
+                                            label: s.label,
+                                            child: InkWell(
+                                              onTap: onCreate,
+                                              child: Align(
+                                                alignment: Alignment.bottomCenter,
+                                                child: Padding(
+                                                  padding: const EdgeInsets.only(bottom: 8),
+                                                  child: ExcludeSemantics(
+                                                    child: Text(
+                                                      s.label,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: idle),
+                                                    ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        )
-                                      : _BarItem(slot: s, selected: s.tab == tab, idle: idle, onTap: () => onTab(s.tab!)),
-                                ),
-                            ],
+                                          )
+                                        : _BarItem(slot: s, selected: s.tab == tab, idle: idle, onTap: () => onTab(s.tab!)),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -1362,7 +1570,15 @@ class _BarShadow extends CustomPainter {
   final _NotchedBar shape;
 
   @override
-  void paint(Canvas canvas, Size size) => canvas.drawShadow(shape.outline(size).shift(const Offset(0, 2)), const Color(0x330F172A), 12, false);
+  void paint(Canvas canvas, Size size) {
+    // Only around the glass: a shadow under it would grey what shows through.
+    final outline = shape.outline(size);
+    canvas
+      ..save()
+      ..clipPath(Path.combine(PathOperation.difference, Path()..addRect(Rect.fromLTWH(-40, -40, size.width + 80, size.height + 80)), outline))
+      ..drawShadow(outline.shift(const Offset(0, 2)), const Color(0x400F172A), 14, true)
+      ..restore();
+  }
 
   @override
   bool shouldRepaint(_BarShadow oldDelegate) => oldDelegate.shape.centre != shape.centre;
@@ -1373,13 +1589,26 @@ class _BarEdge extends CustomPainter {
   final _NotchedBar shape;
 
   @override
-  void paint(Canvas canvas, Size size) => canvas.drawPath(
-    shape.outline(size),
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..color = const Color(0xFFCBD5E1).withValues(alpha: 0.9),
-  );
+  void paint(Canvas canvas, Size size) {
+    final outline = shape.outline(size);
+    // A faint dark line keeps the glass apart from a white page; the white rim, bright at the
+    // top and fading down, is the light on the glass edge.
+    canvas
+      ..drawPath(
+        outline,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = const Color(0x1F0F172A),
+      )
+      ..drawPath(
+        outline.shift(const Offset(0, 0.6)),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.withValues(alpha: 0.95), Colors.white.withValues(alpha: 0.25)]).createShader(Offset.zero & size),
+      );
+  }
 
   @override
   bool shouldRepaint(_BarEdge oldDelegate) => oldDelegate.shape.centre != shape.centre;

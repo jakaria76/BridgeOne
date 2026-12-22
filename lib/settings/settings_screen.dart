@@ -8,7 +8,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../access/developer_screen.dart';
 import '../auth/auth_service.dart';
 import '../core/app_settings.dart';
 import '../core/config.dart';
@@ -292,8 +291,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ('support details help share copy information', SettingsRow(icon: Icons.support_agent_rounded, color: indigo, text: 'Support details', caption: 'Send your app and phone details for help', onTap: _support)),
               ('clear temporary files cache storage', SettingsRow(icon: Icons.cleaning_services_rounded, color: sky, text: 'Clear temporary files', caption: 'Your data in the ERP is not touched', value: _cache == null ? null : _size(_cache!), onTap: _clear)),
               ('reset settings default', SettingsRow(icon: Icons.restart_alt_rounded, color: slate, text: 'Reset settings', onTap: _reset)),
-              if (auth.user?.master == true || auth.developer)
-                ('developer cpanel business setup master', SettingsRow(icon: Icons.developer_mode_rounded, color: slate, text: 'Developer sign-in', caption: auth.developer ? 'Developer mode is on' : 'CPanel, for Bridge One developers', onTap: () => openCpanel(context, auth))),
               ('version about', const SettingsRow(icon: Icons.info_rounded, color: slate, text: 'Version', value: 'Bridge One ${AppConfig.version}')),
             ]),
             ('ACCOUNT', [('sign out logout', SettingsRow(icon: Icons.logout_rounded, color: AppColors.danger, text: 'Sign out', danger: true, onTap: widget.onSignOut))]),
@@ -311,9 +308,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: 'Search settings',
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
                 prefixIcon: const Icon(Icons.search_rounded, color: AppColors.inkMuted),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(32), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(32), borderSide: const BorderSide(color: Color(0xFFCBD5E1), width: 1.2)),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(32), borderSide: const BorderSide(color: AppColors.accent, width: 1.6)),
               ),
             ),
             for (final (label, rows) in found) ...[SettingsLabel(label), SettingsGroup(children: rows)],

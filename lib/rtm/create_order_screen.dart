@@ -6,10 +6,10 @@ import 'package:flutter/services.dart';
 import '../auth/auth_service.dart';
 import '../core/money.dart';
 import '../core/place.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrEmpty, HrProblem, leaveDate;
 import '../profile/profile_photo.dart' show ProfilePhotos;
+import 'rtm_style.dart';
 import 'order_api.dart';
 import 'order_summary.dart';
 import 'outlet_api.dart';
@@ -285,14 +285,14 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
   Widget build(BuildContext context) {
     final form = _form;
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           bottom: false,
           child: Column(
             children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
+                decoration: rtmHeaderDecoration,
+                padding: rtmHeaderPadding,
                 child: Row(
                   children: [
                     IconButton(
@@ -306,7 +306,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
                         form?.outlet.name ?? 'Create Order',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink),
+                        style: rtmTitleStyle,
                       ),
                     ),
                     FilledButton(
@@ -325,7 +325,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
                 ),
               ),
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
+                color: Colors.white,
                 child: TabBar(
                   controller: _tabs,
                   labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
@@ -415,7 +415,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
                     icon: Icon(Icons.tune_rounded, color: _show == _Show.all ? AppColors.inkSoft : AppColors.accent),
                   ),
                   filled: true,
-                  fillColor: Colors.white.withValues(alpha: 0.9),
+                  fillColor: Colors.white,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
                 ),
               ),
@@ -639,9 +639,9 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
 }
 
 BoxDecoration _card() => BoxDecoration(
-  color: Colors.white.withValues(alpha: 0.92),
+  color: Colors.white,
   borderRadius: BorderRadius.circular(18),
-  boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 8, offset: Offset(0, 3))],
+  boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 8, offset: Offset(0, 3))],
 );
 
 class _OutletCard extends StatelessWidget {
@@ -713,9 +713,9 @@ class _Dropdown extends StatelessWidget {
     child: Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.9),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white),
+        border: Border.all(color: rtmLine),
       ),
       child: Row(
         children: [
@@ -1008,13 +1008,13 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
     final o = widget.order;
     final items = widget.form.byId;
     return Scaffold(
-      body: SoftBackground(
+      body: RtmCanvas(
         child: SafeArea(
           child: Column(
             children: [
               Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
+                decoration: rtmHeaderDecoration,
+                padding: rtmHeaderPadding,
                 child: Row(
                   children: [
                     IconButton(
@@ -1028,7 +1028,7 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
                         widget.form.editing == null ? 'Order Review' : 'Order Review · ${widget.form.editing!.number}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink),
+                        style: rtmTitleStyle,
                       ),
                     ),
                   ],
@@ -1075,7 +1075,7 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
                       decoration: InputDecoration(
                         labelText: 'Remarks',
                         filled: true,
-                        fillColor: Colors.white.withValues(alpha: 0.9),
+                        fillColor: Colors.white,
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
                       ),
                     ),
