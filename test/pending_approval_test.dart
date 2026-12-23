@@ -67,6 +67,8 @@ void main() {
     expect(find.text('Nothing pending'), findsOneWidget);
     expect(find.text('Requests of this type waiting for approval appear here.'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Leave'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Leave'));
     await tester.pumpAndSettle();
     expect(api.asked, [0, 1], reason: 'only the tabs opened are read');

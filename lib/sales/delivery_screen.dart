@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -14,6 +13,7 @@ import 'delivery_form_screen.dart';
 import 'order_api.dart' show SalesOrderApi;
 import 'order_screen.dart';
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 Color deliveryStatusColor(String confirmation) => confirmation == 'CONFIRMED' ? AppColors.success : AppColors.warning;
 
@@ -152,11 +152,12 @@ class _DeliveryListScreenState extends State<DeliveryListScreen> {
       floatingActionButton: canCreate && _tab == 0 ? SalesGradientFab(label: 'Delivery', onPressed: _createDirect) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Sales Delivery'),
+              const PageHeader(title: 'Sales Delivery'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: Container(
@@ -302,7 +303,7 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white.withValues(alpha: 0.92),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -473,11 +474,12 @@ class _DeliveryDetailScreenState extends State<DeliveryDetailScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(
+              PageHeader(
                 title: widget.title,
                 trailing: d == null
                     ? null

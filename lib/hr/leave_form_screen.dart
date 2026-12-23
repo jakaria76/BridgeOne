@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../sales/quotation_form_screen.dart' show SalesPrimaryButton;
-import '../sales/quotation_screen.dart' show QuotationHeader;
 import '../widgets/animated_logo.dart';
 import 'leave_api.dart';
 import 'leave_screen.dart';
+import 'hr_style.dart';
 
 /// Leave Application: the employee, leave type, dates, location and reason. Once a type and
 /// dates are chosen it shows what the ERP would charge (weekly offs and holidays are not
@@ -232,12 +231,13 @@ class _LeaveFormScreenState extends State<LeaveFormScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: HrCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(
               children: [
-                QuotationHeader(
+                HrHeader(
                   title: 'Leave Application',
                   trailing: IconButton(
                     tooltip: 'Leave balance',
@@ -462,7 +462,7 @@ class HrFormCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.94),
+      color: Colors.white,
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: AppColors.line),
       boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],

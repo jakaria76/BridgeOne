@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../attendance/sales_area.dart';
 import '../auth/auth_service.dart';
 import '../core/place.dart';
 import '../core/theme.dart';
@@ -9,6 +13,8 @@ import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate, leaveStatusColor;
 import 'registration_api.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
+import '../core/app_icons.dart';
 
 Color _statusColor(String s) => switch (s) {
       'Revoked' || 'Removed' => AppColors.inkMuted,
@@ -62,7 +68,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     try {
       final phone = await widget.auth.thisDevice();
       if (phone == null) throw RegistrationException("Could not read this phone's ID. Restart the app and try again.");
-      final api = _api ??= RegistrationApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, device: phone);
+      final api = _api ??= RegistrationApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, device: phone, places: () => BdPlaces.load(() => rootBundle.loadString(BdPlaces.asset)));
       final data = await api.overview();
       if (mounted) setState(() => _data = data);
     } on RegistrationException catch (e) {
@@ -122,7 +128,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     final api = _api, data = _data;
     if (api == null || data == null) return;
     if (!data.ready) return _toast(context, 'Place registration is not set up in the ERP database yet. Ask your administrator.', error: true);
-    final added = await Navigator.of(context).push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => AddPlaceScreen(api: api, locator: widget.locator)));
+    final added = await Navigator.of(context).push<bool>(MaterialPageRoute(fullscreenDialog: true, builder: (_) => AddPlaceScreen(api: api, locator: widget.locator, loadArea: api.places == null ? null : api.area)));
     if (added == true && mounted) {
       _toast(context, 'Location registered. It is waiting for approval.');
       _load();
@@ -158,7 +164,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     final usable = data != null && data.ready && data.linked;
     final older = [for (final d in devices) if (d != mine && d != approvedElsewhere && d != pendingElsewhere) d];
     return Scaffold(
+      backgroundColor: hrCanvas,
       appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,
         title: const Text('Location & Device'),
         actions: [
           if (data?.canApprove == true)
@@ -258,7 +266,7 @@ class _Steps extends StatelessWidget {
     const labels = ['Register\nthis phone', 'Approver\napproves', 'Give\nDay In'];
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
-      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: hrLine), boxShadow: softShadow),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -429,13 +437,12 @@ class _DeviceCard extends StatelessWidget {
     final by = d.decidedBy == null ? '' : ' · ${d.status} by ${d.decidedBy}';
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 8, 12),
-      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: hrLine), boxShadow: softShadow),
       child: Row(children: [
-        Container(
+        SizedBox(
           width: 44,
           height: 44,
-          decoration: BoxDecoration(color: AppColors.accentSoft, borderRadius: BorderRadius.circular(12)),
-          child: Icon(d.platform == 'ios' ? Icons.phone_iphone_rounded : Icons.phone_android_rounded, color: AppColors.accentStrong),
+          child: AppIcon('Attendance Register Device', fallback: d.platform == 'ios' ? Icons.phone_iphone_rounded : Icons.phone_android_rounded, size: 42),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -464,13 +471,12 @@ class _PlaceCard extends StatelessWidget {
     final p = place;
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 14, 8, 12),
-      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: hrLine), boxShadow: softShadow),
       child: Row(children: [
-        Container(
+        SizedBox(
           width: 44,
           height: 44,
-          decoration: BoxDecoration(color: AppColors.violet.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-          child: Icon(p.isHomeOffice ? Icons.home_work_outlined : Icons.place_rounded, color: AppColors.violet),
+          child: AppIcon(p.isHomeOffice ? 'Home Office' : 'Attendance Register Location', fallback: p.isHomeOffice ? Icons.home_work_outlined : Icons.place_rounded, size: 42),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -495,10 +501,14 @@ class _PlaceCard extends StatelessWidget {
 /// Add Location: a map with a pin at its centre (drag the map to move it), the place's name,
 /// the radius around it, and whether it is the home office address.
 class AddPlaceScreen extends StatefulWidget {
-  const AddPlaceScreen({super.key, required this.api, this.locator = locateMe, this.addressOf = placeOf});
+  const AddPlaceScreen({super.key, required this.api, this.locator = locateMe, this.addressOf = placeOf, this.loadArea});
   final RegistrationApi api;
   final Locator locator;
   final Future<String?> Function(double lat, double lng) addressOf;
+
+  /// The employee's Sales Setup area, drawn on the map; the map opens on it when this phone is
+  /// outside it.
+  final Future<SalesArea?> Function()? loadArea;
 
   @override
   State<AddPlaceScreen> createState() => _AddPlaceScreenState();
@@ -514,10 +524,63 @@ class _AddPlaceScreenState extends State<AddPlaceScreen> {
   bool _named = false;
   String? _locationError;
 
+  /// The Sales Setup area, once read (null: none, or it could not be read).
+  SalesArea? _area;
+  bool _areaRead = false, _located = false, _gps = false, _started = false;
+
+  /// Whether the map opens on the whole area rather than on this phone.
+  bool _openOnArea = false;
+
   @override
   void initState() {
     super.initState();
     _findMe();
+    _loadArea();
+  }
+
+  Future<void> _loadArea() async {
+    SalesArea? area;
+    try {
+      area = await widget.loadArea?.call();
+    } catch (_) {
+      area = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _area = area;
+      _areaRead = true;
+    });
+    _start();
+  }
+
+  /// Once the phone's place and the area are known: open on the phone when it is inside the area
+  /// (or there is no area), else on the area with the pin at its centre.
+  void _start() {
+    if (_started || !_areaRead || !_located) return;
+    _started = true;
+    final c = _area?.circle;
+    final pin = _pin;
+    if (c != null && (!_gps || pin == null || !c.contains(pin.latitude, pin.longitude))) {
+      setState(() {
+        _openOnArea = true;
+        _pin = LatLng(c.lat, c.lng);
+      });
+      if (!_named) _suggestName(_pin!);
+    }
+  }
+
+  /// The bounds that just hold [c].
+  static LatLngBounds _bounds(AreaCircle c) {
+    final dLat = c.radiusM / 111320, dLng = c.radiusM / (111320 * math.cos(c.lat * math.pi / 180));
+    return LatLngBounds(LatLng(c.lat - dLat, c.lng - dLng), LatLng(c.lat + dLat, c.lng + dLng));
+  }
+
+  /// The whole sales area on the map.
+  void _showArea() {
+    final c = _area?.circle;
+    if (c == null) return;
+    _map.fitCamera(CameraFit.bounds(bounds: _bounds(c), padding: const EdgeInsets.all(24)));
+    setState(() => _pin = _map.camera.center);
   }
 
   @override
@@ -532,17 +595,24 @@ class _AddPlaceScreenState extends State<AddPlaceScreen> {
       final here = await widget.locator();
       if (!mounted) return;
       final point = LatLng(here.lat, here.lng);
-      final first = _pin == null;
-      setState(() => _pin = point);
+      final first = !_started;
+      setState(() {
+        _pin = point;
+        _located = true;
+        _gps = true;
+      });
       if (!first) _map.move(point, 17);
       _suggestName(point);
+      _start();
     } on LocationException catch (e) {
       if (!mounted) return;
       // Without GPS the employee can still pick the place on the map (Dhaka to start with).
       setState(() {
         _locationError = e.message;
         _pin ??= const LatLng(23.78117, 90.40132);
+        _located = true;
       });
+      _start();
     }
   }
 
@@ -554,7 +624,7 @@ class _AddPlaceScreenState extends State<AddPlaceScreen> {
   Future<void> _submit() async {
     final pin = _pin;
     if (pin == null) return;
-    if (_name.text.trim().isEmpty) return _toast(context, 'Enter the location name.', error: true);
+    if (_name.text.trim().isEmpty) return _toast(context, 'Give the place a name.', error: true);
     FocusScope.of(context).unfocus();
     setState(() => _sending = true);
     try {
@@ -567,147 +637,319 @@ class _AddPlaceScreenState extends State<AddPlaceScreen> {
     }
   }
 
+  /// Whether a finger is on the map: the page then holds still so the map can move.
+  bool _onMap = false;
+
+  /// What each distance means, in plain words.
+  static const _radiusHint = {50: 'Same building', 100: 'Close by', 200: 'Same block', 500: 'Wide area'};
+
   @override
   Widget build(BuildContext context) {
     final pin = _pin;
-    const onBlue = TextStyle(color: Colors.white);
+    final c = _area?.circle;
+    final inside = c != null && pin != null && c.contains(pin.latitude, pin.longitude);
     return Scaffold(
+      backgroundColor: hrCanvas,
       appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,
         leading: IconButton(tooltip: 'Close', onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close_rounded)),
-        title: const Text('Add Location'),
+        title: const Text('Add a place'),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 10),
             child: FilledButton(
               key: const ValueKey('place-register'),
               onPressed: _sending || pin == null ? null : _submit,
-              style: FilledButton.styleFrom(minimumSize: const Size(96, 40), shape: const StadiumBorder()),
-              child: _sending ? const SizedBox(width: 18, height: 18, child: LogoLoader(color: Colors.white)) : const Text('Register'),
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 44), padding: const EdgeInsets.symmetric(horizontal: 14), shape: const StadiumBorder(), textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              child: _sending ? const SizedBox(width: 18, height: 18, child: LogoLoader(color: Colors.white)) : const Text('Register place'),
             ),
           ),
         ],
       ),
-      body: Column(children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-          decoration: const BoxDecoration(gradient: LinearGradient(colors: [AppColors.accentStrong, AppColors.violet])),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(
-              key: const ValueKey('place-name'),
-              controller: _name,
-              enabled: !_sending,
-              maxLength: 150,
-              style: const TextStyle(color: Colors.white, fontSize: 16),
-              cursorColor: Colors.white,
-              onChanged: (_) => _named = true,
-              decoration: InputDecoration(
-                labelText: 'Location',
-                labelStyle: const TextStyle(color: Colors.white70),
-                hintText: 'Name of the place',
-                hintStyle: const TextStyle(color: Colors.white54),
-                counterText: '',
-                filled: false,
-                border: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white70)),
-                enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white70)),
-                focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Colors.white, width: 1.6)),
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              pin == null ? 'Finding your location…' : '${pin.latitude.toStringAsFixed(5)}° N   |   ${pin.longitude.toStringAsFixed(5)}° E',
-              style: onBlue.copyWith(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            Row(children: [
-              SizedBox(
-                width: 32,
-                child: Checkbox(
-                  key: const ValueKey('place-home'),
-                  value: _home,
-                  onChanged: _sending ? null : (v) => setState(() => _home = v ?? false),
-                  side: const BorderSide(color: Colors.white, width: 1.6),
-                  checkColor: AppColors.accentStrong,
-                  fillColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? Colors.white : Colors.transparent),
+      body: ListView(
+        physics: _onMap ? const NeverScrollableScrollPhysics() : null,
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.paddingOf(context).bottom),
+        children: [
+          const _PlaceNote('Save your office or home office. When you give Day In near this place, it counts as being at work. Fill in the 3 steps, then tap Register place at the top.'),
+          const SizedBox(height: 16),
+
+          // 1 · Where it is.
+          _PlaceStep(
+            number: 1,
+            title: 'Put the pin on the place',
+            hint: 'Move the map until the red pin sits on the place.',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (_locationError != null)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                  decoration: BoxDecoration(color: AppColors.warning.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
+                  child: Row(children: [
+                    Expanded(child: Text('$_locationError Move the map to the place instead.', style: const TextStyle(fontSize: 13, color: AppColors.warning))),
+                    TextButton(onPressed: _findMe, child: const Text('Retry')),
+                  ]),
+                ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: SizedBox(
+                  height: 300,
+                  child: pin == null || !_started
+                      ? const ColoredBox(color: Color(0xFFEFF3F8), child: Center(child: LogoLoader()))
+                      : Listener(
+                          onPointerDown: (_) => setState(() => _onMap = true),
+                          onPointerUp: (_) => setState(() => _onMap = false),
+                          onPointerCancel: (_) => setState(() => _onMap = false),
+                          child: Stack(children: [
+                            FlutterMap(
+                              mapController: _map,
+                              options: MapOptions(
+                                initialCenter: pin,
+                                initialZoom: 17,
+                                initialCameraFit: _openOnArea && c != null ? CameraFit.bounds(bounds: _bounds(c), padding: const EdgeInsets.all(24)) : null,
+                                interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+                                // The pin stays at the centre; moving the map moves the place.
+                                onPositionChanged: (camera, hasGesture) {
+                                  if (hasGesture) setState(() => _pin = camera.center);
+                                },
+                                onMapEvent: (e) {
+                                  if (e is MapEventMoveEnd || e is MapEventFlingAnimationEnd) {
+                                    final p = _pin;
+                                    if (p != null && !_named) _suggestName(p);
+                                  }
+                                },
+                              ),
+                              children: [
+                                TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.marinersgroup.bridge_one'),
+                                if (c != null)
+                                  CircleLayer(circles: [
+                                    CircleMarker(point: LatLng(c.lat, c.lng), radius: c.radiusM, useRadiusInMeter: true, color: AppColors.success.withValues(alpha: 0.07), borderColor: AppColors.success.withValues(alpha: 0.7), borderStrokeWidth: 2),
+                                  ]),
+                                CircleLayer(circles: [
+                                  CircleMarker(point: pin, radius: _radius.toDouble(), useRadiusInMeter: true, color: AppColors.accent.withValues(alpha: 0.14), borderColor: AppColors.accent.withValues(alpha: 0.6), borderStrokeWidth: 1.5),
+                                ]),
+                                MarkerLayer(markers: [
+                                  Marker(point: pin, width: 44, height: 44, alignment: Alignment.topCenter, child: const Icon(Icons.location_on_rounded, color: AppColors.danger, size: 44)),
+                                ]),
+                                SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
+                              ],
+                            ),
+                            Positioned(
+                              right: 10,
+                              top: 10,
+                              child: Column(children: [
+                                _MapButton(tooltip: 'My location', icon: Icons.my_location_rounded, color: AppColors.accent, onTap: _findMe),
+                                if (c != null) ...[
+                                  const SizedBox(height: 8),
+                                  _MapButton(tooltip: 'Your sales area', icon: Icons.map_outlined, color: AppColors.success, onTap: _showArea),
+                                ],
+                              ]),
+                            ),
+                          ]),
+                        ),
                 ),
               ),
-              const SizedBox(width: 6),
-              const Text('Home Office Address', style: onBlue),
+              const SizedBox(height: 10),
+              if (pin != null)
+                Row(children: [
+                  const Icon(Icons.location_on_outlined, size: 16, color: AppColors.inkMuted),
+                  const SizedBox(width: 4),
+                  Flexible(child: Text('${pin.latitude.toStringAsFixed(5)}° N, ${pin.longitude.toStringAsFixed(5)}° E', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted))),
+                ]),
+              if (_area case final area? when c != null) ...[
+                const SizedBox(height: 10),
+                _AreaBanner(area: area, inside: inside),
+              ],
             ]),
-            SizedBox(
-              height: 40,
-              child: ListView(scrollDirection: Axis.horizontal, children: [
-                const Center(child: Text('Radius  ', style: onBlue)),
-                for (final r in placeRadii)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text('$r m'),
-                      selected: _radius == r,
-                      showCheckmark: false,
-                      onSelected: _sending ? null : (_) => setState(() => _radius = r),
+          ),
+          const SizedBox(height: 14),
+
+          // 2 · What it is called.
+          _PlaceStep(
+            number: 2,
+            title: 'Name the place',
+            hint: 'We filled in the address. Change it if you like.',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(
+                key: const ValueKey('place-name'),
+                controller: _name,
+                enabled: !_sending,
+                maxLength: 150,
+                onChanged: (_) => _named = true,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink),
+                decoration: InputDecoration(
+                  hintText: 'e.g. Head office, Bogura depot',
+                  counterText: '',
+                  filled: true,
+                  fillColor: const Color(0xFFF6F8FC),
+                  prefixIcon: const Icon(Icons.edit_location_alt_outlined, color: AppColors.accent),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: hrLine)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: hrLine)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: AppColors.accent, width: 1.6)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Material(
+                color: _home ? AppColors.accentSoft : const Color(0xFFF6F8FC),
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _sending ? null : () => setState(() => _home = !_home),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+                    child: Row(children: [
+                      const AppIcon('Home Office', fallback: Icons.home_work_outlined, size: 32),
+                      const SizedBox(width: 12),
+                      const Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('This is my home office', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                          Text('Tick it if you work from home.', style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                        ]),
+                      ),
+                      Checkbox(key: const ValueKey('place-home'), value: _home, onChanged: _sending ? null : (v) => setState(() => _home = v ?? false)),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 14),
+
+          // 3 · How near counts.
+          _PlaceStep(
+            number: 3,
+            title: 'How close counts?',
+            hint: 'Day In counts as being at this place within this distance of the pin.',
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                for (final (i, r) in placeRadii.indexed) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: Material(
+                      color: _radius == r ? AppColors.accent : const Color(0xFFF6F8FC),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: _radius == r ? AppColors.accent : hrLine)),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: _sending ? null : () => setState(() => _radius = r),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Column(children: [
+                            Text('$r m', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: _radius == r ? Colors.white : AppColors.ink)),
+                            const SizedBox(height: 2),
+                            FittedBox(child: Text(_radiusHint[r] ?? '', style: TextStyle(fontSize: 11.5, color: _radius == r ? Colors.white.withValues(alpha: 0.9) : AppColors.inkMuted))),
+                          ]),
+                        ),
+                      ),
                     ),
                   ),
+                ],
+              ]),
+              const SizedBox(height: 8),
+              const Text('The blue circle on the map shows it.', style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+            ]),
+          ),
+          const SizedBox(height: 16),
+          const Text('Your approver will be told. You can use the place once they approve it.', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+        ],
+      ),
+    );
+  }
+}
+
+/// A short blue note at the top of the page.
+class _PlaceNote extends StatelessWidget {
+  const _PlaceNote(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(color: const Color(0xFFEFF4FF), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFDCE6FD))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const AppIcon('Attendance Register Location', fallback: Icons.add_location_alt_outlined, size: 34),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 14, height: 1.45, color: AppColors.inkSoft))),
+        ]),
+      );
+}
+
+/// One numbered step on a white card: the number, what to do, a line of help, then [child].
+class _PlaceStep extends StatelessWidget {
+  const _PlaceStep({required this.number, required this.title, required this.hint, required this.child});
+  final int number;
+  final String title, hint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+        decoration: hrCard(),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(color: AppColors.accent, shape: BoxShape.circle),
+              child: Text('$number', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                const SizedBox(height: 2),
+                Text(hint, style: const TextStyle(fontSize: 13, height: 1.35, color: AppColors.inkMuted)),
               ]),
             ),
           ]),
+          const SizedBox(height: 12),
+          child,
+        ]),
+      );
+}
+
+/// A small round white button on the map.
+class _MapButton extends StatelessWidget {
+  const _MapButton({required this.tooltip, required this.icon, required this.color, required this.onTap});
+  final String tooltip;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        child: Material(
+          color: Colors.white,
+          shape: const CircleBorder(),
+          elevation: 3,
+          shadowColor: const Color(0x330F172A),
+          child: InkWell(customBorder: const CircleBorder(), onTap: onTap, child: Padding(padding: const EdgeInsets.all(9), child: Icon(icon, size: 22, color: color))),
         ),
-        if (_locationError != null)
-          Container(
-            width: double.infinity,
-            color: AppColors.warning.withValues(alpha: 0.12),
-            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-            child: Row(children: [
-              Expanded(child: Text('$_locationError Or move the map to the place.', style: const TextStyle(color: AppColors.warning))),
-              TextButton(onPressed: _findMe, child: const Text('Retry')),
-            ]),
-          ),
+      );
+}
+
+/// The Sales Setup area under the Add Location map: what it is, its size, and whether the pin
+/// is inside it.
+class _AreaBanner extends StatelessWidget {
+  const _AreaBanner({required this.area, required this.inside});
+  final SalesArea area;
+  final bool inside;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = inside ? AppColors.success : AppColors.orange;
+    final what = area.assigned.isEmpty ? 'Your sales area' : area.assigned.first.split(': ').last;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: 0.25))),
+      child: Row(children: [
+        Icon(inside ? Icons.check_circle_rounded : Icons.info_rounded, size: 22, color: color),
+        const SizedBox(width: 10),
         Expanded(
-          child: pin == null
-              ? const Center(child: LogoLoader())
-              : Stack(children: [
-                  FlutterMap(
-                    mapController: _map,
-                    options: MapOptions(
-                      initialCenter: pin,
-                      initialZoom: 17,
-                      interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
-                      // The pin stays at the centre; moving the map moves the place.
-                      onPositionChanged: (camera, hasGesture) {
-                        if (hasGesture) setState(() => _pin = camera.center);
-                      },
-                      onMapEvent: (e) {
-                        if (e is MapEventMoveEnd || e is MapEventFlingAnimationEnd) {
-                          final p = _pin;
-                          if (p != null && !_named) _suggestName(p);
-                        }
-                      },
-                    ),
-                    children: [
-                      TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'com.marinersgroup.bridge_one'),
-                      CircleLayer(circles: [
-                        CircleMarker(point: pin, radius: _radius.toDouble(), useRadiusInMeter: true, color: AppColors.accent.withValues(alpha: 0.14), borderColor: AppColors.accent.withValues(alpha: 0.6), borderStrokeWidth: 1.5),
-                      ]),
-                      MarkerLayer(markers: [
-                        Marker(point: pin, width: 44, height: 44, alignment: Alignment.topCenter, child: const Icon(Icons.location_on_rounded, color: AppColors.danger, size: 44)),
-                      ]),
-                      SimpleAttributionLayer.singleLink(text: '© OpenStreetMap contributors'),
-                    ],
-                  ),
-                  Positioned(
-                    right: 16,
-                    bottom: 40,
-                    child: FloatingActionButton.small(
-                      heroTag: 'place-me',
-                      tooltip: 'My location',
-                      onPressed: _findMe,
-                      backgroundColor: AppColors.surface,
-                      foregroundColor: AppColors.accent,
-                      child: const Icon(Icons.my_location_rounded),
-                    ),
-                  ),
-                ]),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(inside ? 'The pin is inside your sales area' : 'The pin is outside your sales area', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: color)),
+            Text('$what · ${SalesArea.size(area.circle!.radiusM)}${area.centre == null ? '' : ' around ${area.centre}'} (green circle)', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+          ]),
         ),
       ]),
     );
@@ -786,7 +1028,9 @@ class _RegistrationApprovalsScreenState extends State<RegistrationApprovalsScree
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        backgroundColor: hrCanvas,
         appBar: AppBar(
+          backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,
           title: const Text('Registration approvals'),
           bottom: TabBar(tabs: [Tab(text: 'Waiting${pending == null || pending.isEmpty ? '' : ' (${pending.length})'}'), const Tab(text: 'Approved phones')]),
         ),
@@ -873,10 +1117,10 @@ class _RequestCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: hrLine), boxShadow: softShadow),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Icon(r.isDevice ? Icons.phone_android_rounded : Icons.place_rounded, color: r.isDevice ? AppColors.accent : AppColors.violet, size: 20),
+          AppIcon(r.isDevice ? 'Attendance Register Device' : 'Attendance Register Location', fallback: r.isDevice ? Icons.phone_android_rounded : Icons.place_rounded, size: 26),
           const SizedBox(width: 8),
           Expanded(child: Text('${r.employee} (${r.employeeCode})', style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.ink))),
         ]),

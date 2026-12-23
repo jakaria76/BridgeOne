@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../customers/add_customer_dialog.dart';
 import '../customers/customer_api.dart' show CustomerApi;
@@ -18,6 +17,7 @@ import 'quotation_api.dart' show QuotationItem;
 import 'quotation_form_screen.dart';
 import 'quotation_screen.dart';
 import 'sales_pricing.dart' show ResolvedPrice;
+import '../widgets/page_style.dart';
 
 /// A line priced on the delivery: the item and its figures.
 class _Line {
@@ -802,11 +802,12 @@ class _DeliveryFormScreenState extends State<DeliveryFormScreen> {
       child: Scaffold(
         body: AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark,
-          child: SoftBackground(
+          child: PageCanvas(
             child: SafeArea(
+              top: false,
               bottom: false,
               child: Column(children: [
-                QuotationHeader(title: _fromOrder ? 'Delivery From SO' : 'Create Sales Delivery', onBack: () => Navigator.of(context).maybePop()),
+                PageHeader(title: _fromOrder ? 'Delivery From SO' : 'Create Sales Delivery', onBack: () => Navigator.of(context).maybePop()),
                 SalesSteps(step: _step),
                 Expanded(
                   child: !ready

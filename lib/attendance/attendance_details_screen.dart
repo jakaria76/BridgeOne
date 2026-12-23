@@ -7,6 +7,7 @@ import 'attendance_widgets.dart';
 import 'field_day.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import '../hr/hr_style.dart';
 
 /// HR › Attendance: a month's calendar coloured by how each day went, the month's
 /// counts, and each day's check-in, check-out and hours worked.
@@ -72,7 +73,9 @@ class _AttendanceDetailsScreenState extends State<AttendanceDetailsScreen> {
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
-      appBar: AppBar(title: const Text('Attendance details')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Attendance details')),
       body: SafeArea(
         top: false,
         child: LogoRefresh(

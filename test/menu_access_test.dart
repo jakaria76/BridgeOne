@@ -225,7 +225,7 @@ void main() {
     await tester.tap(find.text('Edit'));
     await tester.pumpAndSettle();
     expect(find.text('Done'), findsOneWidget);
-    expect(find.textContaining('of 6 free'), findsOneWidget);
+    expect(find.textContaining('of 8 free'), findsOneWidget);
     await tester.tap(find.text('Sales Report'));
     await tester.pumpAndSettle();
     expect(find.text('Sales Report'), findsNWidgets(2), reason: 'pinned: in Quick Access too, and nothing opened');

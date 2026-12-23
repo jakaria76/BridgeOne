@@ -157,4 +157,4 @@ String pinKey(ErpModule module, ErpPage page) => '${module.title}|${page.title}'
 const defaultPins = ['Sales|Sales Order', 'HR|Attendance', 'Sales|Sales Collection', 'Route to Market|Retail Order'];
 
 /// How many pages Quick Access holds.
-const maxPins = 6;
+const maxPins = 8;

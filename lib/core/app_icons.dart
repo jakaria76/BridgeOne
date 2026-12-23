@@ -104,7 +104,6 @@ const _byTitle = <String, String>{
 const _aliases = <String, String>{
   'purchase requisition': 'requisition',
   'purchase return': 'return',
-  'sales return': 'return',
   'purchase payment': 'payment',
   'route to market': 'rtm',
   'item': 'item-list',
@@ -119,13 +118,18 @@ const _aliases = <String, String>{
   'configuration': 'settings',
   'approvals': 'multi-layer-approvals',
   'rtm sales analytics': 'sales-analytics',
-  'sales dashboard': 'sales',
+  "today's overdue": 'todays-overdue',
   'distributor stock': 'stock-report',
   // RTM Dashboard › Quick Access.
   'delivery': 'retail-delivery',
   'collection': 'retail-collection',
   'outlet': 'outlet-setup',
   'expense/ta-da': 'expense',
+  // Inventory Report: a file name cannot hold the slash.
+  'stock in/out and aging report': 'stock-in-out-and-aging-report',
+  // Multi-layer approval.
+  'employee leave': 'leave-application',
+  'employee movement': 'movement-application',
 };
 
 /// The icons the team made (assets/app_icons/): name ("sales-order") to asset, SVG before PNG.

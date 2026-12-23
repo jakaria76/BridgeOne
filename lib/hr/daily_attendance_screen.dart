@@ -2,12 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
 import '../core/place.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import 'daily_attendance_api.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -38,9 +38,9 @@ const _cardRadius = BorderRadius.all(Radius.circular(18));
 
 BoxDecoration _glass() => BoxDecoration(
       borderRadius: _cardRadius,
-      gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE9EEFA)]),
-      border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-      boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+      color: Colors.white,
+      border: Border.all(color: hrLine),
+      boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 14, offset: Offset(0, 4))],
     );
 
 class _Pill extends StatelessWidget {
@@ -62,16 +62,7 @@ class _Header extends StatelessWidget {
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Container(
-        color: Colors.white.withValues(alpha: 0.5),
-        padding: const EdgeInsets.all(8),
-        child: Row(children: [
-          IconButton(tooltip: 'Back', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink)),
-          const SizedBox(width: 12),
-          Expanded(child: Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink))),
-          ?action,
-        ]),
-      );
+  Widget build(BuildContext context) => HrHeader(title: title, trailing: action);
 }
 
 /// The filter of the Daily Attendance list.
@@ -152,8 +143,9 @@ class _DailyAttendanceScreenState extends State<DailyAttendanceScreen> {
     final data = _data;
     final filtered = _filter.status != 'All' || _filter.from != _defaultFilter().from || _filter.to != _defaultFilter().to;
     return Scaffold(
-      body: SoftBackground(
+      body: HrCanvas(
         child: SafeArea(
+          top: false,
           bottom: false,
           child: Column(children: [
             _Header(
@@ -289,7 +281,7 @@ class AttendanceDayCard extends StatelessWidget {
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.8), borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
           child: Row(children: [
             cell('In', _time(row.inTime)),
             Container(width: 1, height: 32, color: AppColors.line),
@@ -605,8 +597,9 @@ class _EditAttendanceScreenState extends State<EditAttendanceScreen> {
     final pending = _pending;
     final color = attendanceStatusColor(row.status);
     return Scaffold(
-      body: SoftBackground(
+      body: HrCanvas(
         child: SafeArea(
+          top: false,
           child: Column(children: [
             const _Header(title: 'Edit Attendance'),
             Expanded(

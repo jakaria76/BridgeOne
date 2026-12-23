@@ -221,7 +221,8 @@ class _MoreTabState extends State<_MoreTab> {
 }
 
 /// List or grid, for Menu, Sales and HR alike; kept while the app runs.
-bool _menuGrid = false;
+bool get _menuGrid => menuGrid.value;
+set _menuGrid(bool v) => menuGrid.value = v;
 
 /// A bottom-bar tab of pages (Sales, HR): its name with the list/grid toggle, and one card.
 class _PageListTab extends StatefulWidget {

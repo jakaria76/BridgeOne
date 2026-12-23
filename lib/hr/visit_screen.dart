@@ -10,6 +10,8 @@ import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate;
 import 'visit_api.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
+import '../core/app_icons.dart';
 
 DateTime _dhaka(DateTime at) => at.toUtc().add(const Duration(hours: 6));
 
@@ -101,7 +103,9 @@ class _VisitTrackerScreenState extends State<VisitTrackerScreen> {
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
-      appBar: AppBar(title: const Text('Visit Tracker')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Visit Tracker')),
       floatingActionButton: data != null && data.linked && _year == _thisYear
           ? FloatingActionButton.extended(
               onPressed: _create,
@@ -199,11 +203,10 @@ class VisitCard extends StatelessWidget {
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), boxShadow: softShadow),
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
+            SizedBox(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(color: (v.outlet == null ? AppColors.violet : AppColors.teal).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-              child: Icon(v.outlet == null ? Icons.place_rounded : Icons.storefront_rounded, color: v.outlet == null ? AppColors.violet : AppColors.teal),
+              child: AppIcon(v.outlet == null ? 'Visit Location' : 'Outlet Setup', fallback: v.outlet == null ? Icons.place_rounded : Icons.storefront_rounded, size: 42),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -392,7 +395,9 @@ class _CreateVisitScreenState extends State<CreateVisitScreen> {
             ? (Icons.location_off_rounded, AppColors.danger, _locationError!)
             : (Icons.location_searching_rounded, AppColors.accent, 'Finding your location…');
     return Scaffold(
-      appBar: AppBar(title: const Text('Create Visit')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Create Visit')),
       body: SafeArea(
         top: false,
         bottom: false,

@@ -4,12 +4,12 @@ import 'package:share_plus/share_plus.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'gallery_api.dart';
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 String _price(double v) => '${taka(v).replaceFirst('৳ ', '').replaceFirst(RegExp(r'\.00$'), '')}৳';
 
@@ -99,11 +99,12 @@ class _ProductGalleryScreenState extends State<ProductGalleryScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(
+              PageHeader(
                 title: 'Product Gallery',
                 trailing: IconButton(
                   tooltip: _grid ? 'List view' : 'Grid view',
@@ -171,7 +172,7 @@ class _ProductGalleryScreenState extends State<ProductGalleryScreen> {
               if (_picked.isNotEmpty)
                 Container(
                   padding: EdgeInsets.fromLTRB(16, 10, 16, 10 + bottom),
-                  decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.9), border: const Border(top: BorderSide(color: Colors.white))),
+                  decoration: BoxDecoration(color: Colors.white, border: const Border(top: BorderSide(color: Colors.white))),
                   child: Row(children: [
                     Expanded(child: Text('${_picked.length} selected', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink))),
                     TextButton(onPressed: () => setState(_picked.clear), child: const Text('Clear')),
@@ -321,7 +322,7 @@ class _ListCard extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: picked ? Border.all(color: AppColors.accent, width: 1.6) : null,
-            gradient: const LinearGradient(colors: [Color(0xFFF7F9FE), Color(0xFFE6ECFA)]),
+            color: Colors.white,
           ),
           child: Row(children: [
             SizedBox(width: 74, height: 74, child: _Picture(url: i.imageUrl)),

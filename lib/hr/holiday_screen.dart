@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import 'holiday_api.dart';
 import 'leave_screen.dart' show HrProblem, leaveDate;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
+import '../core/app_icons.dart';
 
 const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -31,9 +32,9 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           borderRadius: _cardRadius,
-          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF9FAFE), Color(0xFFE6EBFA)]),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-          boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+          color: Colors.white,
+          border: Border.all(color: hrLine),
+          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 14, offset: Offset(0, 4))],
         ),
         child: ClipRRect(
           borderRadius: _cardRadius,
@@ -125,23 +126,23 @@ class _HolidayPolicyScreenState extends State<HolidayPolicyScreen> {
     final years = data?.years ?? const <int>[];
     final i = _year == null ? -1 : years.indexOf(_year!);
     return Scaffold(
-      body: SoftBackground(
+      body: HrCanvas(
         child: SafeArea(
+          top: false,
           bottom: false,
           child: Column(children: [
-            Container(
-              color: Colors.white.withValues(alpha: 0.5),
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
-              child: Row(children: [
-                IconButton(tooltip: 'Back', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink)),
-                const SizedBox(width: 12),
-                const Expanded(child: Text('Holidays & Policy', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink))),
-                if (_year != null) ...[
-                  IconButton(tooltip: 'Previous year', onPressed: i > 0 ? () => _load(years[i - 1]) : null, icon: const Icon(Icons.chevron_left_rounded)),
-                  Text('$_year', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink)),
-                  IconButton(tooltip: 'Next year', onPressed: i >= 0 && i < years.length - 1 ? () => _load(years[i + 1]) : null, icon: const Icon(Icons.chevron_right_rounded)),
-                ],
-              ]),
+            HrHeader(
+              title: 'Holidays & Policy',
+              trailing: _year == null
+                  ? null
+                  : Container(
+                      decoration: BoxDecoration(color: AppColors.control, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.line)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        IconButton(tooltip: 'Previous year', visualDensity: VisualDensity.compact, onPressed: i > 0 ? () => _load(years[i - 1]) : null, icon: const Icon(Icons.chevron_left_rounded)),
+                        Text('$_year', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                        IconButton(tooltip: 'Next year', visualDensity: VisualDensity.compact, onPressed: i >= 0 && i < years.length - 1 ? () => _load(years[i + 1]) : null, icon: const Icon(Icons.chevron_right_rounded)),
+                      ]),
+                    ),
             ),
             Expanded(
               child: data == null && _error == null
@@ -238,8 +239,9 @@ class _NextHoliday extends StatelessWidget {
         Container(
           width: 56,
           height: 56,
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(16)),
-          child: const Icon(Icons.celebration_rounded, color: Colors.white, size: 30),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+          child: const AppIcon('Holiday', fallback: Icons.celebration_rounded, size: 40),
         ),
         const SizedBox(width: 14),
         Expanded(
@@ -268,9 +270,9 @@ class _WeeklyOff extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.7), borderRadius: _cardRadius, border: Border.all(color: Colors.white)),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: _cardRadius, border: Border.all(color: hrLine)),
         child: Row(children: [
-          const Icon(Icons.weekend_rounded, color: AppColors.teal),
+          const AppIcon('Weekend', fallback: Icons.weekend_rounded, size: 34),
           const SizedBox(width: 12),
           const Text('Weekly off', style: TextStyle(fontSize: 15.5, color: AppColors.inkSoft)),
           const SizedBox(width: 12),
@@ -292,11 +294,10 @@ class _PolicyRow extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
         child: Row(children: [
-          Container(
+          SizedBox(
             width: 40,
             height: 40,
-            decoration: BoxDecoration(color: AppColors.violet.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(11)),
-            child: const Icon(Icons.policy_rounded, color: AppColors.violet, size: 22),
+            child: const AppIcon('Company Policy', fallback: Icons.policy_rounded, size: 40),
           ),
           const SizedBox(width: 14),
           Expanded(

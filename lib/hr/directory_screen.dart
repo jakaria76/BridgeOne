@@ -7,6 +7,8 @@ import 'directory_api.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
+import '../core/app_icons.dart';
 
 /// Opens a tel:, sms: or mailto: link; false when the phone has no app for it.
 typedef Launcher = Future<bool> Function(Uri uri);
@@ -111,7 +113,9 @@ class _DirectoryScreenState extends State<DirectoryScreen> {
         if ((_department == null || c.department == _department) && c.matches(_search.text)) c,
     ];
     return Scaffold(
+      backgroundColor: hrCanvas,
       appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,
         title: _searching
             ? TextField(
                 key: const ValueKey('directory-search'),
@@ -279,9 +283,21 @@ class _ColleagueSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = colleague;
-    Widget action(IconData icon, String label, VoidCallback? onPressed) => Expanded(
+    Widget action(String icon, IconData fallback, String label, VoidCallback? onPressed) => Expanded(
           child: Column(children: [
-            IconButton.filledTonal(onPressed: onPressed, icon: Icon(icon), iconSize: 24, style: IconButton.styleFrom(minimumSize: const Size(56, 56))),
+            Opacity(
+              opacity: onPressed == null ? 0.4 : 1,
+              child: Material(
+                color: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: const BorderSide(color: hrLine)),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey('directory-${label.toLowerCase()}'),
+                  onTap: onPressed,
+                  child: Padding(padding: const EdgeInsets.all(12), child: AppIcon(icon, fallback: fallback, size: 34)),
+                ),
+              ),
+            ),
             const SizedBox(height: 6),
             Text(label, style: TextStyle(fontSize: 12.5, color: onPressed == null ? AppColors.inkMuted : AppColors.inkSoft)),
           ]),
@@ -307,7 +323,7 @@ class _ColleagueSheet extends StatelessWidget {
             Text(c.name, textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: AppColors.ink)),
             if (c.designation != null) Text(c.designation!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.inkMuted)),
             const SizedBox(height: 18),
-            Row(children: [action(Icons.call_rounded, 'Call', onCall), action(Icons.sms_outlined, 'Message', onText), action(Icons.mail_outline_rounded, 'E-mail', onEmail)]),
+            Row(children: [action('Phone', Icons.call_rounded, 'Call', onCall), action('Message', Icons.sms_outlined, 'Message', onText), action('Email', Icons.mail_outline_rounded, 'E-mail', onEmail)]),
             const SizedBox(height: 18),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),

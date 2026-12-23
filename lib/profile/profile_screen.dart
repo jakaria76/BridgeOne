@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../auth/auth_service.dart';
 import '../hr/workspace_access.dart';
 import '../screens/erp_menu.dart' show seesAny;
+import '../core/app_icons.dart';
 import '../core/config.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem, leaveDate;
 import '../hr/registration_screen.dart';
@@ -124,28 +124,32 @@ class _ProfileViewState extends State<ProfileView> {
   Widget build(BuildContext context) {
     final p = _profile;
     final user = widget.auth.user;
-    return SoftBackground(
-      child: SafeArea(
-        bottom: false,
-        child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+    return ColoredBox(
+      color: const Color(0xFFF2F5FA),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The title band, as on the Sales tab.
+          Container(
+            color: Colors.white,
+            padding: EdgeInsets.fromLTRB(8, MediaQuery.paddingOf(context).top + 12, 16, 12),
             child: Row(children: [
               widget.leading,
-              const SizedBox(width: 12),
-              const Expanded(child: Text('My profile', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink))),
-              TextButton(
+              const SizedBox(width: 6),
+              const Expanded(child: Text('My profile', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppColors.ink))),
+              TextButton.icon(
                 onPressed: p == null ? null : _edit,
+                icon: const Icon(Icons.edit_rounded, size: 18),
+                label: const Text('Edit'),
                 style: TextButton.styleFrom(
                   backgroundColor: AppColors.accent.withValues(alpha: 0.1),
                   foregroundColor: AppColors.accentStrong,
                   side: BorderSide(color: AppColors.accent.withValues(alpha: 0.18)),
                   shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   minimumSize: const Size(0, 40),
-                  textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                  textStyle: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600),
                 ),
-                child: const Text('Edit'),
               ),
             ]),
           ),
@@ -154,128 +158,155 @@ class _ProfileViewState extends State<ProfileView> {
               onRefresh: _load,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 40 + MediaQuery.paddingOf(context).bottom),
                 children: [
                   if (_error != null) ...[HrProblem(text: _error!, onRetry: _load), const SizedBox(height: 12)],
-                  _Hero(
+                  _PersonCard(
                     userId: user?.id ?? '',
                     initials: user?.initials ?? '',
-                    name: p?.name ?? user?.name ?? '',
-                    line: [p?.title ?? (user?.designation ?? ''), if ((p?.employeeCode ?? user?.employeeCode) != null) 'ID ${p?.employeeCode ?? user?.employeeCode}'].where((s) => s.isNotEmpty).join(' · '),
-                    chip: p == null ? null : (p.branches == null ? 'ALL BRANCHES' : '${p.branches} ${p.branches == 1 ? 'BRANCH' : 'BRANCHES'}'),
+                    gender: user?.gender,
+                    name: p?.name ?? user?.employeeName ?? user?.name ?? '',
+                    title: p?.title ?? user?.designation,
+                    code: p?.employeeCode ?? user?.employeeCode,
+                    phone: user?.phone ?? '',
+                    place: p?.officeAddress ?? p?.office ?? user?.officeAddress ?? user?.office,
+                    branches: p == null ? null : (p.branches == null ? 'All branches' : '${p.branches} ${p.branches == 1 ? 'branch' : 'branches'}'),
                   ),
                   if (p == null && _error == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: LogoLoader())),
                   if (p != null) ...[
-                    const _Label('DETAILS'),
+                    const _Label('Details'),
                     _Group(children: [
-                      _Row(icon: Icons.mail_rounded, color: const Color(0xFF3B82F6), text: p.email ?? '—', caption: 'Email'),
-                      _Row(icon: Icons.phone_rounded, color: const Color(0xFF22A06B), text: p.phone, caption: p.officialContact == null ? 'Phone · used to sign in' : 'Phone · official ${p.officialContact}'),
+                      _Row(icon: 'Email', fallback: Icons.mail_rounded, text: p.email ?? '—', caption: 'Email'),
+                      _Row(icon: 'Phone', fallback: Icons.phone_rounded, text: p.phone, caption: p.officialContact == null ? 'Phone · used to sign in' : 'Phone · official ${p.officialContact}'),
                       if (p.designation != null || p.department != null)
-                        _Row(icon: Icons.work_rounded, color: const Color(0xFF6366F1), text: p.designation ?? p.department!, caption: p.designation != null && p.department != null ? p.department : 'Designation'),
+                        _Row(icon: 'Designation', fallback: Icons.work_rounded, text: p.designation ?? p.department!, caption: p.designation != null && p.department != null ? p.department : 'Designation'),
                       if (p.company != null || p.businessUnit != null)
-                        _Row(icon: Icons.apartment_rounded, color: const Color(0xFF8B5CF6), text: p.company ?? p.businessUnit!, caption: p.company != null && p.businessUnit != null && p.businessUnit != p.company ? p.businessUnit : 'Company'),
-                      if (p.office != null) _Row(icon: Icons.location_on_rounded, color: const Color(0xFF0D9488), text: p.office!, caption: p.officeAddress ?? 'Office'),
+                        _Row(icon: 'Company', fallback: Icons.apartment_rounded, text: p.company ?? p.businessUnit!, caption: p.company != null && p.businessUnit != null && p.businessUnit != p.company ? p.businessUnit : 'Company'),
+                      if (p.office != null) _Row(icon: 'Office', fallback: Icons.location_on_rounded, text: p.office!, caption: p.officeAddress ?? 'Office'),
                       if (p.lineManager != null || p.supervisor != null)
-                        _Row(icon: Icons.supervisor_account_rounded, color: const Color(0xFFDB2777), text: p.lineManager ?? p.supervisor!, caption: p.lineManager != null ? 'Line manager' : 'Supervisor'),
-                      _Row(icon: Icons.calendar_month_rounded, color: const Color(0xFFEA580C), text: p.joiningDate == null ? 'Member since ${leaveDate(p.memberSince.toUtc().add(const Duration(hours: 6)))}' : 'Joined ${leaveDate(p.joiningDate!)}'),
+                        _Row(icon: 'Line manager', fallback: Icons.supervisor_account_rounded, text: p.lineManager ?? p.supervisor!, caption: p.lineManager != null ? 'Line manager' : 'Supervisor'),
+                      _Row(
+                        icon: 'Joined',
+                        fallback: Icons.calendar_month_rounded,
+                        text: p.joiningDate == null ? 'Member since ${leaveDate(p.memberSince.toUtc().add(const Duration(hours: 6)))}' : 'Joined ${leaveDate(p.joiningDate!)}',
+                      ),
                       if (p.dateOfBirth != null || p.bloodGroup != null)
                         _Row(
-                          icon: Icons.favorite_rounded,
-                          color: const Color(0xFFE11D48),
+                          icon: 'Birthday & Blood',
+                          fallback: Icons.favorite_rounded,
                           text: [if (p.dateOfBirth != null) 'Born ${leaveDate(p.dateOfBirth!)}', if (p.bloodGroup != null) 'Blood ${p.bloodGroup}'].join(' · '),
                         ),
                     ]),
-                    const _Label('SECURITY'),
+                    const _Label('Security'),
                     _Group(children: [
-                      _Row(icon: Icons.lock_rounded, color: const Color(0xFF6366F1), text: 'Change password', onTap: _changePassword),
+                      _Row(icon: 'Change password', fallback: Icons.lock_rounded, text: 'Change password', onTap: _changePassword),
                       _Row(
-                        icon: Icons.devices_rounded,
-                        color: const Color(0xFF0EA5E9),
+                        icon: 'Active sessions',
+                        fallback: Icons.devices_rounded,
                         text: 'Active sessions',
                         caption: 'This phone${p.webSessions.isEmpty ? '' : ' and ${p.webSessions.length} on the ERP website'}',
                         onTap: _sessions,
                       ),
-                      if (seesAny(widget.auth.user?.opens, attendancePages)) _Row(
-                        icon: Icons.phone_android_rounded,
-                        color: const Color(0xFF22A06B),
-                        text: 'Attendance phone',
-                        caption: p.phoneName == null ? 'Not registered yet' : '${p.phoneName} · ${p.phoneStatus}',
-                        onTap: () => RegistrationScreen.open(context, widget.auth).then((_) => _load()),
-                      ),
+                      if (seesAny(widget.auth.user?.opens, attendancePages))
+                        _Row(
+                          icon: 'Attendance phone',
+                          fallback: Icons.phone_android_rounded,
+                          text: 'Attendance phone',
+                          caption: p.phoneName == null ? 'Not registered yet' : '${p.phoneName} · ${p.phoneStatus}',
+                          onTap: () => RegistrationScreen.open(context, widget.auth).then((_) => _load()),
+                        ),
                     ]),
-                    const _Label('APP'),
+                    const _Label('App'),
                     _Group(children: [
-                      if (p.lastLoginAt != null) _Row(icon: Icons.history_rounded, color: const Color(0xFF64748B), text: _dhaka(p.lastLoginAt!), caption: 'Last sign-in on the ERP website'),
-                      _Row(icon: Icons.info_rounded, color: const Color(0xFF64748B), text: 'Bridge One Mobile ${AppConfig.version}', caption: 'Version'),
-                      _Row(icon: Icons.logout_rounded, color: AppColors.danger, text: 'Sign out', danger: true, onTap: widget.onSignOut),
+                      if (p.lastLoginAt != null) _Row(icon: 'Last sign-in', fallback: Icons.history_rounded, text: _dhaka(p.lastLoginAt!), caption: 'Last sign-in on the ERP website'),
+                      _Row(icon: 'Version', fallback: Icons.info_rounded, text: 'Bridge One Mobile ${AppConfig.version}', caption: 'Version'),
+                      _Row(icon: 'Sign out', fallback: Icons.logout_rounded, text: 'Sign out', danger: true, onTap: widget.onSignOut),
                     ]),
                   ],
                 ],
               ),
             ),
           ),
-        ]),
+        ],
       ),
     );
   }
 }
 
-class _Hero extends StatelessWidget {
-  const _Hero({required this.userId, required this.initials, required this.name, required this.line, this.chip});
-  final String userId;
-  final String initials;
-  final String name;
-  final String line;
-  final String? chip;
+String _greeting(DateTime t) => t.hour < 12 ? 'Good morning' : (t.hour < 17 ? 'Good afternoon' : 'Good evening');
+
+/// Who I am, on the blue card the home page used to show: greeting, name, designation, ID and office.
+class _PersonCard extends StatelessWidget {
+  const _PersonCard({required this.userId, required this.initials, required this.name, required this.title, required this.code, required this.phone, required this.place, this.branches, this.gender});
+  final String userId, initials, name, phone;
+  final String? title, code, place, branches, gender;
 
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF3346DB), Color(0xFF5B3BE0)]),
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: const [BoxShadow(color: Color(0x404338CA), blurRadius: 18, offset: Offset(0, 8))],
-        ),
-        child: Column(children: [
-          ProfileAvatar(
+  Widget build(BuildContext context) {
+    final soft = Colors.white.withValues(alpha: 0.85);
+    Widget chip(IconData? icon, String text) => Container(
+          constraints: const BoxConstraints(maxWidth: 210),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.white.withValues(alpha: 0.55))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) ...[Icon(icon, size: 13, color: Colors.white), const SizedBox(width: 3)],
+            Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white))),
+          ]),
+        );
+    return Container(
+      key: const Key('profile-card'),
+      padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E40AF)]),
+        boxShadow: [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.30), blurRadius: 22, offset: const Offset(0, 10))],
+      ),
+      child: Row(children: [
+        Container(
+          padding: const EdgeInsets.all(2.5),
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 2)),
+          child: ProfileAvatar(
             userId: userId,
             initials: initials,
-            background: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Colors.white.withValues(alpha: 0.85), Colors.white.withValues(alpha: 0.45)]),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 4),
+            gender: gender,
+            size: 62,
+            background: const LinearGradient(colors: [AppColors.accentSoft, AppColors.accentSoft]),
+            foreground: AppColors.accentStrong,
           ),
-          const SizedBox(height: 14),
-          Text(name, textAlign: TextAlign.center, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white)),
-          if (line.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(line, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: Colors.white.withValues(alpha: 0.85))),
-          ],
-          if (chip != null) ...[
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-              ),
-              child: Text(chip!, style: const TextStyle(fontSize: 13, letterSpacing: 0.8, fontWeight: FontWeight.w600, color: Colors.white)),
-            ),
-          ],
-        ]),
-      );
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${_greeting(DateTime.now())},', style: TextStyle(fontSize: 13.5, color: soft)),
+            const SizedBox(height: 2),
+            Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white, height: 1.2)),
+            if (title case final t? when t.isNotEmpty) Text(t, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, color: soft)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(code != null ? 'ID : $code' : phone, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white)),
+              if (branches != null) chip(Icons.account_tree_outlined, branches!),
+              if (place case final a? when a.isNotEmpty) chip(Icons.location_on_outlined, a),
+            ]),
+          ]),
+        ),
+      ]),
+    );
+  }
 }
 
+/// A group's name over its card, as the Sales tab's groups.
 class _Label extends StatelessWidget {
   const _Label(this.text);
   final String text;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 22, 4, 8),
-        child: Text(text, style: const TextStyle(fontSize: 14, letterSpacing: 1, fontWeight: FontWeight.w500, color: AppColors.inkSoft)),
+        padding: const EdgeInsets.fromLTRB(8, 22, 4, 8),
+        child: Text(text, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink)),
       );
 }
 
+/// A white rounded card of rows, as on the Sales tab.
 class _Group extends StatelessWidget {
   const _Group({required this.children});
   final List<Widget> children;
@@ -283,35 +314,28 @@ class _Group extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: const [BoxShadow(color: Color(0x0A0F172A), blurRadius: 14, offset: Offset(0, 4))],
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
-          child: Material(
-            color: Colors.transparent,
-            child: Ink(
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [Color(0xFFF8F9FE), Color(0xFFE6EBFA)]),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.9)),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Column(children: [
-                for (final (i, c) in children.indexed) ...[
-                  if (i > 0) Divider(height: 1, color: AppColors.ink.withValues(alpha: 0.06)),
-                  c,
-                ],
-              ]),
-            ),
-          ),
+        child: Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: Color(0xFFEDF1F6))),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: [
+            for (final (i, c) in children.indexed) ...[
+              if (i > 0) const Divider(height: 1, thickness: 1, color: Color(0xFFF0F3F7)),
+              c,
+            ],
+          ]),
         ),
       );
 }
 
+/// One row: the app's own icon for [icon], the value, and what it is.
 class _Row extends StatelessWidget {
-  const _Row({required this.icon, required this.color, required this.text, this.caption, this.onTap, this.danger = false});
-  final IconData icon;
-  final Color color;
+  const _Row({required this.icon, required this.fallback, required this.text, this.caption, this.onTap, this.danger = false});
+  final String icon;
+  final IconData fallback;
   final String text;
   final String? caption;
   final VoidCallback? onTap;
@@ -320,29 +344,22 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
           child: Row(children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color.lerp(color, Colors.white, 0.18)!, color]),
-                borderRadius: BorderRadius.circular(11),
-              ),
-              child: Icon(icon, color: Colors.white, size: 22),
-            ),
+            AppIcon(icon, fallback: fallback, color: danger ? AppColors.danger : AppColors.accent, size: 40),
             const SizedBox(width: 16),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(text, style: TextStyle(fontSize: 16, color: danger ? AppColors.danger : AppColors.ink, fontWeight: danger ? FontWeight.w600 : FontWeight.w400)),
+                Text(text, style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w500, color: danger ? AppColors.danger : AppColors.ink)),
                 if (caption != null) ...[
                   const SizedBox(height: 2),
-                  Text(caption!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                  Text(caption!, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
                 ],
               ]),
             ),
-            if (onTap != null && !danger) const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft, size: 22),
+            if (onTap != null && !danger) const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted, size: 24),
           ]),
         ),
       );

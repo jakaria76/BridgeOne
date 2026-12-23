@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../inventory/inventory_widgets.dart' show InventoryFigures, InventoryInfo, InventorySurface, inventoryFigure;
 import '../widgets/animated_logo.dart';
@@ -15,6 +14,7 @@ import 'quotation_screen.dart';
 import 'report_api.dart';
 import 'report_export.dart';
 import 'report_screen.dart' show SalesCustomerSheet, SalesPickSheet;
+import '../widgets/page_style.dart';
 
 /// An amount without the currency sign: "1,234.50".
 String plainAmount(double v) => taka(v).replaceFirst('৳ ', '');
@@ -494,11 +494,12 @@ class _SalesAnalyticsScreenState extends State<SalesAnalyticsScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(title: 'Sales Analytics', trailing: message == null && s != null ? ExportMenu(table: _export) : null),
+              PageHeader(title: 'Sales Analytics', trailing: message == null && s != null ? ExportMenu(table: _export) : null),
               Expanded(
                 child: !ready
                     ? Center(child: _error == null ? const LogoLoader() : Padding(padding: const EdgeInsets.all(16), child: QuotationProblem(text: _error!, onRetry: _start)))

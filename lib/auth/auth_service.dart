@@ -25,7 +25,7 @@ class AuthException implements Exception {
 
 /// The signed-in ERP user (read from the database).
 class AppUser {
-  AppUser({required this.id, required this.name, required this.phone, required this.role, required this.initials, this.master = false, this.employeeCode, this.employeeName, this.designation, this.office, this.officeAddress, this.businessUnit, this.company, this.opens});
+  AppUser({required this.id, required this.name, required this.phone, required this.role, required this.initials, this.master = false, this.employeeCode, this.employeeName, this.designation, this.office, this.officeAddress, this.businessUnit, this.company, this.gender, this.opens});
 
   factory AppUser.fromJson(Map<String, dynamic> json) {
     final employee = json['employee'] as Map<String, dynamic>?;
@@ -43,6 +43,7 @@ class AppUser {
       officeAddress: employee?['officeAddress'] as String?,
       businessUnit: employee?['businessUnit'] as String?,
       company: employee?['company'] as String?,
+      gender: employee?['gender'] as String?,
       opens: (json['opens'] as List?)?.cast<String>().toSet(),
     );
   }
@@ -63,6 +64,7 @@ class AppUser {
             'officeAddress': officeAddress,
             'businessUnit': businessUnit,
             'company': company,
+            'gender': gender,
           },
         if (opens != null) 'opens': [...opens!],
       };
@@ -82,6 +84,9 @@ class AppUser {
   final String? officeAddress;
   final String? businessUnit;
   final String? company;
+
+  /// The employee's gender in the ERP ("Male", "Female", "Other"), for the picture when there is no photo.
+  final String? gender;
 
   /// The ERP pages of the menu this login may open; null: all of them (the master), or a login
   /// saved before the app kept this. Only the menu goes by it: each page checks again itself.
@@ -123,6 +128,10 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   static const sessionHours = 12;
+
+  /// Wrong passwords in a row (on the website or this app) that lock an account for [lockMinutes].
+  static const maxFailedSignIns = 5;
+  static const lockMinutes = 15;
   static const _storage = FlutterSecureStorage();
   static const _expiresKey = 'db_session_expires';
   static const _userKey = 'db_user';
@@ -157,7 +166,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
         await _forget();
       } else if (!ends.isAfter(DateTime.now())) {
         await _forget();
-        notice = 'Your 12-hour login has ended. Please sign in again.';
+        notice = sessionEndedNotice;
       } else {
         freshSignIn = false;
         expiresAt = ends.toLocal();
@@ -186,10 +195,21 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
       final id = row?['id'] as String?;
       final name = row?['name'] as String?;
 
+      // Too many wrong passwords: refused before the password is even checked, so guessing stops.
+      if (id != null) {
+        final wait = await _lockedFor(id);
+        if (wait != null) {
+          await _audit('LOGIN_FAILED', 429, id, name);
+          throw AuthException(lockMessage(wait));
+        }
+      }
+
       // Same answer for an unknown phone and a wrong password, as the ERP.
       if (row == null || row['isActive'] != true || !await verifyPassword(row['passwordHash'] as String, password)) {
         await _audit('LOGIN_FAILED', 401, id, name);
-        throw AuthException('Invalid phone number or password.');
+        // The try that reaches the limit says so at once.
+        final wait = id == null ? null : await _lockedFor(id);
+        throw AuthException(wait == null ? 'Invalid phone number or password.' : lockMessage(wait));
       }
       // Checked after the password, so it does not reveal which accounts exist. The master account is never locked out.
       final blocked = row['isMaster'] == true ? null : _blockOf(row);
@@ -240,7 +260,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !signedIn) return;
     if (expiresAt != null && !expiresAt!.isAfter(DateTime.now())) {
-      _end(_endMessage);
+      _end(sessionEndedNotice);
     } else {
       // The password, the account or the registered phone may have changed meanwhile.
       unawaited(_refreshUser());
@@ -266,7 +286,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   Future<AppUser?> _loadUser(String id) async {
     final r = await db.one('''
       SELECT u.id, u.name, u.phone, u.role::text AS role, u."isActive", u."isMaster", u."erpAccess", u.status::text AS status,
-             e."employeeCode", e.name AS "employeeName", e.designation,
+             e."employeeCode", e.name AS "employeeName", e.designation, e.gender,
              o.name AS office, o.address AS "officeAddress", b.name AS "businessUnit", c.name AS company
         FROM users u
         LEFT JOIN employees e ON e."userId" = u.id
@@ -294,6 +314,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
           'officeAddress': r['officeAddress'],
           'businessUnit': r['businessUnit'],
           'company': r['company'],
+          'gender': r['gender'],
         },
       if (r['isMaster'] != true) 'opens': [...await _opens(id)],
     });
@@ -319,6 +340,34 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// A row in the ERP's audit log (Configuration → System Logs), as the ERP's own login writes.
   /// Never fails the sign-in.
+  /// How long [userId] must still wait after [maxFailedSignIns] wrong passwords, or null.
+  ///
+  /// Counts the account's wrong passwords (status 401, from the website or this app) in the last
+  /// [lockMinutes], since its last successful sign-in; the lock ends [lockMinutes] after the
+  /// latest one. Database time, so a phone's wrong clock changes nothing.
+  Future<Duration?> _lockedFor(String userId) async {
+    try {
+      final r = await db.one('''
+        SELECT count(*)::int AS n, ceil(extract(epoch FROM max("createdAt") + make_interval(mins => @mins) - now()))::int AS wait
+          FROM audit_logs
+         WHERE "userId" = @id AND feature = 'Authentication' AND "actionType" = 'LOGIN_FAILED' AND status = 401
+           AND "createdAt" > now() - make_interval(mins => @mins)
+           AND "createdAt" > coalesce((SELECT max("createdAt") FROM audit_logs WHERE "userId" = @id AND feature = 'Authentication' AND "actionType" = 'LOGIN'), '-infinity')''',
+          {'id': userId, 'mins': lockMinutes});
+      final n = r?['n'] as int? ?? 0;
+      final wait = r?['wait'] as int? ?? 0;
+      return n >= maxFailedSignIns && wait > 0 ? Duration(seconds: wait) : null;
+    } on DbException {
+      return null; // the log cannot be read: the password check still runs
+    }
+  }
+
+  /// The lock's message, in whole minutes.
+  static String lockMessage(Duration wait) {
+    final m = (wait.inSeconds / 60).ceil().clamp(1, lockMinutes);
+    return 'Too many wrong passwords. For your safety this account is locked for $m minute${m == 1 ? '' : 's'}. Try again later.';
+  }
+
   Future<void> _audit(String action, int status, String? userId, String? userName) async {
     try {
       await db.query('''
@@ -389,12 +438,13 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  static const _endMessage = 'Your 12-hour login has ended. Please sign in again.';
+  /// Why the login page opened: the 12 hours are over. The page shows it as a calm note.
+  static const sessionEndedNotice = 'Your 12-hour login has ended. Please sign in again.';
 
   void _scheduleEnd() {
     _timer?.cancel();
     final left = expiresAt!.difference(DateTime.now());
-    _timer = Timer(left.isNegative ? Duration.zero : left, () => _end(_endMessage));
+    _timer = Timer(left.isNegative ? Duration.zero : left, () => _end(sessionEndedNotice));
   }
 
   Future<void> _end(String message) async {

@@ -4,9 +4,7 @@ import 'package:flutter/services.dart';
 import '../attendance/attendance_calendar_screen.dart';
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
-import '../sales/quotation_screen.dart' show QuotationHeader;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'holiday_screen.dart';
@@ -14,6 +12,8 @@ import 'leave_api.dart';
 import 'leave_screen.dart' show HrProblem, LeaveBalanceSheet;
 import 'notice_screen.dart';
 import 'payroll_dashboard_api.dart';
+import 'hr_style.dart';
+import '../widgets/menu_list.dart';
 
 const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -125,11 +125,15 @@ class _PayrollDashboardScreenState extends State<PayrollDashboardScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: HrCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Payroll Dashboard'),
+              HrHeader(
+                title: 'Payroll Dashboard',
+                trailing: _tab == 0 ? ValueListenableBuilder<bool>(valueListenable: menuGrid, builder: (_, grid, _) => MenuViewToggle(grid: grid, onChanged: (g) => menuGrid.value = g)) : null,
+              ),
               Expanded(
                 child: busy
                     ? const Center(child: LogoLoader())
@@ -175,12 +179,15 @@ class _PayrollDashboardScreenState extends State<PayrollDashboardScreen> {
           ]),
         ]),
       const SizedBox(height: 14),
-      _Menu(items: [
-        (Icons.calendar_month_rounded, 'Attendance Calendar', () => AttendanceCalendarScreen.open(context, auth)),
-        (Icons.event_available_rounded, 'Leave Balance', _leaveBalance),
-        (Icons.campaign_rounded, 'Notice Board', () => NoticeBoardScreen.open(context, auth)),
-        (Icons.policy_rounded, 'Holidays & Company Policy', () => HolidayPolicyScreen.open(context, auth)),
-      ]),
+      ValueListenableBuilder<bool>(
+        valueListenable: menuGrid,
+        builder: (_, grid, _) => MenuGroupCard(grid: grid, entries: [
+          MenuEntry(title: 'Attendance Calendar', fallback: Icons.calendar_month_rounded, gridTitle: 'Calendar', onTap: () => AttendanceCalendarScreen.open(context, auth)),
+          MenuEntry(title: 'Leave Balance', fallback: Icons.event_available_rounded, onTap: _leaveBalance),
+          MenuEntry(title: 'Notice Board', fallback: Icons.campaign_rounded, onTap: () => NoticeBoardScreen.open(context, auth)),
+          MenuEntry(title: 'Holidays & Company Policy', icon: 'Holidays & Policy', fallback: Icons.policy_rounded, gridTitle: 'Holidays & Policy', onTap: () => HolidayPolicyScreen.open(context, auth)),
+        ]),
+      ),
     ];
   }
 
@@ -292,7 +299,7 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.94),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: AppColors.line),
           boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],
@@ -339,37 +346,6 @@ class _Facts extends StatelessWidget {
             ),
           ],
         ]),
-      );
-}
-
-class _Menu extends StatelessWidget {
-  const _Menu({required this.items});
-  final List<(IconData, String, VoidCallback)> items;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.94), borderRadius: BorderRadius.circular(18), border: Border.all(color: AppColors.line)),
-        clipBehavior: Clip.antiAlias,
-        child: Material(
-          color: Colors.transparent,
-          child: Column(children: [
-            for (final (i, (icon, title, onTap)) in items.indexed) ...[
-              if (i > 0) const Divider(height: 1, color: AppColors.line),
-              InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-                  child: Row(children: [
-                    Icon(icon, color: AppColors.accent, size: 24),
-                    const SizedBox(width: 16),
-                    Expanded(child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink))),
-                    const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted),
-                  ]),
-                ),
-              ),
-            ],
-          ]),
-        ),
       );
 }
 

@@ -1,0 +1,2 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><title>Visit Location</title>
+<g transform="translate(40 40) scale(4.32)" stroke-linejoin="round" stroke-linecap="round"><path fill="#43c8ad" d="M0 54 31 42 68 54 100 42V88L68 100 31 88 0 100Z"/><path fill="#9ce8c6" d="M31 42 68 54V100L31 88Z"/><circle cx="50" cy="79" r="12" fill="#18987d"/><path fill="#ff5764" d="M50 79C45 72 18 50 18 32A32 32 0 0 1 82 32C82 50 55 72 50 79"/><circle cx="50" cy="32" r="15" fill="#ffffff"/></g></svg>

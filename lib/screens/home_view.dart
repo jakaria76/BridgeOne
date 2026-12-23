@@ -2,9 +2,9 @@ part of 'home_screen.dart';
 
 // ── Home ─────────────────────────────────────────────────────────────
 //
-// A light page: the company and a glass pill (menu, search, notifications), the signed-in
-// person on a blue card, Quick Access, this month's figures from Accounts (for a login that
-// may open the Accounts Dashboard), and All Menu.
+// A light page under an animated header (the sales story, with the company and a pill of menu,
+// search and notifications over it), then Quick Access, this month's figures from Accounts (for
+// a login that may open the Accounts Dashboard), and All Menu.
 
 /// The home's colours.
 abstract final class _Hc {
@@ -43,7 +43,17 @@ String _pct(double v) => '${v.toStringAsFixed(1)}%';
 const _longMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 class _Home extends StatefulWidget {
-  const _Home({super.key, required this.auth, required this.pins, required this.onMenu, required this.onProfile, required this.onPage, required this.onManagePins, required this.onAction, required this.onSoon});
+  const _Home({
+    super.key,
+    required this.auth,
+    required this.pins,
+    required this.onMenu,
+    required this.onProfile,
+    required this.onPage,
+    required this.onManagePins,
+    required this.onAction,
+    required this.onSoon,
+  });
   final AuthService auth;
   final List<String> pins;
   final VoidCallback onMenu;
@@ -152,260 +162,88 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final quick = [for (final key in widget.pins) _pinAction(key)];
+    final quick = [for (final key in widget.pins.take(maxPins)) _pinAction(key)];
     final money = _money;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.dark,
       child: _GlassBackdrop(
         child: LogoRefresh(
           onRefresh: _refresh,
-          child: ListView(
+          child: CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 8, 16, _underBar(context)),
-            children: [
-              _DarkTopBar(auth: widget.auth, onMenu: widget.onMenu, onSearch: _search, onBell: _openNotifications, unread: _unread),
-              const SizedBox(height: 16),
-              FadeIn(
-                child: _ProfileCard(auth: widget.auth, now: _now, onTap: widget.onProfile),
+            slivers: [
+              StoryHeader(
+                company: widget.auth.user?.businessUnit ?? widget.auth.user?.company,
+                onMenu: widget.onMenu,
+                onSearch: _search,
+                onBell: _openNotifications,
+                unread: _unread,
+                page: const Color(0xFFF8FAFF),
               ),
-              const SizedBox(height: 14),
-              _DarkHeading('QUICK ACCESS', action: 'Manage', onAction: widget.onManagePins),
-              const SizedBox(height: 4),
-              _DarkCard(
-                child: quick.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 14),
-                        child: Text(
-                          'No quick actions. Tap Manage to add some.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: _Hc.muted, fontSize: 14),
-                        ),
-                      )
-                    : _DarkGrid(actions: quick, onTap: _openPin, delay: 60),
-              ),
-              if (_seesMoney && (money != null || _moneyLoading)) ...[
-                const SizedBox(height: 14),
-                _DarkHeading('Overview', big: true, action: 'This month', onAction: _openAccounts),
-                const SizedBox(height: 4),
-                // Every card at once; until the figures come, grey bars where they go.
-                _Wait(
-                  waiting: money == null,
-                  child: Builder(builder: (context) {
-                    final data = money ?? _emptyDashboard(_now);
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _Overview(data: data, onTap: _openAccounts),
-                        const SizedBox(height: 14),
-                        _BalanceCard(data: data, onTap: _openAccounts),
-                        const SizedBox(height: 14),
-                        _TrendCard(data: data),
-                        const SizedBox(height: 14),
-                        _ReceivableCard(data: data, now: _now, onTap: _openAccounts),
-                        const SizedBox(height: 14),
-                        _MostExpenseCard(data: data, now: _now),
-                      ],
-                    );
-                  }),
-                ),
-              ],
-              const SizedBox(height: 16),
-              const _DarkHeading('ALL MENU'),
-              const SizedBox(height: 8),
-              _DarkCard(
-                child: _DarkGrid(
-                  actions: [
-                    for (final a in _allMenu)
-                      if (seesAny(widget.auth.user?.opens, _tileAccess[a.id])) a,
-                  ],
-                  onTap: widget.onAction,
-                  delay: 160,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Logo and company on the left; menu, search and notifications in a glass pill on the right.
-class _DarkTopBar extends StatelessWidget {
-  const _DarkTopBar({required this.auth, required this.onMenu, required this.onSearch, required this.onBell, this.unread = 0});
-  final AuthService auth;
-  final VoidCallback onMenu, onSearch, onBell;
-
-  /// Unread notifications, shown in red on the bell.
-  final int unread;
-
-  @override
-  Widget build(BuildContext context) {
-    final user = auth.user!;
-    final company = user.businessUnit ?? user.company ?? 'Bridge One';
-    Widget button(IconData icon, String tip, VoidCallback tap) => IconButton(onPressed: tap, tooltip: tip, icon: Icon(icon, size: 23), color: _Hc.text, constraints: const BoxConstraints(minWidth: 44, minHeight: 44));
-    return Row(
-      children: [
-        Container(
-          width: 42,
-          height: 42,
-          padding: const EdgeInsets.all(5),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _Hc.line),
-          ),
-          child: Image.asset(
-            'assets/brand/logo.png',
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => const Icon(Icons.apartment_rounded, color: AppColors.accentStrong),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          // The app's name, with the business unit the login works in under it.
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'BridgeOne',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, letterSpacing: 0.2, color: _Hc.text, height: 1.15),
-              ),
-              if (company != 'Bridge One')
-                Text(
-                  company,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: _Hc.muted, height: 1.2),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.6),
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-            boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 14, offset: Offset(0, 4))],
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [button(Icons.menu_rounded, 'Menu', onMenu), button(Icons.search_rounded, 'Search', onSearch), _Bell(unread: unread, onTap: onBell)]),
-        ),
-      ],
-    );
-  }
-}
-
-/// The signed-in person on a blue card: greeting, name, designation, ID and office.
-class _ProfileCard extends StatelessWidget {
-  const _ProfileCard({required this.auth, required this.now, required this.onTap});
-  final AuthService auth;
-  final DateTime now;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final user = auth.user!;
-    final address = user.officeAddress ?? user.office;
-    final soft = Colors.white.withValues(alpha: 0.85);
-    return Semantics(
-      button: true,
-      label: 'Profile',
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E40AF)]),
-          boxShadow: [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.35), blurRadius: 24, offset: const Offset(0, 10))],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(22),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(2.5),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 2),
-                    ),
-                    child: ProfileAvatar(
-                      userId: user.id,
-                      initials: user.initials,
-                      size: 62,
-                      background: const LinearGradient(colors: [AppColors.accentSoft, AppColors.accentSoft]),
-                      foreground: AppColors.accentStrong,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('${_greeting(now)},', style: TextStyle(fontSize: 13.5, color: soft)),
-                        const SizedBox(height: 2),
-                        Text(
-                          user.employeeName ?? user.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white),
-                        ),
-                        if (user.designation case final d? when d.isNotEmpty)
-                          Text(
-                            d,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13.5, color: soft),
-                          ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              user.employeeCode != null ? 'ID : ${user.employeeCode}' : user.phone,
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.white),
-                            ),
-                            if (address != null && address.isNotEmpty)
-                              Container(
-                                constraints: const BoxConstraints(maxWidth: 210),
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white.withValues(alpha: 0.55)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.location_on_outlined, size: 13, color: Colors.white),
-                                    const SizedBox(width: 3),
-                                    Flexible(
-                                      child: Text(
-                                        address,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 12, color: Colors.white),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, _underBar(context)),
+                sliver: SliverList.list(
+                  children: [
+                    _DarkHeading('QUICK ACCESS', action: 'Manage', onAction: widget.onManagePins),
+                    const SizedBox(height: 4),
+                    _DarkCard(
+                      padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+                      child: quick.isEmpty
+                          ? const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 14),
+                              child: Text(
+                                'No quick actions. Tap Manage to add some.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: _Hc.muted, fontSize: 14),
                               ),
-                          ],
-                        ),
-                      ],
+                            )
+                          : _DarkGrid(actions: quick, onTap: _openPin, delay: 60, compact: true),
                     ),
-                  ),
-                  const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 28),
-                ],
+                    if (_seesMoney && (money != null || _moneyLoading)) ...[
+                      const SizedBox(height: 10),
+                      _DarkHeading('Overview', big: true, action: 'This month', onAction: _openAccounts),
+                      const SizedBox(height: 4),
+                      // Every card at once; until the figures come, grey bars where they go.
+                      _Wait(
+                        waiting: money == null,
+                        child: Builder(
+                          builder: (context) {
+                            final data = money ?? _emptyDashboard(_now);
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _Overview(data: data, onTap: _openAccounts),
+                                const SizedBox(height: 10),
+                                _BalanceCard(data: data, onTap: _openAccounts),
+                                const SizedBox(height: 10),
+                                _TrendCard(data: data),
+                                const SizedBox(height: 10),
+                                _ReceivableCard(data: data, now: _now, onTap: _openAccounts),
+                                const SizedBox(height: 10),
+                                _MostExpenseCard(data: data, now: _now),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    const _DarkHeading('ALL MENU'),
+                    const SizedBox(height: 8),
+                    _DarkCard(
+                      child: _DarkGrid(
+                        actions: [
+                          for (final a in _allMenu)
+                            if (seesAny(widget.auth.user?.opens, _tileAccess[a.id])) a,
+                        ],
+                        onTap: widget.onAction,
+                        delay: 160,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
         ),
       ),
@@ -484,72 +322,41 @@ class _DarkHeading extends StatelessWidget {
   );
 }
 
-/// The bell of the top bar, with the unread count in a red badge (99+ at most).
-class _Bell extends StatelessWidget {
-  const _Bell({required this.unread, required this.onTap});
-  final int unread;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = unread > 99 ? '99+' : '$unread';
-    return IconButton(
-      onPressed: onTap,
-      tooltip: unread > 0 ? 'Notifications, $unread unread' : 'Notifications',
-      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-      color: _Hc.text,
-      icon: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Icon(unread > 0 ? Icons.notifications_rounded : Icons.notifications_none_rounded, size: 23),
-          if (unread > 0)
-            Positioned(
-              top: -6,
-              right: -8,
-              child: Container(
-                key: const Key('unread-badge'),
-                constraints: const BoxConstraints(minWidth: 18),
-                height: 18,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEF4444),
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: Colors.white, width: 1.5),
-                  boxShadow: const [BoxShadow(color: Color(0x40EF4444), blurRadius: 4, offset: Offset(0, 1))],
-                ),
-                child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800, height: 1)),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// A white rounded card with a faint border and a soft shadow.
 class _DarkCard extends StatelessWidget {
-  const _DarkCard({required this.child, this.onTap, this.padding = const EdgeInsets.all(14)});
+  const _DarkCard({required this.child, this.onTap, this.padding = const EdgeInsets.all(14), this.accent = _Hc.accent, this.radius = 20});
   final Widget child;
   final VoidCallback? onTap;
   final EdgeInsets padding;
 
+  /// The card's colour: its shadow, its edge and a soft wash from the top corner.
+  final Color accent;
+  final double radius;
+
   @override
   Widget build(BuildContext context) => DecoratedBox(
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      boxShadow: const [BoxShadow(color: Color(0x0D0F172A), blurRadius: 18, offset: Offset(0, 6))],
+      borderRadius: BorderRadius.circular(radius),
+      boxShadow: [
+        BoxShadow(color: accent.withValues(alpha: 0.16), blurRadius: 18, offset: const Offset(0, 8)),
+        const BoxShadow(color: Color(0x140F172A), blurRadius: 4, offset: Offset(0, 1)),
+      ],
     ),
     child: Material(
-      color: Colors.white.withValues(alpha: 0.8),
+      color: Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.95), width: 1.2),
+        borderRadius: BorderRadius.circular(radius),
+        side: BorderSide(color: accent.withValues(alpha: 0.24), width: 1.2),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(padding: padding, child: child),
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withValues(alpha: 0.10), accent.withValues(alpha: 0.0)], stops: const [0, 0.7]),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
       ),
     ),
   );
@@ -557,10 +364,13 @@ class _DarkCard extends StatelessWidget {
 
 /// Four tiles a row.
 class _DarkGrid extends StatelessWidget {
-  const _DarkGrid({required this.actions, required this.onTap, required this.delay});
+  const _DarkGrid({required this.actions, required this.onTap, required this.delay, this.compact = false});
   final List<_Action> actions;
   final ValueChanged<_Action> onTap;
   final int delay;
+
+  /// Smaller icons and rows: Quick Access.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -570,10 +380,15 @@ class _DarkGrid extends StatelessWidget {
       physics: const NeverScrollableScrollPhysics(),
       padding: EdgeInsets.zero,
       itemCount: actions.length,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisSpacing: 10, crossAxisSpacing: 6, mainAxisExtent: 66 + 36 * scale),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 4,
+        mainAxisSpacing: compact ? 4 : 10,
+        crossAxisSpacing: 6,
+        mainAxisExtent: compact ? 50 + 30 * scale : 66 + 36 * scale,
+      ),
       itemBuilder: (_, i) => FadeIn(
         delay: Duration(milliseconds: delay + i * 30),
-        child: _DarkTile(action: actions[i], onTap: () => onTap(actions[i])),
+        child: _DarkTile(action: actions[i], onTap: () => onTap(actions[i]), compact: compact),
       ),
     );
   }
@@ -581,9 +396,10 @@ class _DarkGrid extends StatelessWidget {
 
 /// A glossy, colourful icon over its title.
 class _DarkTile extends StatelessWidget {
-  const _DarkTile({required this.action, required this.onTap});
+  const _DarkTile({required this.action, required this.onTap, this.compact = false});
   final _Action action;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) => InkWell(
@@ -593,14 +409,14 @@ class _DarkTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         children: [
-          AppIcon(action.title, fallback: action.icon, color: action.color, size: 50),
-          const SizedBox(height: 8),
+          AppIcon(action.title, fallback: action.icon, color: action.color, size: compact ? 38 : 50),
+          SizedBox(height: compact ? 5 : 8),
           Text(
             action.title,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500, color: _Hc.text, height: 1.2),
+            style: TextStyle(fontSize: compact ? 11.5 : 12.5, fontWeight: FontWeight.w500, color: _Hc.text, height: 1.2),
           ),
         ],
       ),
@@ -616,24 +432,26 @@ class _Pill extends StatelessWidget {
   final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => _Wait.of(context) ? const _Bar(width: 70, height: 20, radius: 20) : Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 3)],
-        Flexible(
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: color),
+  Widget build(BuildContext context) => _Wait.of(context)
+      ? const _Bar(width: 70, height: 20, radius: 20)
+      : Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[Icon(icon, size: 13, color: color), const SizedBox(width: 3)],
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: color),
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
-    ),
-  );
+        );
 }
 
 /// Whether the Overview's figures are still on their way from the database.
@@ -686,7 +504,10 @@ class _Num extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Wait.of(context)
-      ? Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: _Bar(width: width, height: (style.fontSize ?? 14) * 0.95))
+      ? Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: _Bar(width: width, height: (style.fontSize ?? 14) * 0.95),
+        )
       : Text(text, style: style);
 }
 
@@ -734,7 +555,7 @@ class _Overview extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           _Pill(_pct(v.abs()), color: up ? _Hc.green : _Hc.red, icon: up ? Icons.trending_up_rounded : Icons.trending_down_rounded),
-          Text(label, style: const TextStyle(fontSize: 12, color: _Hc.muted)),
+          Text(label, style: const TextStyle(fontSize: 11, color: _Hc.muted)),
         ],
       );
     }
@@ -744,7 +565,7 @@ class _Overview extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(child: a),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(child: b),
         ],
       ),
@@ -758,7 +579,7 @@ class _Overview extends StatelessWidget {
             icon: Icons.trending_up_rounded,
             color: _Hc.accent,
             onTap: onTap,
-            foot: const Text('Total income this period', style: TextStyle(fontSize: 12, color: _Hc.muted)),
+            foot: const Text('Total income this period', style: TextStyle(fontSize: 11, color: _Hc.muted)),
           ),
           _FigureCard(
             title: 'Cost of sales',
@@ -769,7 +590,7 @@ class _Overview extends StatelessWidget {
             foot: Align(alignment: Alignment.centerLeft, child: _Pill('${_pct(of(cogs))} of revenue')),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         pair(
           _FigureCard(title: 'Gross profit', value: gross, icon: Icons.savings_rounded, color: _Hc.green, onTap: onTap, foot: margin(of(gross), 'Gross margin')),
           _FigureCard(
@@ -781,7 +602,7 @@ class _Overview extends StatelessWidget {
             foot: Align(alignment: Alignment.centerLeft, child: _Pill('${_pct(of(expense))} of revenue')),
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         _FigureCard(title: 'Net profit', value: net, icon: Icons.account_balance_wallet_rounded, color: _Hc.violet, onTap: onTap, foot: margin(of(net), 'Net margin')),
       ],
     );
@@ -800,6 +621,9 @@ class _FigureCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _DarkCard(
     onTap: onTap,
+    padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+    accent: color,
+    radius: 16,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -808,27 +632,27 @@ class _FigureCard extends StatelessWidget {
           children: [
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: 3),
                 child: Text(
                   title,
-                  style: const TextStyle(fontSize: 13.5, color: _Hc.muted, fontWeight: FontWeight.w500),
+                  style: const TextStyle(fontSize: 12.5, color: _Hc.muted, fontWeight: FontWeight.w500),
                 ),
               ),
             ),
-            AppIcon(title, fallback: icon, color: color, size: 40),
+            AppIcon(title, fallback: icon, color: color, size: 26),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 3),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: _Num(
             _fullTaka(value),
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _Hc.text),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _Hc.text),
             width: 110,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 3),
         foot,
       ],
     ),
@@ -848,22 +672,23 @@ class _BalanceCard extends StatelessWidget {
     final positive = parts.fold(0.0, (s, p) => s + math.max(0, p.$2));
     return _DarkCard(
       onTap: onTap,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
+      accent: _Hc.green,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
             'Balance',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _Hc.text),
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _Hc.text),
           ),
           const SizedBox(height: 2),
           const Text('Cash, bank & stock · as on today', style: TextStyle(fontSize: 12.5, color: _Hc.muted)),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
           Row(
             children: [
               SizedBox(
-                width: 128,
-                height: 128,
+                width: 84,
+                height: 84,
                 child: CustomPaint(
                   painter: _DonutPainter([for (final p in parts) (math.max(0.0, p.$2), p.$3)]),
                   child: Center(
@@ -872,7 +697,7 @@ class _BalanceCard extends StatelessWidget {
                       children: [
                         _Num(
                           _shortTaka(total),
-                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _Hc.text),
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _Hc.text),
                           width: 56,
                         ),
                         const Text('total', style: TextStyle(fontSize: 11.5, color: _Hc.muted)),
@@ -881,13 +706,13 @@ class _BalanceCard extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 18),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   children: [
                     for (final p in parts)
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Row(
                           children: [
                             Container(
@@ -1005,7 +830,8 @@ class _TrendCardState extends State<_TrendCard> {
     }
 
     return _DarkCard(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
+      accent: _Hc.violet,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1018,17 +844,17 @@ class _TrendCardState extends State<_TrendCard> {
                   children: [
                     Text(
                       '${_names[_series]} trend',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _Hc.text),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _Hc.text),
                     ),
                     const SizedBox(height: 2),
                     Text('Last 12 months · ${trend.first.month} – ${trend.last.month}', style: const TextStyle(fontSize: 12.5, color: _Hc.muted)),
                   ],
                 ),
               ),
-              const AppIcon('trend', fallback: Icons.show_chart_rounded, size: 40),
+              const AppIcon('trend', fallback: Icons.show_chart_rounded, size: 32),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(color: _Hc.raised, borderRadius: BorderRadius.circular(22)),
@@ -1040,23 +866,25 @@ class _TrendCardState extends State<_TrendCard> {
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 8),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: _Num(
               _fullTaka(total),
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: _Hc.text),
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: _Hc.text),
               width: 140,
             ),
           ),
           const SizedBox(height: 6),
           _Pill(note, color: color),
-          const SizedBox(height: 16),
+          const SizedBox(height: 6),
           SizedBox(
-            height: 150,
+            height: 96,
             width: double.infinity,
-            child: _Wait.of(context) ? const _Bar(width: double.infinity, height: 150, radius: 14) : CustomPaint(painter: _LinePainter(values, [for (final m in trend) m.month.split(' ').first], color)),
+            child: _Wait.of(context)
+                ? const _Bar(width: double.infinity, height: 96, radius: 14)
+                : CustomPaint(painter: _LinePainter(values, [for (final m in trend) m.month.split(' ').first], color)),
           ),
         ],
       ),
@@ -1101,7 +929,15 @@ class _LinePainter extends CustomPainter {
       ..lineTo(pts.last.dx, top + h)
       ..lineTo(pts.first.dx, top + h)
       ..close();
-    canvas.drawPath(area, Paint()..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [color.withValues(alpha: 0.35), color.withValues(alpha: 0)]).createShader(Rect.fromLTWH(0, top, size.width, h)));
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: 0.35), color.withValues(alpha: 0)],
+        ).createShader(Rect.fromLTWH(0, top, size.width, h)),
+    );
     canvas.drawPath(
       line,
       Paint()
@@ -1185,17 +1021,18 @@ class _ReceivableCard extends StatelessWidget {
     );
     return _DarkCard(
       onTap: onTap,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
+      accent: _Hc.teal,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
             'Receivable & payable',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _Hc.text),
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _Hc.text),
           ),
           const SizedBox(height: 2),
           Text('As of ${now.day} ${_months[now.month - 1]} ${now.year}', style: const TextStyle(fontSize: 12.5, color: _Hc.muted)),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: SizedBox(
@@ -1215,8 +1052,16 @@ class _ReceivableCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 14),
-          Row(children: [tile('Receivable', _shortTaka(rec), _pct(recShare * 100), _Hc.green), const SizedBox(width: 8), tile('Payable', _shortTaka(pay), _pct((1 - recShare) * 100), _Hc.red), const SizedBox(width: 8), tile('Net position', _shortTaka(net), net < 0 ? 'Owe more' : 'Owed more', net < 0 ? _Hc.red : _Hc.green)]),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              tile('Receivable', _shortTaka(rec), _pct(recShare * 100), _Hc.green),
+              const SizedBox(width: 8),
+              tile('Payable', _shortTaka(pay), _pct((1 - recShare) * 100), _Hc.red),
+              const SizedBox(width: 8),
+              tile('Net position', _shortTaka(net), net < 0 ? 'Owe more' : 'Owed more', net < 0 ? _Hc.red : _Hc.green),
+            ],
+          ),
         ],
       ),
     );
@@ -1235,17 +1080,18 @@ class _MostExpenseCard extends StatelessWidget {
     final most = top.isEmpty ? 1.0 : math.max(1.0, top.first.amount);
     const colors = [_Hc.pink, _Hc.amber, _Hc.violet, _Hc.teal, _Hc.accent];
     return _DarkCard(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(12),
+      accent: _Hc.pink,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
             'Most expense',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _Hc.text),
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _Hc.text),
           ),
           const SizedBox(height: 2),
           Text('${_longMonths[now.month - 1]} ${now.year}', style: const TextStyle(fontSize: 12.5, color: _Hc.muted)),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           if (_Wait.of(context))
             for (final w in const [0.9, 0.7, 0.5])
               Padding(
@@ -1253,7 +1099,10 @@ class _MostExpenseCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FractionallySizedBox(widthFactor: w, child: const _Bar(width: double.infinity, height: 13)),
+                    FractionallySizedBox(
+                      widthFactor: w,
+                      child: const _Bar(width: double.infinity, height: 13),
+                    ),
                     const SizedBox(height: 8),
                     const _Bar(width: double.infinity, height: 6, radius: 4),
                   ],
@@ -1606,7 +1455,11 @@ class _BarEdge extends CustomPainter {
         Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2
-          ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.white.withValues(alpha: 0.95), Colors.white.withValues(alpha: 0.25)]).createShader(Offset.zero & size),
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.white.withValues(alpha: 0.95), Colors.white.withValues(alpha: 0.25)],
+          ).createShader(Offset.zero & size),
       );
   }
 

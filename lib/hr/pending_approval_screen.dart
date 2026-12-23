@@ -4,13 +4,13 @@ import 'package:flutter/services.dart';
 import '../approvals/approval_details_screen.dart';
 import '../approvals/approval_engine.dart' show ApprovalException;
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
-import '../sales/quotation_screen.dart' show QuotationHeader;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'leave_screen.dart' show HrEmpty, HrProblem;
 import 'pending_approval_api.dart';
+import 'hr_style.dart';
+import '../core/app_icons.dart';
 
 /// HR › Pending Approval: a tab for each kind of HR application (Attendance Register, Leave,
 /// Movement, Attendance, Overtime, Salary Sheet) with what waits and on whom. A card opens it to
@@ -80,13 +80,14 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> with Sing
   Widget build(BuildContext context) => Scaffold(
         body: AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark,
-          child: SoftBackground(
+          child: HrCanvas(
             child: SafeArea(
+              top: false,
               bottom: false,
               child: Column(children: [
-                const QuotationHeader(title: 'Pending Approval'),
+                const HrHeader(title: 'Pending Approval'),
                 Container(
-                  color: Colors.white.withValues(alpha: 0.35),
+                  decoration: const BoxDecoration(color: Colors.white, border: Border(bottom: BorderSide(color: hrLine))),
                   child: TabBar(
                     controller: _tabs,
                     isScrollable: true,
@@ -96,7 +97,13 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> with Sing
                     indicatorColor: AppColors.accent,
                     labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                     unselectedLabelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-                    tabs: [for (final (label, _) in pendingTabs) Tab(text: label)],
+                    tabs: [
+                      for (final (label, _) in pendingTabs)
+                        Tab(
+                          height: 52,
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [AppIcon(_tabIcons[label] ?? label, fallback: Icons.pending_actions_rounded, size: 24), const SizedBox(width: 8), Text(label)]),
+                        ),
+                    ],
                   ),
                 ),
                 Expanded(
@@ -133,6 +140,14 @@ class _PendingApprovalScreenState extends State<PendingApprovalScreen> with Sing
   }
 }
 
+/// The app's icon for each kind of application.
+const _tabIcons = {
+  'Attendance Register': 'Attendance Register Device',
+  'Leave': 'Leave Application',
+  'Movement': 'Movement Application',
+  'Attendance': 'Employee Attendance',
+};
+
 /// One application: who, their role, its details and whom it waits on.
 class PendingApprovalCard extends StatelessWidget {
   const PendingApprovalCard({super.key, required this.card, this.onTap});
@@ -141,7 +156,7 @@ class PendingApprovalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white.withValues(alpha: 0.94),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
         child: InkWell(
           onTap: onTap,

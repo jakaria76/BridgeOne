@@ -13,6 +13,7 @@ import '../sales/quotation_screen.dart';
 import '../sales/report_screen.dart' show SalesCustomerSheet;
 import '../sales/sales_pricing.dart' show salesDay;
 import '../widgets/animated_logo.dart';
+import '../widgets/menu_list.dart';
 import 'inventory_report_api.dart';
 import 'inventory_widgets.dart';
 import 'transfer_request_api.dart' show SalesException, SalesScope;
@@ -48,7 +49,10 @@ class _Page extends StatelessWidget {
       );
 }
 
-/// Inventory › Inventory Report: the reports to choose from.
+/// How many inventory reports the app has.
+int inventoryReportCount() => InventoryReport.values.length;
+
+/// Inventory › Inventory Report: the reports to choose from, as a list or a grid.
 class InventoryReportListScreen extends StatelessWidget {
   const InventoryReportListScreen({super.key, required this.auth, this.now});
   final AuthService auth;
@@ -57,39 +61,21 @@ class InventoryReportListScreen extends StatelessWidget {
   static Future<void> open(BuildContext context, AuthService auth) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => InventoryReportListScreen(auth: auth)));
 
   @override
-  Widget build(BuildContext context) => _Page(
+  Widget build(BuildContext context) => MenuPage(
         title: 'Inventory Report',
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(12, 10, 12, 24 + MediaQuery.paddingOf(context).bottom),
-          children: [
+        children: [
+          MenuGroupCard(entries: [
             for (final r in InventoryReport.values)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Material(
-                  color: Colors.white.withValues(alpha: 0.88),
-                  borderRadius: BorderRadius.circular(18),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => InventoryReportScreen(auth: auth, report: r, now: now))),
-                    child: Padding(
-                      padding: const EdgeInsets.all(13),
-                      child: Row(children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF34D399), Color(0xFF059669)], begin: Alignment.topLeft, end: Alignment.bottomRight), borderRadius: BorderRadius.circular(13)),
-                          child: Icon(_icons[r], color: Colors.white, size: 23),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(child: Text(r.label, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.ink))),
-                        const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft),
-                      ]),
-                    ),
-                  ),
-                ),
+              MenuEntry(
+                title: r.label,
+                icon: r.label,
+                gridTitle: r.label.replaceFirst(RegExp(r'\s+[Rr]eport$'), ''),
+                fallback: _icons[r]!,
+                color: AppColors.success,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => InventoryReportScreen(auth: auth, report: r, now: now))),
               ),
-          ],
-        ),
+          ]),
+        ],
       );
 }
 

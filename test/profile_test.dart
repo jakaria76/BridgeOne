@@ -10,6 +10,7 @@ import 'package:bridge_one/core/password.dart';
 import 'package:bridge_one/profile/profile_api.dart';
 import 'package:bridge_one/profile/profile_photo.dart';
 import 'package:bridge_one/profile/profile_screen.dart';
+import 'package:bridge_one/widgets/animated_logo.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -202,6 +203,17 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
+  test('no photo: the female picture for a woman, the male one otherwise', () {
+    expect(ProfileAvatar.pictureFor('Female'), 'assets/app_icons/female-avatar.svg');
+    expect(ProfileAvatar.pictureFor(' female '), 'assets/app_icons/female-avatar.svg');
+    for (final g in ['Male', 'Other', '', null]) {
+      expect(ProfileAvatar.pictureFor(g), 'assets/app_icons/male-avatar.svg');
+    }
+    // The gender is kept with the saved login.
+    final u = AppUser(id: 'u1', name: 'Rina', phone: '017', role: 'STAFF', initials: 'R', employeeCode: '1', gender: 'Female');
+    expect(AppUser.fromJson(u.toJson()).gender, 'Female');
+  });
+
   test('a new password hash is the ERP form and checks out', () async {
     expect(oldHash, matches(RegExp(r'^\$argon2id\$v=19\$m=65536,t=3,p=4\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$')));
     expect(await verifyPassword(oldHash, 'old-password'), isTrue);
@@ -289,15 +301,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('My profile'), findsOneWidget);
-    expect(find.text('SA'), findsOneWidget);
+    // No photo and no gender: the male picture, not initials.
+    expect(find.byKey(const ValueKey('assets/app_icons/male-avatar.svg')), findsOneWidget);
+    expect(find.text('SA'), findsNothing);
     expect(find.text('SR-Bogura-Md. Abdul Momin'), findsOneWidget);
-    expect(find.text('SR · ID 30243'), findsOneWidget);
-    expect(find.text('1 BRANCH'), findsOneWidget);
+    expect(find.text('ID : 30243'), findsOneWidget);
+    expect(find.text('1 branch'), findsOneWidget);
     expect(find.text('—'), findsOneWidget);
     expect(find.text('01715974309'), findsOneWidget);
     expect(find.text('Mariners Group'), findsOneWidget);
     expect(find.text('Joined 12 Mar 2025'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Active sessions'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('Active sessions'));
+    await tester.pumpAndSettle();
     expect(find.text('Change password'), findsOneWidget);
 
     await tester.tap(find.text('Active sessions'));
@@ -331,7 +347,7 @@ void main() {
 
     expect(find.text('Edit profile'), findsOneWidget);
     expect(find.text('A square photo works best. Up to 1 MB — JPG or PNG.'), findsOneWidget);
-    expect(find.text('EDITABLE'), findsOneWidget);
+    expect(find.text('Your details'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Default branch'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('Field Sales'), findsOneWidget);
     expect(find.text('Bogura Depot'), findsOneWidget);
@@ -381,8 +397,10 @@ void main() {
     await tester.pump();
     expect(find.text('Hide passwords'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Update password'));
+    await tester.pump();
     await tester.tap(find.text('Update password'));
-    await until(tester, () => db.webSessions == 0 && find.byType(CircularProgressIndicator).evaluate().isEmpty);
+    await until(tester, () => db.webSessions == 0 && find.byType(LogoLoader).evaluate().isEmpty);
     await tester.pumpAndSettle();
     expect(await tester.runAsync(() => verifyPassword(db.hash, 'new-pass#26')), isTrue);
     expect(db.webSessions, 0);

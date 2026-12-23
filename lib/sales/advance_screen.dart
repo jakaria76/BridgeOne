@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -13,6 +12,7 @@ import 'advance_api.dart';
 import 'advance_form_screen.dart';
 import 'order_screen.dart' show orderDate;
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 String _plain(double v) => taka(v).replaceFirst('৳ ', '');
 
@@ -197,11 +197,12 @@ class _AdvanceListScreenState extends State<AdvanceListScreen> {
       floatingActionButton: canCreate ? SalesGradientFab(label: 'Adv. Collection', onPressed: _create) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Advance Collection'),
+              const PageHeader(title: 'Advance Collection'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: Row(children: [
@@ -313,7 +314,7 @@ class _AdvanceCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(22),
-            gradient: const LinearGradient(colors: [Color(0xFFF9FAFE), Color(0xFFE6ECFA)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+            color: Colors.white,
             boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

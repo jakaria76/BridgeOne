@@ -2,16 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../sales/quotation_form_screen.dart' show SalesPrimaryButton;
-import '../sales/quotation_screen.dart' show QuotationHeader;
 import 'leave_api.dart' show LeaveEmployee;
 import 'leave_form_screen.dart' show HrEmployeeSheet, HrFormCard, HrLabel, HrPickField;
 import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate, leaveRange, leaveStatusColor;
 import 'movement_api.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
 
 /// "14:30" → "2:30 PM".
 String clock12(String time) {
@@ -113,7 +112,9 @@ class _MovementApplicationScreenState extends State<MovementApplicationScreen> {
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
-      appBar: AppBar(title: const Text('Movement application')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Movement application')),
       // HR apply for anyone, even without an employee of their own.
       floatingActionButton: data != null && (data.linked || data.manages)
           ? FloatingActionButton.extended(
@@ -375,11 +376,12 @@ class _MovementFormScreenState extends State<MovementFormScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: HrCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Movement Application'),
+              const HrHeader(title: 'Movement Application'),
               Expanded(
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),

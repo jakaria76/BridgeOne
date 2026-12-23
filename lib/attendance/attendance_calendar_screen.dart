@@ -7,6 +7,7 @@ import 'attendance_widgets.dart';
 import 'field_day.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import '../hr/hr_style.dart';
 
 /// HR › Attendance Calendar: the work calendar month by month, Monday first. Past
 /// days show how they went; days to come show what is planned (off day, holiday,
@@ -121,7 +122,9 @@ class _AttendanceCalendarScreenState extends State<AttendanceCalendarScreen> {
   Widget build(BuildContext context) {
     final data = _cache[_month];
     return Scaffold(
-      appBar: AppBar(title: const Text('Attendance calendar')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Attendance calendar')),
       body: SafeArea(
         top: false,
         child: LogoRefresh(

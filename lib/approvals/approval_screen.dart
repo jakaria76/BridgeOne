@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem;
 import 'approval_api.dart';
@@ -10,12 +9,11 @@ import 'approval_details_screen.dart';
 import 'approval_engine.dart';
 import 'approval_sources.dart';
 import '../widgets/animated_logo.dart';
-import '../widgets/logo_refresh.dart';
+import '../widgets/menu_list.dart';
 
 const _gradient = LinearGradient(colors: [Color(0xFF3B4FD8), Color(0xFF6D3FE0)]);
 
 const _blue = Color(0xFF2F80ED);
-const _paleBlue = Color(0xFFE3F0FD);
 
 /// A category's name, module and icon on the cards.
 String approvalTitle(ApprovalSource s) => s.id == 'purchase-order' ? 'Purchase Order Local' : s.label;
@@ -120,17 +118,38 @@ class _MultiLayerApprovalScreenState extends State<MultiLayerApprovalScreen> {
     final groups = {
       for (final s in approvalSources) s: [for (final i in items ?? const <ApprovalItem>[]) if (i.source.id == s.id) i],
     }..removeWhere((s, v) => items == null || (v.isEmpty && !_categories.contains(s)));
-    return _ApprovalPage(
+    final ordered = [...groups.entries.where((g) => g.value.isNotEmpty), ...groups.entries.where((g) => g.value.isEmpty)];
+    return MenuPage(
       title: 'Multi Layer Approval',
-      trailing: _ViewSwitch(public: _view == ApprovalView.public, onChanged: _switch),
-      loading: items == null && _error == null,
       onRefresh: _load,
+      loading: items == null && _error == null ? const Center(child: LogoLoader()) : null,
+      below: Row(children: [
+        Expanded(
+          child: Text(
+            _view == ApprovalView.private ? 'Waiting for your decision' : 'Everything in your approval layers',
+            style: const TextStyle(fontSize: 14, color: AppColors.inkMuted),
+          ),
+        ),
+        _ViewSwitch(public: _view == ApprovalView.public, onChanged: _switch),
+      ]),
       children: [
         if (_error != null) HrProblem(text: _error!, onRetry: _load),
         if (items != null && groups.isEmpty) _Empty(view: _view),
         // Those with pending documents on top, the empty ones below.
-        for (final g in [...groups.entries.where((g) => g.value.isNotEmpty), ...groups.entries.where((g) => g.value.isEmpty)])
-          _CategoryCard(source: g.key, count: g.value.length, onTap: () => _open(g.key, g.value)),
+        if (ordered.isNotEmpty)
+          MenuGroupCard(entries: [
+            for (final g in ordered)
+              MenuEntry(
+                title: approvalTitle(g.key),
+                icon: g.key.label,
+                fallback: approvalIcon(g.key),
+                caption: approvalModule(g.key),
+                count: g.value.length,
+                countLabel: g.value.length >= ApprovalApi.perSource ? '${ApprovalApi.perSource - 1}+' : null,
+                countKey: Key('approval-count-${g.key.id}'),
+                onTap: () => _open(g.key, g.value),
+              ),
+          ]),
       ],
     );
   }
@@ -209,134 +228,21 @@ class _ApprovalCategoryScreenState extends State<ApprovalCategoryScreen> {
   }
 }
 
-/// Back, title and [trailing] over a list that pulls to refresh.
+/// A category's documents on the same page style as the categories (no list/grid toggle).
 class _ApprovalPage extends StatelessWidget {
-  const _ApprovalPage({required this.title, required this.loading, required this.onRefresh, required this.children, this.trailing});
+  const _ApprovalPage({required this.title, required this.loading, required this.onRefresh, required this.children});
   final String title;
-  final Widget? trailing;
   final bool loading;
   final Future<void> Function() onRefresh;
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SoftBackground(
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: 'Back',
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        title,
-                        style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w500, color: AppColors.ink),
-                      ),
-                    ),
-                  ),
-                  if (trailing != null) ...[const SizedBox(width: 8), trailing!],
-                ],
-              ),
-            ),
-            Expanded(
-              child: loading
-                  ? const Center(child: LogoLoader())
-                  : LogoRefresh(
-                      onRefresh: onRefresh,
-                      child: ListView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        padding: EdgeInsets.fromLTRB(16, 12, 16, 32 + MediaQuery.paddingOf(context).bottom),
-                        children: children,
-                      ),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _CategoryCard extends StatelessWidget {
-  const _CategoryCard({required this.source, required this.count, required this.onTap});
-  final ApprovalSource source;
-  final int count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 14),
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      color: _blue,
-      boxShadow: const [BoxShadow(color: Color(0x1A1E1B4B), blurRadius: 12, offset: Offset(0, 5))],
-    ),
-    padding: const EdgeInsets.only(left: 4),
-    child: Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: _paleBlue,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [BoxShadow(color: _blue.withValues(alpha: 0.18), blurRadius: 8, offset: const Offset(0, 3))],
-                ),
-                child: Icon(approvalIcon(source), color: _blue, size: 26),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      approvalTitle(source),
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: AppColors.ink),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(approvalModule(source), style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Container(
-                constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
-                padding: const EdgeInsets.symmetric(horizontal: 9),
-                decoration: BoxDecoration(color: count == 0 ? AppColors.canvas : _paleBlue, borderRadius: BorderRadius.circular(21)),
-                child: Center(
-                  widthFactor: 1,
-                  heightFactor: 1,
-                  child: Text(
-                    count >= ApprovalApi.perSource ? '${ApprovalApi.perSource - 1}+' : '$count',
-                    key: Key('approval-count-${source.id}'),
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: count == 0 ? AppColors.inkMuted : _blue),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => MenuPage(
+    title: title,
+    toggle: false,
+    onRefresh: onRefresh,
+    loading: loading ? const Center(child: LogoLoader()) : null,
+    children: children,
   );
 }
 

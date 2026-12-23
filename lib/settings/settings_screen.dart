@@ -363,6 +363,7 @@ class _ProfileCard extends StatelessWidget {
                 ProfileAvatar(
                   userId: user.id,
                   initials: user.initials,
+                  gender: user.gender,
                   size: 58,
                   background: LinearGradient(colors: [Colors.white.withValues(alpha: 0.85), Colors.white.withValues(alpha: 0.45)]),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.5), width: 2),

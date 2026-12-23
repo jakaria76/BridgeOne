@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'party_due_api.dart';
 import 'quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField, salesFieldDecoration;
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 String _d(DateTime d) => '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}-${d.year}';
 
@@ -120,11 +120,12 @@ class _PartyDueScreenState extends State<PartyDueScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Customer Wise Due Report'),
+              const PageHeader(title: 'Customer Wise Due Report'),
               Expanded(
                 child: LogoRefresh(
                   onRefresh: _generate,
@@ -418,7 +419,7 @@ class _PartyCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.92),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
         boxShadow: const [BoxShadow(color: Color(0x0F1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
       ),

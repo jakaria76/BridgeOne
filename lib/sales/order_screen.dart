@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../profile/profile_photo.dart' show ProfilePhotos;
 import '../widgets/animated_logo.dart';
@@ -14,6 +13,7 @@ import 'order_api.dart';
 import 'order_form_screen.dart';
 import 'quotation_form_screen.dart' show SalesPrimaryButton;
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -143,11 +143,12 @@ class _OrderListScreenState extends State<OrderListScreen> {
       floatingActionButton: canCreate ? SalesGradientFab(label: 'Order', onPressed: _create) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Sales Order'),
+              const PageHeader(title: 'Sales Order'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: Row(children: [
@@ -446,11 +447,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       child: Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(title: widget.number, trailing: d == null ? null : Padding(padding: const EdgeInsets.only(right: 8), child: OrderStatusPill(d.viewStatus))),
+              PageHeader(title: widget.number, trailing: d == null ? null : Padding(padding: const EdgeInsets.only(right: 8), child: OrderStatusPill(d.viewStatus))),
               Expanded(
                 child: !_loaded && _error == null
                     ? const Center(child: LogoLoader())

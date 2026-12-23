@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -11,6 +10,7 @@ import 'order_screen.dart' show orderDate;
 import 'quotation_form_screen.dart';
 import 'quotation_screen.dart';
 import 'target_report_api.dart';
+import '../widgets/page_style.dart';
 
 String _plain(double v) => taka(v).replaceFirst('৳ ', '');
 
@@ -115,11 +115,12 @@ class _TargetReportScreenState extends State<TargetReportScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Sales Target Report'),
+              const PageHeader(title: 'Sales Target Report'),
               Expanded(
                 child: LogoRefresh(
                   onRefresh: _view,
@@ -243,7 +244,7 @@ class _RowCard extends StatelessWidget {
         );
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.94), borderRadius: BorderRadius.circular(20), boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))]),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20), boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(

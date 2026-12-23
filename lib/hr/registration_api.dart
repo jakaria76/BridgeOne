@@ -1,4 +1,5 @@
 
+import '../attendance/sales_area.dart';
 import '../core/database.dart';
 import 'workspace_access.dart';
 import '../core/device.dart';
@@ -103,11 +104,14 @@ class RegistrationRequest {
 /// "Attendance Register Location"). Kept in the ERP tables employee_devices and
 /// employee_attendance_locations. Approvers decide here too, as the ERP has no page for it.
 class RegistrationApi {
-  RegistrationApi(this.db, {required this.userId, required this.userName, required this.device});
+  RegistrationApi(this.db, {required this.userId, required this.userName, required this.device, this.places});
   final Database db;
   final String userId;
   final String userName;
   final ThisDevice device;
+
+  /// Bangladesh's districts and upazilas, for putting the Sales Setup area on the map.
+  final Future<BdPlaces> Function()? places;
 
   static const maxPlaces = 10;
   static const _notReady = 'Phone and place registration is not set up in the ERP database yet. Ask your administrator.';
@@ -146,6 +150,14 @@ class RegistrationApi {
   }
 
   // ── The employee's own ──
+
+  /// The employee's sales area from Configuration › Sales Setup, with the circle that covers it.
+  /// Null when the login has no employee, they are not assigned there, or [places] is not given.
+  Future<SalesArea?> area() => _guard(() async {
+        final self = await _self(db.query);
+        final read = places;
+        return self == null || read == null ? null : SalesAreaApi.forEmployee(db.query, self['id'] as String, places: read);
+      });
 
   Future<Registrations> overview() => _guard(() async {
         final q = db.query;

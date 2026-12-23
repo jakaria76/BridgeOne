@@ -19,6 +19,8 @@ import '../core/app_settings.dart';
 import '../customers/customer_screen.dart';
 import '../core/config.dart';
 import '../core/theme.dart';
+import '../home/sales_role.dart';
+import '../home/story_header.dart';
 import '../hr/directory_screen.dart';
 import '../hr/holiday_screen.dart';
 import '../hr/payroll_dashboard_screen.dart';
@@ -82,6 +84,7 @@ import '../sales/sales_dashboard_screen.dart';
 import '../settings/company_screen.dart';
 import '../settings/settings_screen.dart';
 import '../widgets/logo_refresh.dart';
+import '../widgets/menu_list.dart' show menuGrid;
 import 'all_reports_screen.dart';
 import 'erp_menu.dart';
 
@@ -123,8 +126,14 @@ class _HomeScreenState extends State<HomeScreen> {
     StartPage.more => _Tab.more,
   };
 
-  /// Pinned pages ("Module|Page"), shown on Home and More. Kept on this phone, per user.
-  List<String> _pins = defaultPins;
+  /// The pages the user pinned ("Module|Page"), kept on this phone per user; null until they pick.
+  List<String>? _saved;
+
+  /// SR, TSM, DSM or NSM: picks the pages Quick Access starts with.
+  SalesRole? _role;
+
+  /// Pinned pages, shown on Home and More: the user's own, else the ones for their role.
+  List<String> get _pins => _saved ?? startPins(_role, _opens);
 
   /// What this login may open; the menus leave out the rest.
   Set<String>? get _opens => widget.auth.user?.opens;
@@ -166,18 +175,35 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  String get _roleKey => 'home.role.${widget.auth.user!.id}';
+
   Future<void> _loadPins() async {
+    String? saved;
     try {
-      final saved = await _storage.read(key: _pinsKey);
-      if (saved == null || !mounted) return;
-      setState(() => _pins = saved.isEmpty ? [] : saved.split(',').where((k) => findPin(k) != null).toList());
+      saved = await _storage.read(key: _pinsKey);
+      // The role found last time, so Quick Access does not change once the role is looked up.
+      final known = SalesRole.values.asNameMap()[await _storage.read(key: _roleKey) ?? ''];
+      if (!mounted) return;
+      setState(() {
+        if (saved != null) _saved = saved.isEmpty ? [] : saved.split(',').where((k) => findPin(k) != null).toList();
+        _role ??= known;
+      });
     } catch (_) {
       // Unreadable storage: keep the defaults.
+    }
+    if (saved != null || !widget.auth.db.configured) return;
+    try {
+      final role = await loadSalesRole(widget.auth.db, widget.auth.user!.id);
+      if (!mounted) return;
+      setState(() => _role = role);
+      await _storage.write(key: _roleKey, value: role?.name ?? '');
+    } catch (e) {
+      debugPrint('Sales role: $e');
     }
   }
 
   Future<void> _savePins(List<String> pins) async {
-    setState(() => _pins = pins);
+    setState(() => _saved = pins);
     try {
       await _storage.write(key: _pinsKey, value: pins.join(','));
     } catch (_) {
@@ -189,6 +215,12 @@ class _HomeScreenState extends State<HomeScreen> {
   void _togglePin(ErpModule module, ErpPage page) {
     final key = pinKey(module, page);
     final pinned = _pins.contains(key);
+    if (!pinned && pinsFor(_pins, _opens).length >= maxPins) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Quick Access holds $maxPins. Remove one first.'), behavior: SnackBarBehavior.floating));
+      return;
+    }
     unawaited(_savePins(pinned ? [..._pins.where((k) => k != key)] : [..._pins, key]));
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -207,7 +239,7 @@ class _HomeScreenState extends State<HomeScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: AppColors.surface,
-      builder: (_) => _ManagePins(selected: _pins, opens: _opens),
+      builder: (_) => _ManagePins(selected: _pins, start: startPins(_role, _opens), opens: _opens),
     );
     if (picked != null && mounted) await _savePins(picked);
   }
@@ -743,6 +775,7 @@ class _SideMenu extends StatelessWidget {
                     ProfileAvatar(
                       userId: user.id,
                       initials: user.initials,
+                      gender: user.gender,
                       size: 56,
                       background: const LinearGradient(colors: [AppColors.accent, AppColors.accentStrong]),
                     ),
@@ -1100,8 +1133,11 @@ final _tileAccess = <String, List<String>>{
 
 /// Edit pins: pick which pages Home and More keep at hand, in the order picked.
 class _ManagePins extends StatefulWidget {
-  const _ManagePins({required this.selected, required this.opens});
+  const _ManagePins({required this.selected, required this.start, required this.opens});
   final List<String> selected;
+
+  /// What Reset brings back: the pages for the user's role.
+  final List<String> start;
   final Set<String>? opens;
 
   @override
@@ -1129,7 +1165,7 @@ class _ManagePinsState extends State<_ManagePins> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('${pinsFor(_picked, widget.opens).length} pinned. These open from the Home screen.', style: const TextStyle(color: AppColors.inkMuted)),
+              child: Text('${pinsFor(_picked, widget.opens).length} of $maxPins pinned. These open from the Home screen.', style: const TextStyle(color: AppColors.inkMuted)),
             ),
             Flexible(
               child: ListView(
@@ -1140,7 +1176,10 @@ class _ManagePinsState extends State<_ManagePins> {
                     for (final p in pages)
                       CheckboxListTile(
                         value: _picked.contains(pinKey(m, p)),
-                        onChanged: (on) => setState(() => on == true ? _picked.add(pinKey(m, p)) : _picked.remove(pinKey(m, p))),
+                        // Quick Access holds maxPins: once full, only a pinned page can be changed.
+                        onChanged: _picked.contains(pinKey(m, p)) || pinsFor(_picked, widget.opens).length < maxPins
+                            ? (on) => setState(() => on == true ? _picked.add(pinKey(m, p)) : _picked.remove(pinKey(m, p)))
+                            : null,
                         secondary: Container(
                           width: 36,
                           height: 36,
@@ -1164,7 +1203,7 @@ class _ManagePinsState extends State<_ManagePins> {
                     onPressed: () => setState(
                       () => _picked
                         ..clear()
-                        ..addAll(defaultPins),
+                        ..addAll(widget.start),
                     ),
                     style: TextButton.styleFrom(minimumSize: const Size(44, 48)),
                     child: const Text('Reset'),
@@ -1447,7 +1486,5 @@ Future<void> _confirmSignOut(BuildContext context, AuthService auth) async {
   );
   if (yes == true) await auth.signOut();
 }
-
-String _greeting(DateTime t) => t.hour < 12 ? 'Good morning' : (t.hour < 17 ? 'Good afternoon' : 'Good evening');
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

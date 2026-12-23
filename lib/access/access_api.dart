@@ -5,6 +5,7 @@ import '../core/database.dart';
 import '../core/password.dart';
 import '../sales/sales_access.dart';
 import 'access_pages.dart';
+import 'designation_group.dart';
 
 class AccessException implements Exception {
   AccessException(this.message);
@@ -686,8 +687,11 @@ class AccessApi {
       )).single['id'] as String;
       await q('UPDATE employees SET "userId" = @user::uuid, "isUser" = true, "updatedById" = @by::uuid, "updatedAt" = now() WHERE id = @id::uuid', {'id': employeeId, 'user': user, 'by': userId});
       await _addGroups(q, user, [?n.groupId]);
+      // An SR, TSM, DSM/RSM or NSM gets the Permission Group of their designation at once.
+      final designation = (await q('SELECT designation FROM employees WHERE id = @id::uuid', {'id': employeeId})).firstOrNull?['designation'] as String?;
+      final roleGroup = await syncDesignationGroup(q, user, designation);
       if (!n.org.isEmpty) await _saveOrg(q, user, n.org);
-      await _history(q, actor, 'USER_ACCESS_UPDATE', user: user, after: {'erpAccess': n.signsIn, 'status': 'ACTIVE', 'isMaster': n.master, 'groupIds': [?n.groupId], 'overrides': const []});
+      await _history(q, actor, 'USER_ACCESS_UPDATE', user: user, after: {'erpAccess': n.signsIn, 'status': 'ACTIVE', 'isMaster': n.master, 'groupIds': {?n.groupId, ?roleGroup}.toList(), 'overrides': const []});
       await _log(q, actor, 'Employee', 'UPDATE', '/api/configuration/entity-master-data/employees/$employeeId/credentials', method: 'PATCH');
       return user;
     });

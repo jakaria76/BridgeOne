@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../customers/add_customer_dialog.dart';
 import '../customers/customer_api.dart';
@@ -12,6 +11,7 @@ import '../widgets/animated_logo.dart';
 import 'quotation_api.dart';
 import 'quotation_dialogs.dart';
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 /// A line being entered: the item, and the figures as typed.
 class _Line {
@@ -315,11 +315,12 @@ class _QuotationFormScreenState extends State<QuotationFormScreen> {
       child: Scaffold(
         body: AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark,
-          child: SoftBackground(
+          child: PageCanvas(
             child: SafeArea(
+              top: false,
               bottom: false,
               child: Column(children: [
-                QuotationHeader(title: 'Create Sales Quotation', onBack: () => Navigator.of(context).maybePop()),
+                PageHeader(title: 'Create Sales Quotation', onBack: () => Navigator.of(context).maybePop()),
                 SalesSteps(step: _step),
                 Expanded(
                   child: _masters == null

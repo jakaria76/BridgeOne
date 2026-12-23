@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
+import '../core/app_icons.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
-import '../widgets/logo_refresh.dart';
+import '../widgets/menu_list.dart';
 import 'sales_dashboard_api.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
@@ -36,8 +35,11 @@ String _qty(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStr
 /// Sales › Sales Dashboard: sales, collection, target, dues and the top 10 lists for an
 /// office and date range, read live from the ERP with the same rules as the website.
 class SalesDashboardScreen extends StatefulWidget {
-  const SalesDashboardScreen({super.key, required this.auth});
+  const SalesDashboardScreen({super.key, required this.auth, this.api});
   final AuthService auth;
+
+  /// For tests: where the figures come from.
+  final SalesDashboardApi? api;
 
   static Future<void> open(BuildContext context, AuthService auth) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SalesDashboardScreen(auth: auth)));
 
@@ -58,7 +60,7 @@ class _Filter {
 }
 
 class _SalesDashboardScreenState extends State<SalesDashboardScreen> {
-  late final _api = SalesDashboardApi(widget.auth.db, userId: widget.auth.user!.id);
+  late final _api = widget.api ?? SalesDashboardApi(widget.auth.db, userId: widget.auth.user!.id);
   SalesScope? _scope;
   SalesDashboard? _data;
   String? _error;
@@ -122,77 +124,53 @@ class _SalesDashboardScreenState extends State<SalesDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final data = _data;
-    return Scaffold(
-      body: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
-          child: SafeArea(
-            bottom: false,
-            child: Column(children: [
-              Container(
-                color: Colors.white.withValues(alpha: 0.5),
-                padding: const EdgeInsets.all(8),
-                child: Row(children: [
-                  IconButton(tooltip: 'Back', onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.arrow_back_rounded, color: AppColors.ink)),
-                  const SizedBox(width: 12),
-                  const Expanded(child: Text('Sales Dashboard', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w500, color: AppColors.ink))),
-                  IconButton(
-                    tooltip: 'Filter',
-                    onPressed: _scope == null || _loading ? null : _openFilter,
-                    icon: Badge(
-                      isLabelVisible: _filter.officeId != null,
-                      smallSize: 8,
-                      backgroundColor: AppColors.accent,
-                      child: const Icon(Icons.filter_alt_outlined, color: AppColors.ink),
-                    ),
-                  ),
-                ]),
-              ),
-              Expanded(
-                child: data == null && _error == null
-                    ? const Center(child: LogoLoader())
-                    : LogoRefresh(
-                        onRefresh: _load,
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: EdgeInsets.fromLTRB(16, 14, 16, 32 + MediaQuery.paddingOf(context).bottom),
-                          children: [
-                            if (_error != null) _Problem(text: _error!, onRetry: _load),
-                            if (data != null) ...[
-                              _ScopeLine(unit: _scope!.unit.name, office: _officeName),
-                              const SizedBox(height: 12),
-                              _SummaryCard(data: data),
-                              const SizedBox(height: 12),
-                              _TargetCard(data: data),
-                              const SizedBox(height: 12),
-                              _DueCard(
-                                title: 'Overdue',
-                                icon: Icons.warning_amber_rounded,
-                                color: AppColors.danger,
-                                rows: [for (final r in data.overdue) (r.name, r.due > 0 ? 'Not yet due ${_money(r.due)}' : null, r.overdue)],
-                              ),
-                              const SizedBox(height: 12),
-                              _DueCard(
-                                title: "Today's Overdue",
-                                icon: Icons.event_busy_rounded,
-                                color: AppColors.orange,
-                                rows: [for (final r in data.dueToday) (r.name, null, r.amount)],
-                              ),
-                              const SizedBox(height: 12),
-                              _TopCard(title: 'Top 10 Selling Item', icon: Icons.inventory_2_rounded, color: AppColors.violet, rows: data.topItems),
-                              const SizedBox(height: 12),
-                              _TopCard(title: 'Top 10 Customer', icon: Icons.storefront_rounded, color: AppColors.teal, rows: data.topCustomers),
-                              const SizedBox(height: 12),
-                              _TopCard(title: 'Top 10 Salesforce', icon: Icons.groups_rounded, color: AppColors.accent, rows: data.topSalesPersons),
-                            ],
-                          ],
-                        ),
-                      ),
-              ),
-            ]),
+    return MenuPage(
+      title: 'Sales Dashboard',
+      toggle: false,
+      onRefresh: _load,
+      trailing: Material(
+        color: AppColors.control,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: AppColors.line)),
+        child: IconButton(
+          tooltip: 'Filter',
+          onPressed: _scope == null || _loading ? null : _openFilter,
+          icon: Badge(
+            isLabelVisible: _filter.officeId != null,
+            smallSize: 8,
+            backgroundColor: AppColors.accent,
+            child: const Icon(Icons.tune_rounded, color: AppColors.ink),
           ),
         ),
       ),
+      loading: data == null && _error == null ? const Center(child: LogoLoader()) : null,
+      children: [
+        if (_error != null) _Problem(text: _error!, onRetry: _load),
+        if (data != null) ...[
+          _SummaryCard(data: data, unit: _scope!.unit.name, office: _officeName, onFilter: _scope == null || _loading ? null : _openFilter),
+          const SizedBox(height: 16),
+          _TargetCard(data: data),
+          const SizedBox(height: 16),
+          _DueCard(
+            title: 'Overdue',
+            icon: 'Overdue',
+            color: AppColors.danger,
+            rows: [for (final r in data.overdue) (r.name, r.due > 0 ? 'Not yet due ${_money(r.due)}' : null, r.overdue)],
+          ),
+          const SizedBox(height: 16),
+          _DueCard(
+            title: "Today's Overdue",
+            icon: "Today's Overdue",
+            color: AppColors.orange,
+            rows: [for (final r in data.dueToday) (r.name, null, r.amount)],
+          ),
+          const SizedBox(height: 16),
+          _TopCard(title: 'Top 10 Selling Item', icon: 'Top Selling Item', color: AppColors.violet, rows: data.topItems),
+          const SizedBox(height: 16),
+          _TopCard(title: 'Top 10 Customer', icon: 'Top Customer', color: AppColors.teal, rows: data.topCustomers),
+          const SizedBox(height: 16),
+          _TopCard(title: 'Top 10 Salesforce', icon: 'Top Salesforce', color: AppColors.accent, rows: data.topSalesPersons),
+        ],
+      ],
     );
   }
 }
@@ -206,7 +184,7 @@ class _Problem extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-        decoration: BoxDecoration(color: AppColors.danger.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(12), border: Border.all(color: AppColors.danger.withValues(alpha: 0.18))),
+        decoration: BoxDecoration(color: AppColors.danger.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.danger.withValues(alpha: 0.18))),
         child: Row(children: [
           const Icon(Icons.error_outline, color: AppColors.danger, size: 20),
           const SizedBox(width: 10),
@@ -216,30 +194,17 @@ class _Problem extends StatelessWidget {
       );
 }
 
-/// "Mariners Group · All offices".
-class _ScopeLine extends StatelessWidget {
-  const _ScopeLine({required this.unit, this.office});
-  final String unit;
-  final String? office;
+const _cardRadius = BorderRadius.all(Radius.circular(20));
+const _line = Color(0xFFEDF1F6);
 
-  @override
-  Widget build(BuildContext context) => Row(children: [
-        const Icon(Icons.apartment_rounded, size: 16, color: AppColors.inkMuted),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text('$unit · ${office ?? 'All offices'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: AppColors.inkMuted)),
-        ),
-      ]);
-}
-
-const _cardRadius = BorderRadius.all(Radius.circular(18));
-
-/// A white card with an icon and a title.
+/// A white card: the app's icon, a title and what sits right of it, then [child].
 class _Card extends StatelessWidget {
-  const _Card({required this.title, required this.icon, required this.color, required this.child, this.trailing});
+  const _Card({required this.title, required this.icon, required this.child, this.subtitle, this.trailing});
   final String title;
-  final IconData icon;
-  final Color color;
+
+  /// The app's icon for the card, by title.
+  final String icon;
+  final String? subtitle;
   final Widget child;
   final Widget? trailing;
 
@@ -247,26 +212,26 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           borderRadius: _cardRadius,
-          color: Colors.white.withValues(alpha: 0.92),
-          border: Border.all(color: Colors.white),
-          boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],
+          color: Colors.white,
+          border: Border.all(color: _line),
+          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 14, offset: Offset(0, 4))],
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
             child: Row(children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
-                child: Icon(icon, size: 18, color: color),
+              AppIcon(icon, fallback: Icons.bar_chart_rounded, size: 38),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                  if (subtitle != null) Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                ]),
               ),
-              const SizedBox(width: 10),
-              Expanded(child: Text(title, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: AppColors.ink))),
               ?trailing,
             ]),
           ),
-          const Divider(height: 1, color: AppColors.line),
+          const Divider(height: 1, thickness: 1, color: Color(0xFFF0F3F7)),
           child,
         ]),
       );
@@ -286,52 +251,118 @@ class _NoData extends StatelessWidget {
       );
 }
 
-/// Total Sales, Total Sales (To Month) and Total Collection for the range.
+/// Total Sales on a blue card, with the range and office, and the month's sales and the
+/// collection beside it.
 class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({required this.data});
+  const _SummaryCard({required this.data, required this.unit, this.office, this.onFilter});
   final SalesDashboard data;
+  final String unit;
+  final String? office;
+  final VoidCallback? onFilter;
 
   @override
-  Widget build(BuildContext context) => _Card(
-        title: 'Sales Summary',
-        icon: Icons.bar_chart_rounded,
-        color: AppColors.accent,
-        trailing: Text('${_date(data.from)} to ${_date(data.to)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.inkMuted)),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-          child: Column(children: [
-            _Figure(label: 'Total Sales', value: data.sales, color: AppColors.accent, icon: Icons.trending_up_rounded),
-            const SizedBox(height: 8),
-            _Figure(label: 'Total Sales (To Month)', value: data.monthSales, color: AppColors.violet, icon: Icons.calendar_month_rounded),
-            const SizedBox(height: 8),
-            _Figure(label: 'Total Collection', value: data.collection, color: AppColors.success, icon: Icons.payments_rounded),
+  Widget build(BuildContext context) {
+    final rate = data.sales <= 0 ? null : data.collection / data.sales;
+    Widget chip(IconData icon, String text) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.white.withValues(alpha: 0.35))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 13, color: Colors.white),
+            const SizedBox(width: 5),
+            Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.white))),
           ]),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Container(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E40AF)]),
+          boxShadow: [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.28), blurRadius: 22, offset: const Offset(0, 10))],
         ),
-      );
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              width: 50,
+              height: 50,
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(15)),
+              child: const AppIcon('Sales Summary', fallback: Icons.bar_chart_rounded, size: 36),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Sales Summary', style: TextStyle(fontSize: 13.5, color: Colors.white.withValues(alpha: 0.85))),
+                const Text('Total Sales', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text('৳ ${_money(data.sales)}', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: Colors.white, height: 1.1, fontFeatures: [FontFeature.tabularFigures()])),
+          ),
+          const SizedBox(height: 12),
+          InkWell(
+            onTap: onFilter,
+            borderRadius: BorderRadius.circular(20),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              chip(Icons.calendar_month_rounded, '${_date(data.from)} to ${_date(data.to)}'),
+              chip(Icons.apartment_rounded, '$unit · ${office ?? 'All offices'}'),
+            ]),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: _Figure(label: 'Total Sales (To Month)', icon: 'Month Sales', value: data.monthSales, color: AppColors.violet)),
+        const SizedBox(width: 12),
+        Expanded(child: _Figure(label: 'Total Collection', icon: 'Total Collection', value: data.collection, color: AppColors.success, note: rate == null ? null : '${(rate * 100).toStringAsFixed(rate < 0.1 ? 1 : 0)}% of sales')),
+        ]),
+      ),
+    ]);
+  }
 }
 
+/// One figure on a small white card: its icon, label and amount.
 class _Figure extends StatelessWidget {
-  const _Figure({required this.label, required this.value, required this.color, required this.icon});
-  final String label;
+  const _Figure({required this.label, required this.icon, required this.value, required this.color, this.note});
+  final String label, icon;
   final double value;
   final Color color;
-  final IconData icon;
+  final String? note;
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-        decoration: BoxDecoration(color: color.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(12), border: Border(left: BorderSide(color: color, width: 3))),
-        child: Row(children: [
-          Icon(icon, size: 20, color: color),
-          const SizedBox(width: 10),
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 14.5, color: AppColors.inkSoft))),
-          const SizedBox(width: 8),
-          Text(_money(value), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          color: Colors.white,
+          border: Border.all(color: _line),
+          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 14, offset: Offset(0, 4))],
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          AppIcon(icon, fallback: Icons.payments_rounded, size: 36),
+          const SizedBox(height: 10),
+          Text(label, maxLines: 2, style: const TextStyle(fontSize: 13, height: 1.25, color: AppColors.inkSoft)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(_money(value), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+          ),
+          if (note != null) ...[
+            const SizedBox(height: 2),
+            Text(note!, style: const TextStyle(fontSize: 12, color: AppColors.inkMuted)),
+          ],
         ]),
       );
 }
 
-/// Achieved against target for the months in the range, and each sales person's share.
+/// Achieved against target for the months in the range: a ring with the share, the two
+/// amounts and what is left, then each sales person's bar.
 class _TargetCard extends StatelessWidget {
   const _TargetCard({required this.data});
   final SalesDashboard data;
@@ -339,48 +370,53 @@ class _TargetCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ratio = data.target <= 0 ? 0.0 : data.achieved / data.target;
+    final color = ratio >= 1 ? AppColors.success : AppColors.teal;
+    final left = data.target - data.achieved;
     return _Card(
       title: 'Sales Target / Achieved',
-      icon: Icons.track_changes_rounded,
-      color: AppColors.teal,
-      trailing: data.target <= 0 ? null : _Percent(ratio),
+      icon: 'Sales Target Achieved',
+      subtitle: data.target <= 0 ? 'No target set' : (left > 0 ? '${_money(left)} to go' : 'Target reached'),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Expanded(child: _Stat(label: 'Achieved', value: data.achieved, color: AppColors.success)),
-            Container(width: 1, height: 38, color: AppColors.line),
-            Expanded(child: _Stat(label: 'Target', value: data.target, color: AppColors.accent)),
+            SizedBox(
+              width: 92,
+              height: 92,
+              child: Stack(alignment: Alignment.center, children: [
+                SizedBox.expand(
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: ratio.clamp(0, 1).toDouble()),
+                    duration: const Duration(milliseconds: 600),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, _) => CircularProgressIndicator(value: v, strokeWidth: 9, strokeCap: StrokeCap.round, backgroundColor: AppColors.control, color: color),
+                  ),
+                ),
+                Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(data.target <= 0 ? '—' : '${(ratio * 100).toStringAsFixed(ratio < 0.1 ? 1 : 0)}%', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: color)),
+                  const Text('achieved', style: TextStyle(fontSize: 11, color: AppColors.inkMuted)),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _Stat(label: 'Achieved', value: data.achieved, color: AppColors.success),
+                const Divider(height: 18, thickness: 1, color: Color(0xFFF0F3F7)),
+                _Stat(label: 'Target', value: data.target, color: AppColors.accent),
+              ]),
+            ),
           ]),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(value: ratio.clamp(0, 1), minHeight: 8, backgroundColor: AppColors.control, color: ratio >= 1 ? AppColors.success : AppColors.teal),
-          ),
           if (data.salesPersons.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
+            const Text('By sales person', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.inkSoft)),
             for (final p in data.salesPersons) _PersonTarget(row: p),
           ] else if (data.target <= 0) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
             const Text('No target set for these months.', style: TextStyle(fontSize: 13, color: AppColors.inkMuted)),
           ],
         ]),
       ),
-    );
-  }
-}
-
-class _Percent extends StatelessWidget {
-  const _Percent(this.ratio);
-  final double ratio;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = ratio >= 1 ? AppColors.success : AppColors.teal;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(20)),
-      child: Text('${(ratio * 100).toStringAsFixed(ratio < 0.1 ? 1 : 0)}%', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color)),
     );
   }
 }
@@ -392,12 +428,17 @@ class _Stat extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Column(children: [
-        Text(label, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
-        const SizedBox(height: 3),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(_money(value), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+  Widget build(BuildContext context) => Row(children: [
+        Container(width: 9, height: 9, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 8),
+        Text(label, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(_money(value), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+          ),
         ),
       ]);
 }
@@ -410,108 +451,142 @@ class _PersonTarget extends StatelessWidget {
   Widget build(BuildContext context) {
     final ratio = row.target <= 0 ? 0.0 : row.achieved / row.target;
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(
-            child: Text(row.designation == null ? row.name : '${row.name} · ${row.designation}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft)),
+            child: Text(row.designation == null ? row.name : '${row.name} · ${row.designation}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: AppColors.ink)),
           ),
           Text('${_money(row.achieved)} / ${_money(row.target)}', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted, fontFeatures: [FontFeature.tabularFigures()])),
         ]),
-        const SizedBox(height: 4),
+        const SizedBox(height: 5),
         ClipRRect(
           borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(value: ratio.clamp(0, 1), minHeight: 4, backgroundColor: AppColors.control, color: ratio >= 1 ? AppColors.success : AppColors.teal),
+          child: LinearProgressIndicator(value: ratio.clamp(0, 1), minHeight: 6, backgroundColor: AppColors.control, color: ratio >= 1 ? AppColors.success : AppColors.teal),
         ),
       ]),
     );
   }
 }
 
+/// The total of a list, in its colour, right of a card's title.
+class _Total extends StatelessWidget {
+  const _Total(this.amount, this.color);
+  final double amount;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(20)),
+        child: Text(_money(amount), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
+      );
+}
+
 /// Customers with dues: name, an optional note and the amount.
 class _DueCard extends StatelessWidget {
   const _DueCard({required this.title, required this.icon, required this.color, required this.rows});
-  final String title;
-  final IconData icon;
+  final String title, icon;
   final Color color;
   final List<(String name, String? note, double amount)> rows;
 
   @override
-  Widget build(BuildContext context) => _Card(
-        title: title,
-        icon: icon,
-        color: color,
-        trailing: rows.isEmpty ? null : Text(_money(rows.fold(0.0, (s, r) => s + r.$3)), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: color)),
-        child: rows.isEmpty
-            ? const _NoData()
-            : Column(children: [
-                for (final (i, r) in rows.indexed)
-                  _Row(rank: i + 1, color: color, name: r.$1, detail: r.$2, amount: r.$3, last: i == rows.length - 1),
-              ]),
-      );
+  Widget build(BuildContext context) {
+    final top = rows.fold(0.0, (m, r) => r.$3 > m ? r.$3 : m);
+    return _Card(
+      title: title,
+      icon: icon,
+      subtitle: rows.isEmpty ? null : '${rows.length} customer${rows.length == 1 ? '' : 's'}',
+      trailing: rows.isEmpty ? null : _Total(rows.fold(0.0, (s, r) => s + r.$3), color),
+      child: rows.isEmpty
+          ? const _NoData()
+          : Column(children: [
+              for (final (i, r) in rows.indexed)
+                _Row(rank: i + 1, color: color, name: r.$1, detail: r.$2, amount: r.$3, share: top <= 0 ? 0 : r.$3 / top, last: i == rows.length - 1),
+            ]),
+    );
+  }
 }
 
 /// A top 10 list: name, detail, quantity and amount.
 class _TopCard extends StatelessWidget {
   const _TopCard({required this.title, required this.icon, required this.color, required this.rows});
-  final String title;
-  final IconData icon;
+  final String title, icon;
   final Color color;
   final List<RankedEntry> rows;
 
   @override
-  Widget build(BuildContext context) => _Card(
-        title: title,
-        icon: icon,
-        color: color,
-        child: rows.isEmpty
-            ? const _NoData()
-            : Column(children: [
-                for (final (i, r) in rows.indexed)
-                  _Row(rank: i + 1, color: color, name: r.name, detail: r.detail, qty: r.qty, amount: r.amount, last: i == rows.length - 1),
-              ]),
-      );
+  Widget build(BuildContext context) {
+    final top = rows.fold(0.0, (m, r) => r.amount > m ? r.amount : m);
+    return _Card(
+      title: title,
+      icon: icon,
+      trailing: rows.isEmpty ? null : _Total(rows.fold(0.0, (s, r) => s + r.amount), color),
+      child: rows.isEmpty
+          ? const _NoData()
+          : Column(children: [
+              for (final (i, r) in rows.indexed)
+                _Row(rank: i + 1, color: color, name: r.name, detail: r.detail, qty: r.qty, amount: r.amount, share: top <= 0 ? 0 : r.amount / top, last: i == rows.length - 1),
+            ]),
+    );
+  }
 }
 
+/// One ranked line: the rank (gold, silver and bronze for the first three), the name, the
+/// amount, and a thin bar for its size against the first.
 class _Row extends StatelessWidget {
-  const _Row({required this.rank, required this.color, required this.name, this.detail, this.qty, required this.amount, required this.last});
+  const _Row({required this.rank, required this.color, required this.name, this.detail, this.qty, required this.amount, required this.share, required this.last});
   final int rank;
   final Color color;
   final String name;
   final String? detail;
   final double? qty;
   final double amount;
+  final double share;
   final bool last;
 
+  static const _medals = [Color(0xFFF59E0B), Color(0xFF94A3B8), Color(0xFFC2410C)];
+
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-        decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: AppColors.line))),
-        child: Row(children: [
-          Container(
-            width: 26,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: rank <= 3 ? color : color.withValues(alpha: 0.1), shape: BoxShape.circle),
-            child: Text('$rank', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: rank <= 3 ? Colors.white : color)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500, color: AppColors.ink)),
-              if (detail != null && detail!.isNotEmpty) ...[
-                const SizedBox(height: 1),
-                Text(detail!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
-              ],
+  Widget build(BuildContext context) {
+    final medal = rank <= 3 ? _medals[rank - 1] : null;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+      decoration: BoxDecoration(border: last ? null : const Border(bottom: BorderSide(color: Color(0xFFF0F3F7)))),
+      child: Row(children: [
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: medal ?? AppColors.control, shape: BoxShape.circle),
+          child: Text('$rank', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: medal == null ? AppColors.inkSoft : Colors.white)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.ink)),
+                  if (detail != null && detail!.isNotEmpty) Text(detail!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                ]),
+              ),
+              const SizedBox(width: 8),
+              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text(_money(amount), style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: AppColors.ink, fontFeatures: [FontFeature.tabularFigures()])),
+                if (qty != null) Text('${_qty(qty!)} Qty', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+              ]),
             ]),
-          ),
-          const SizedBox(width: 8),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(_money(amount), style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppColors.ink, fontFeatures: [FontFeature.tabularFigures()])),
-            if (qty != null) Text('${_qty(qty!)} Qty', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+            const SizedBox(height: 6),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(value: share.clamp(0, 1).toDouble(), minHeight: 4, backgroundColor: AppColors.control, color: color.withValues(alpha: 0.75)),
+            ),
           ]),
-        ]),
-      );
+        ),
+      ]),
+    );
+  }
 }
 
 /// Office, From Date and To Date, with Reset and View.

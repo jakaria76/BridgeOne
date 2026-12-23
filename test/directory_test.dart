@@ -151,7 +151,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.descendant(of: find.byType(BottomSheet), matching: find.text('Administration')), findsOneWidget);
     expect(find.text('usuf@example.com'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.mail_outline_rounded));
+    await tester.tap(find.byKey(const ValueKey('directory-e-mail')));
     expect(opened.last, Uri(scheme: 'mailto', path: 'usuf@example.com'));
   });
 }

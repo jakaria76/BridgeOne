@@ -3,6 +3,7 @@ import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -155,9 +156,17 @@ class ProfilePhotos {
 
 /// A round avatar: the profile photo when there is one, else the initials.
 class ProfileAvatar extends StatelessWidget {
-  const ProfileAvatar({super.key, required this.userId, required this.initials, this.size = 84, this.preview, this.background, this.foreground = Colors.white, this.border});
+  const ProfileAvatar({super.key, required this.userId, required this.initials, this.gender, this.size = 84, this.preview, this.background, this.foreground = Colors.white, this.border});
   final String userId;
+
+  /// Shown only if the picture cannot be drawn.
   final String initials;
+
+  /// The ERP's gender: "Female" gets the female picture; anything else, or none, the male one.
+  final String? gender;
+
+  /// The picture for [gender] when there is no photo.
+  static String pictureFor(String? gender) => (gender ?? '').trim().toLowerCase() == 'female' ? 'assets/app_icons/female-avatar.svg' : 'assets/app_icons/male-avatar.svg';
   final double size;
 
   /// A photo chosen but not saved yet.
@@ -184,7 +193,23 @@ class ProfileAvatar extends StatelessWidget {
                 border: border,
                 image: image == null ? null : DecorationImage(image: image, fit: BoxFit.cover),
               ),
-              child: image == null ? Text(initials, style: TextStyle(fontSize: size * 0.36, fontWeight: FontWeight.w700, color: foreground)) : null,
+              child: image == null
+                  // The picture's own circle fills 84 % of it: drawn larger, so the circle fills the avatar.
+                  ? ClipOval(
+                      child: OverflowBox(
+                        maxWidth: size / 0.84,
+                        maxHeight: size / 0.84,
+                        child: SvgPicture.asset(
+                          pictureFor(gender),
+                          key: ValueKey(pictureFor(gender)),
+                          width: size / 0.84,
+                          height: size / 0.84,
+                          placeholderBuilder: (_) => SizedBox(width: size, height: size),
+                          errorBuilder: (_, _, _) => Text(initials, style: TextStyle(fontSize: size * 0.36, fontWeight: FontWeight.w700, color: foreground)),
+                        ),
+                      ),
+                    )
+                  : null,
             );
           },
         ),

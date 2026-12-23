@@ -6,6 +6,7 @@ import 'leave_api.dart';
 import 'leave_form_screen.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -132,7 +133,9 @@ class _LeaveApplicationScreenState extends State<LeaveApplicationScreen> {
   Widget build(BuildContext context) {
     final data = _data;
     return Scaffold(
+      backgroundColor: hrCanvas,
       appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,
         title: const Text('Leave application'),
         actions: [
           IconButton(tooltip: 'Leave balance', onPressed: data == null ? null : _showBalance, icon: const Icon(Icons.info_rounded, color: AppColors.accent, size: 26)),

@@ -5,12 +5,12 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'quotation_api.dart';
 import 'quotation_form_screen.dart';
+import '../widgets/page_style.dart';
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -197,11 +197,12 @@ class _QuotationListScreenState extends State<QuotationListScreen> {
       floatingActionButton: canCreate ? SalesGradientFab(label: 'Quotation', onPressed: _create) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Sales Quotation'),
+              const PageHeader(title: 'Sales Quotation'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: TextField(
@@ -331,7 +332,7 @@ class _QuotationCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-        color: Colors.white.withValues(alpha: 0.92),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           onTap: onTap,
@@ -408,11 +409,12 @@ class _QuotationDetailScreenState extends State<QuotationDetailScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(title: widget.number, trailing: d == null ? null : Padding(padding: const EdgeInsets.only(right: 8), child: QuotationStatusPill(d.status))),
+              PageHeader(title: widget.number, trailing: d == null ? null : Padding(padding: const EdgeInsets.only(right: 8), child: QuotationStatusPill(d.status))),
               Expanded(
                 child: !_loaded && _error == null
                     ? const Center(child: LogoLoader())
@@ -509,7 +511,7 @@ class QuotationCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.94),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(20),
           boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],
         ),

@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import 'advance_api.dart';
 import 'order_form_screen.dart' show OrderCustomerPicker;
 import 'quotation_form_screen.dart';
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 String _plain(double v) => taka(v).replaceFirst('৳ ', '');
 
@@ -206,11 +206,12 @@ class _AdvanceFormScreenState extends State<AdvanceFormScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(title: _editing == null ? 'Advance Collection' : 'Edit ${_editing!.number}'),
+              PageHeader(title: _editing == null ? 'Advance Collection' : 'Edit ${_editing!.number}'),
               Expanded(
                 child: m == null
                     ? Center(child: _error == null ? const LogoLoader() : Padding(padding: const EdgeInsets.all(16), child: QuotationProblem(text: _error!, onRetry: _load)))

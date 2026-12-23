@@ -105,7 +105,7 @@ void main() {
     expect(AppSettings.instance.reduceMotion, isFalse);
   });
 
-  testWidgets('the chosen branch is the one the office modules open in', (tester) async {
+  testWidgets('the branch page shows only the branch the office modules open in', (tester) async {
     phone(tester);
     final db = SettingsDb();
     Future<String> unit() async => (await SalesAccess(db, userId: 'me').scope(page: '/sales/orders', title: 'Sales Order')).unit.name;
@@ -117,15 +117,13 @@ void main() {
     await tester.tap(find.text('Default branch'));
     await tester.pumpAndSettle();
     expect(find.text('Current Branch'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('branch-pick')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('MOHS Group'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
+    // Only the current branch: no list of others, nothing to save.
+    expect(find.text('Mariners Group'), findsOneWidget);
+    expect(find.text('MOHS Group'), findsNothing);
+    expect(find.text('Save'), findsNothing);
+    // The saved choice still drives the office modules; a branch taken away falls back.
+    AppSettings.instance.setUnit('me', 'u2');
     expect(await unit(), 'MOHS Group');
-    expect(find.text('You now work in MOHS Group.'), findsOneWidget);
-    // Another login on this phone is not moved; a branch taken away falls back.
     AppSettings.instance.setUnit('me', 'gone');
     expect(await unit(), 'Mariners Group');
   });

@@ -61,12 +61,13 @@ void main() {
           // header below the status bar and the Sign in button above the keyboard. Below that
           // the page scrolls, and the keyboard's own Next / Sign in key carries on.
           if (screen.value.height >= 640) {
-            final mark = tester.getRect(find.byType(BrandMark));
+            final mark = tester.getRect(find.byKey(const Key('login-mark')));
             expect(mark.top, greaterThanOrEqualTo(statusBar));
             final signIn = tester.getRect(find.byType(FilledButton));
             expect(signIn.bottom, lessThanOrEqualTo(keyboard.top));
-            // ...and the page sits in the middle of the space above the keyboard.
-            expect(mark.top - statusBar, moreOrLessEquals(keyboard.top - signIn.bottom, epsilon: 1));
+            // ...and the page (header to the end of the sign-in card) sits in the middle of the space above the keyboard.
+            final card = tester.getRect(find.byKey(const Key('login-card')));
+            expect(mark.top - statusBar, moreOrLessEquals(keyboard.top - card.bottom, epsilon: 1));
           }
         });
       }

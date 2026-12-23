@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../inventory/inventory_widgets.dart' show InventoryDetailsPage, InventoryFigures, InventoryInfo, InventorySurface;
 import '../widgets/animated_logo.dart';
@@ -18,6 +17,7 @@ import 'report_export.dart';
 import 'report_screen.dart' show SalesPickSheet;
 import 'return_api.dart' show SalesReturnApi;
 import 'return_screen.dart' show ReturnDetailScreen;
+import '../widgets/page_style.dart';
 
 String _day(String iso) => orderDate(DateTime.parse(iso));
 
@@ -224,11 +224,12 @@ class _CustomerLedgerScreenState extends State<CustomerLedgerScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(title: 'General Ledger Report', trailing: l == null || _loading ? null : ExportMenu(table: _export)),
+              PageHeader(title: 'General Ledger Report', trailing: l == null || _loading ? null : ExportMenu(table: _export)),
               Expanded(
                 child: ListView.separated(
                   padding: EdgeInsets.fromLTRB(12, 14, 12, 24 + MediaQuery.paddingOf(context).bottom),

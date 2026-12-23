@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../profile/profile_photo.dart' show ProfilePhotos;
 import '../sales/order_screen.dart' show orderDate;
@@ -15,6 +14,7 @@ import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import 'item_api.dart';
 import 'item_form_screen.dart';
+import '../widgets/page_style.dart';
 
 String _qty(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(3).replaceFirst(RegExp(r'0+$'), '');
 
@@ -152,11 +152,12 @@ class _ItemListScreenState extends State<ItemListScreen> {
       floatingActionButton: canCreate ? SalesGradientFab(label: 'Item', onPressed: _open) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Item List'),
+              const PageHeader(title: 'Item List'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: Row(children: [

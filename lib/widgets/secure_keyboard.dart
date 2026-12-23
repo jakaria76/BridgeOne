@@ -11,11 +11,10 @@ import '../core/theme.dart';
 /// Play Store) that can log, learn from or upload what is typed. Keys typed here never leave
 /// this app: each tap goes straight to [onKey]. Security choices:
 /// - no key pop-up preview, so a person watching the screen can't read the pressed key;
-/// - the digit row is shuffled each time the keyboard opens ([shuffleDigits]), so the
-///   position of a tap does not give a digit away;
+/// - the digit row stays 1 to 0 in order, as people expect; [shuffleDigits] mixes it for a PIN;
 /// - no suggestions, learning, clipboard or paste.
 class SecureKeyboard extends StatefulWidget {
-  const SecureKeyboard({super.key, required this.onKey, required this.onBackspace, required this.onDone, required this.onHide, this.doneLabel = 'Done', this.shuffleDigits = true});
+  const SecureKeyboard({super.key, required this.onKey, required this.onBackspace, required this.onDone, required this.onHide, this.doneLabel = 'Done', this.shuffleDigits = false});
 
   /// One typed character.
   final ValueChanged<String> onKey;
@@ -201,20 +200,12 @@ Widget _board(BuildContext context, {required double maxWidth, required double p
   );
 }
 
-/// The strip above both secure keyboards: who the keyboard belongs to, and a hide button.
+/// The strip above both secure keyboards: the hide button, on the right.
 Widget _secureHeader(VoidCallback onHide, {double height = 40}) => SizedBox(
   height: height,
   child: Row(
     children: [
-      const SizedBox(width: 10),
-      const Icon(Icons.verified_user_rounded, size: 16, color: AppColors.success),
-      const SizedBox(width: 6),
-      const Expanded(
-        child: Text(
-          'Bridge One secure keyboard',
-          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.inkSoft),
-        ),
-      ),
+      const Spacer(),
       IconButton(
         tooltip: 'Hide keyboard',
         visualDensity: VisualDensity.compact,

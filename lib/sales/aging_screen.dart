@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -10,6 +9,7 @@ import 'aging_api.dart';
 import 'order_screen.dart' show orderDate;
 import 'quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField, salesFieldDecoration;
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 String _d(DateTime d) => '${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}-${d.year}';
 
@@ -134,11 +134,12 @@ class _SalesAgingScreenState extends State<SalesAgingScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Sales Aging Report'),
+              const PageHeader(title: 'Sales Aging Report'),
               Expanded(
                 child: LogoRefresh(
                   onRefresh: _generate,
@@ -368,7 +369,7 @@ class _CustomerCard extends StatelessWidget {
     final worst = r.oldestDays == 0 ? 'notDue' : agingBucketOf(r.oldestDays);
     final color = _bucketColors[worst]!;
     return Material(
-      color: Colors.white.withValues(alpha: 0.93),
+      color: Colors.white,
       borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

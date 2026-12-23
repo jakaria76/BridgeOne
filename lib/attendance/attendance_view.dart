@@ -19,6 +19,8 @@ import 'field_day.dart';
 import 'sales_area.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import '../hr/hr_style.dart';
+import '../core/app_icons.dart';
 
 /// Attendance opened as its own page (from the + button).
 class CheckInScreen extends StatelessWidget {
@@ -29,7 +31,9 @@ class CheckInScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Attendance')),
+        backgroundColor: hrCanvas,
+        appBar: AppBar(
+          backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Attendance')),
         body: SafeArea(top: false, child: AttendanceView(auth: auth)),
       );
 }
@@ -531,7 +535,7 @@ class _AttendanceViewState extends State<AttendanceView> {
                         left: 12,
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(color: AppColors.surface.withValues(alpha: 0.94), borderRadius: BorderRadius.circular(20), boxShadow: softShadow),
+                          decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(20), boxShadow: softShadow),
                           child: Text('GPS ± ${p.accuracy.round()} m', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.inkSoft)),
                         ),
                       ),
@@ -603,7 +607,19 @@ class _AttendanceViewState extends State<AttendanceView> {
         duration: const Duration(milliseconds: 180),
         child: _busy
             ? const SizedBox(key: ValueKey('busy'), width: 24, height: 24, child: LogoLoader(color: Colors.white))
-            : Row(key: ValueKey(label), mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 22), const SizedBox(width: 10), Text(label)]),
+            : Row(key: ValueKey(label), mainAxisSize: MainAxisSize.min, children: [
+                done
+                    ? Icon(icon, size: 22)
+                    : Container(
+                        width: 34,
+                        height: 34,
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                        child: AppIcon(label, fallback: icon, size: 26),
+                      ),
+                const SizedBox(width: 10),
+                Text(label),
+              ]),
       ),
     );
   }
@@ -625,7 +641,7 @@ class _AttendanceViewState extends State<AttendanceView> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(20), border: Border.all(color: AppColors.line)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icon, size: 15, color: AppColors.inkMuted),
+              if (text == 'Selfie needed') const AppIcon('Selfie', fallback: Icons.photo_camera_front_outlined, size: 18) else Icon(icon, size: 15, color: AppColors.inkMuted),
               const SizedBox(width: 6),
               Flexible(child: Text(text, style: const TextStyle(fontSize: 12.5, color: AppColors.inkSoft, fontWeight: FontWeight.w500))),
             ]),
@@ -657,7 +673,6 @@ class _PunchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = punch.checkIn ? AppColors.accent : AppColors.orange;
     final where = place != null && place!.isNotEmpty
         ? place!
         : punch.latitude != null
@@ -670,11 +685,10 @@ class _PunchTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
+          SizedBox(
             width: 42,
             height: 42,
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(12)),
-            child: Icon(punch.checkIn ? Icons.login_rounded : Icons.logout_rounded, color: color, size: 21),
+            child: AppIcon(punch.checkIn ? 'Day In' : 'Day Out', fallback: punch.checkIn ? Icons.login_rounded : Icons.logout_rounded, size: 40),
           ),
           const SizedBox(width: 12),
           Expanded(

@@ -2,15 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../inventory/inventory_widgets.dart' show inventoryQtyInput, pickInventory;
 import '../inventory/purchase_form_screen.dart' show purchaseMoneyInput;
 import '../rtm/create_order_screen.dart' show ItemImages;
 import '../sales/quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField, salesFieldDecoration;
-import '../sales/quotation_screen.dart' show QuotationHeader, QuotationProblem, quotationQty;
+import '../sales/quotation_screen.dart' show QuotationProblem, quotationQty;
 import '../widgets/animated_logo.dart';
 import 'item_api.dart';
+import '../widgets/page_style.dart';
 
 typedef _Tax = ({double vat, double sd, double ait});
 
@@ -334,11 +334,12 @@ class _ItemFormScreenState extends State<ItemFormScreen> {
       child: Scaffold(
         body: AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark,
-          child: SoftBackground(
+          child: PageCanvas(
             child: SafeArea(
+              top: false,
               bottom: false,
               child: Column(children: [
-                QuotationHeader(title: !_editing ? 'Create Item' : (_maySave ? 'Edit Item' : 'Item Details')),
+                PageHeader(title: !_editing ? 'Create Item' : (_maySave ? 'Edit Item' : 'Item Details')),
                 Expanded(
                   child: o == null
                       ? Center(child: _error == null ? const LogoLoader() : Padding(padding: const EdgeInsets.all(16), child: QuotationProblem(text: _error!, onRetry: _load)))

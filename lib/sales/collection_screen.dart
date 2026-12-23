@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
+import '../core/app_icons.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -15,6 +15,7 @@ import 'due_collection_form_screen.dart';
 import 'quotation_form_screen.dart' show salesFieldDecoration;
 import 'order_screen.dart' show orderDate;
 import 'quotation_screen.dart';
+import '../widgets/page_style.dart';
 
 const _dueColor = Color(0xFFB45309);
 
@@ -175,13 +176,14 @@ class _CollectionListScreenState extends State<CollectionListScreen> {
       floatingActionButton: canCreate ? SalesGradientFab(label: 'Collect', onPressed: _collect) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(
+              PageHeader(
                 title: 'Sales Collection',
-                trailing: canCreate ? IconButton(tooltip: 'Create Bill', onPressed: _bill, icon: const Icon(Icons.receipt_long_rounded, color: AppColors.accent)) : null,
+                trailing: canCreate ? IconButton(tooltip: 'Create Bill', onPressed: _bill, icon: const AppIcon('Create Bill', fallback: Icons.receipt_long_rounded, size: 32)) : null,
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -357,7 +359,7 @@ class _CollectionCard extends StatelessWidget {
     final r = row;
     final cancelled = r.status == 'CANCELLED';
     return Material(
-      color: Colors.white.withValues(alpha: 0.92),
+      color: Colors.white,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -485,11 +487,12 @@ class _CollectionDetailScreenState extends State<CollectionDetailScreen> {
       child: Scaffold(
         body: AnnotatedRegion<SystemUiOverlayStyle>(
           value: SystemUiOverlayStyle.dark,
-          child: SoftBackground(
+          child: PageCanvas(
             child: SafeArea(
+              top: false,
               bottom: false,
               child: Column(children: [
-                QuotationHeader(title: c?.number ?? 'Money Receipt', onBack: () => Navigator.of(context).pop(_changed)),
+                PageHeader(title: c?.number ?? 'Money Receipt', onBack: () => Navigator.of(context).pop(_changed)),
                 Expanded(
                   child: !_loaded
                       ? Center(child: _error == null ? const LogoLoader() : Padding(padding: const EdgeInsets.all(16), child: QuotationProblem(text: _error!, onRetry: _load)))
@@ -625,7 +628,7 @@ class _CustomerCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = row;
     return Material(
-      color: Colors.white.withValues(alpha: 0.92),
+      color: Colors.white,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -736,11 +739,12 @@ class _CustomerDueScreenState extends State<CustomerDueScreen> {
           : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(
+              PageHeader(
                 title: c.name,
                 trailing: widget.scope.may('create')
                     ? IconButton(
@@ -749,7 +753,7 @@ class _CustomerDueScreenState extends State<CustomerDueScreen> {
                           await widget.onBill();
                           if (mounted) _load();
                         },
-                        icon: const Icon(Icons.receipt_long_rounded, color: AppColors.accent),
+                        icon: const AppIcon('Create Bill', fallback: Icons.receipt_long_rounded, size: 32),
                       )
                     : null,
               ),

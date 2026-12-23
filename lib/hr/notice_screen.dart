@@ -6,6 +6,7 @@ import 'leave_screen.dart' show HrEmpty, HrProblem, leaveDate;
 import 'notice_api.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
+import 'hr_style.dart';
 
 const _short = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -64,7 +65,9 @@ class _NoticeBoardScreenState extends State<NoticeBoardScreen> {
           child: Text(title, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: AppColors.inkMuted)),
         );
     return Scaffold(
-      appBar: AppBar(title: const Text('Notice Board')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Notice Board')),
       body: SafeArea(
         top: false,
         child: data == null && _loading
@@ -169,7 +172,9 @@ class NoticeScreen extends StatelessWidget {
       if (n.postedBy != null) ('From', n.postedBy!),
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('Notice')),
+      backgroundColor: hrCanvas,
+      appBar: AppBar(
+        backgroundColor: Colors.white, surfaceTintColor: Colors.transparent, toolbarHeight: 66, titleSpacing: 2, shape: const Border(bottom: BorderSide(color: hrLine)), titleTextStyle: hrTitleStyle,title: const Text('Notice')),
       body: SafeArea(
         top: false,
         child: ListView(

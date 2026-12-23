@@ -28,7 +28,7 @@ void main() {
     await tester.tap(find.byType(TextFormField).at(0));
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
-    expect(find.text('Bridge One secure keyboard'), findsOneWidget);
+    expect(find.byTooltip('Hide keyboard'), findsOneWidget);
     for (final d in '017000000001234'.split('')) {
       await tester.tap(find.text(d));
     }

@@ -7,6 +7,7 @@ import '../auth/auth_service.dart';
 import '../core/app_icons.dart';
 import '../core/money.dart';
 import '../core/theme.dart';
+import '../profile/profile_photo.dart' show ProfileAvatar;
 import '../sales/sales_access.dart' show SalesException;
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -172,7 +173,7 @@ class _RtmDashboardScreenState extends State<RtmDashboardScreen> {
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: EdgeInsets.fromLTRB(16, 14, 16, 32 + MediaQuery.paddingOf(context).bottom),
                           children: [
-                            _Welcome(initials: user.initials, name: data?.employee ?? user.employeeName ?? user.name, today: _api.today, data: data),
+                            _Welcome(user: user, name: data?.employee ?? user.employeeName ?? user.name, today: _api.today, data: data),
                             if (_error != null) ...[const SizedBox(height: 12), _Problem(text: _error!, onRetry: _load)],
                             if (widget.shortcuts.isNotEmpty) ...[const SizedBox(height: 18), const _Label('QUICK ACCESS'), _Shortcuts(items: widget.shortcuts)],
                             if (data != null) ...[
@@ -255,45 +256,64 @@ class _Problem extends StatelessWidget {
       );
 }
 
-/// The blue card: who is signed in, today, today's route and the period shown.
+/// The blue card, as on My profile: the photo (or picture), a greeting, the name, and chips
+/// for today, today's route and the area shown.
 class _Welcome extends StatelessWidget {
-  const _Welcome({required this.initials, required this.name, required this.today, required this.data});
-  final String initials, name;
+  const _Welcome({required this.user, required this.name, required this.today, required this.data});
+  final AppUser user;
+  final String name;
   final DateTime today;
   final RtmDashboard? data;
 
+  static String _greeting(DateTime t) => t.hour < 12 ? 'Good morning' : (t.hour < 17 ? 'Good afternoon' : 'Good evening');
+
   @override
   Widget build(BuildContext context) {
-    const white = TextStyle(color: Colors.white, fontSize: 14.5, height: 1.45);
+    final soft = Colors.white.withValues(alpha: 0.85);
     final route = data?.route;
+    Widget chip(IconData icon, String text, {Key? key}) => Container(
+          key: key,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.white.withValues(alpha: 0.5))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 13.5, color: Colors.white),
+            const SizedBox(width: 4),
+            Flexible(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Colors.white, fontWeight: FontWeight.w500))),
+          ]),
+        );
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(16, 16, 14, 16),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [_blue, Color(0xFF6D3BEA)]),
-        boxShadow: [BoxShadow(color: const Color(0xFF4338CA).withValues(alpha: 0.3), blurRadius: 18, offset: const Offset(0, 8))],
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E40AF)]),
+        boxShadow: [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.30), blurRadius: 22, offset: const Offset(0, 10))],
       ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: Row(children: [
         Container(
-          width: 58,
-          height: 58,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white.withValues(alpha: 0.35))),
-          child: Text(initials, style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w600)),
+          padding: const EdgeInsets.all(2.5),
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 2)),
+          child: ProfileAvatar(
+            userId: user.id,
+            initials: user.initials,
+            gender: user.gender,
+            size: 62,
+            background: const LinearGradient(colors: [AppColors.accentSoft, AppColors.accentSoft]),
+            foreground: AppColors.accentStrong,
+          ),
         ),
         const SizedBox(width: 14),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('WELCOME BACK', style: white.copyWith(fontSize: 12.5, letterSpacing: 1, color: Colors.white70)),
-            Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+            Text('${_greeting(DateTime.now())},', style: TextStyle(fontSize: 13.5, color: soft)),
             const SizedBox(height: 2),
-            Text('Today ${_date(today)}', style: white),
-            Row(children: [
-              Icon(route == null ? Icons.alt_route_rounded : Icons.route_rounded, size: 16, color: Colors.white),
-              const SizedBox(width: 5),
-              Expanded(child: Text(data == null ? 'Loading route…' : (route ?? 'No route assigned'), maxLines: 1, overflow: TextOverflow.ellipsis, style: white)),
+            Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800, height: 1.2)),
+            if (user.designation case final d? when d.isNotEmpty) Text(d, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, color: soft)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              chip(Icons.today_rounded, 'Today ${_date(today)}'),
+              chip(route == null ? Icons.alt_route_rounded : Icons.route_rounded, data == null ? 'Loading route…' : (route ?? 'No route assigned')),
+              if (data != null) chip(Icons.place_outlined, data!.limited ? '${data!.unit} · your area' : '${data!.unit} · all areas'),
             ]),
-            if (data != null) Text(data!.limited ? '${data!.unit} · your area' : '${data!.unit} · all areas', style: white.copyWith(color: Colors.white70, fontSize: 13.5)),
           ]),
         ),
       ]),

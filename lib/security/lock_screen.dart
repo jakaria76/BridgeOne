@@ -209,7 +209,7 @@ class _LockScreenState extends State<LockScreen> with WidgetsBindingObserver {
                 child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    ProfileAvatar(userId: user?.id ?? '', initials: user?.initials ?? '', size: 76, background: const LinearGradient(colors: [Color(0xFF3346DB), Color(0xFF5B3BE0)])),
+                    ProfileAvatar(userId: user?.id ?? '', initials: user?.initials ?? '', gender: user?.gender, size: 76, background: const LinearGradient(colors: [Color(0xFF3346DB), Color(0xFF5B3BE0)])),
                     const SizedBox(height: 14),
                     Text(user?.name ?? '', textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: AppColors.ink)),
                     const SizedBox(height: 4),

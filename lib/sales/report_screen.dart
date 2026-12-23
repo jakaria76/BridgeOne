@@ -4,7 +4,6 @@ import 'package:share_plus/share_plus.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -12,6 +11,8 @@ import 'quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField, sale
 import 'quotation_screen.dart';
 import 'report_api.dart';
 import 'target_report_screen.dart';
+import '../widgets/menu_list.dart';
+import '../widgets/page_style.dart';
 
 const _icons = <String, IconData>{
   'Sales Target Report': Icons.track_changes_rounded,
@@ -52,6 +53,9 @@ String _fmt(Object? v, ColumnKind kind) {
 }
 
 /// Sales › Sales Report: the 24 reports, searchable.
+/// How many sales reports the app has.
+int salesReportCount() => salesReports.length;
+
 class SalesReportListScreen extends StatefulWidget {
   const SalesReportListScreen({super.key, required this.auth});
   final AuthService auth;
@@ -77,67 +81,22 @@ class _SalesReportListScreenState extends State<SalesReportListScreen> {
   Widget build(BuildContext context) {
     final t = _term.toLowerCase();
     final shown = [for (final r in salesReports) if (t.isEmpty || r.label.toLowerCase().contains(t) || (r.erpName ?? '').toLowerCase().contains(t)) r];
-    return Scaffold(
-      body: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
-          child: SafeArea(
-            bottom: false,
-            child: Column(children: [
-              const QuotationHeader(title: 'Sales Report'),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                child: TextField(
-                  onChanged: (v) => setState(() => _term = v.trim()),
-                  decoration: InputDecoration(
-                    hintText: 'Search ${salesReports.length} sales reports',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    filled: true,
-                    fillColor: Colors.white.withValues(alpha: 0.85),
-                    contentPadding: const EdgeInsets.symmetric(vertical: 16),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Colors.white)),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: const BorderSide(color: Colors.white)),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: ListView.separated(
-                  padding: EdgeInsets.fromLTRB(16, 6, 16, 24 + MediaQuery.paddingOf(context).bottom),
-                  itemCount: shown.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (_, i) {
-                    final r = shown[i];
-                    return Material(
-                      color: Colors.white.withValues(alpha: 0.92),
-                      borderRadius: BorderRadius.circular(20),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(20),
-                        onTap: () => _open(r),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
-                          child: Row(children: [
-                            Container(
-                              width: 50,
-                              height: 50,
-                              decoration: BoxDecoration(gradient: const LinearGradient(colors: [Color(0xFF3B82F6), Color(0xFF2563EB)], begin: Alignment.topLeft, end: Alignment.bottomRight), borderRadius: BorderRadius.circular(16)),
-                              child: Icon(_icons[r.label] ?? Icons.description_rounded, color: Colors.white),
-                            ),
-                            const SizedBox(width: 16),
-                            Expanded(child: Text(r.label, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: AppColors.ink))),
-                            const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft),
-                          ]),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ]),
-          ),
-        ),
-      ),
+    return MenuPage(
+      title: 'Sales Report',
+      below: MenuSearch(hint: 'Search ${salesReports.length} sales reports', onChanged: (v) => setState(() => _term = v.trim())),
+      children: [
+        if (shown.isEmpty)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Text('No report matches your search.', textAlign: TextAlign.center, style: TextStyle(color: AppColors.inkMuted)))
+        else
+          MenuGroupCard(entries: [
+            for (final r in shown) MenuEntry(title: r.label, gridTitle: _short(r.label), fallback: _icons[r.label] ?? Icons.description_rounded, onTap: () => _open(r)),
+          ]),
+      ],
     );
   }
+
+  /// The grid's name: without a trailing "Report(s)".
+  static String _short(String label) => label.replaceFirst(RegExp(r'\s+Reports?$'), '');
 }
 
 /// One report: its filters, View, a total card and a card per row; Share sends it as CSV.
@@ -316,11 +275,12 @@ class _ReportScreenState extends State<ReportScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(
+              PageHeader(
                 title: widget.def.label,
                 trailing: r == null || r.rows.isEmpty ? null : IconButton(tooltip: 'Share as CSV', onPressed: _share, icon: const Icon(Icons.ios_share_rounded, color: AppColors.ink)),
               ),
@@ -423,7 +383,7 @@ List<Widget> reportResultViews(ReportResult r) {
       for (final row in r.rows) ...[
         Container(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.94), borderRadius: BorderRadius.circular(18)),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Text(_fmt(row[title.key], title.kind), style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
             const SizedBox(height: 6),

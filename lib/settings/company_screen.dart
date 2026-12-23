@@ -4,14 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../auth/auth_service.dart';
-import '../core/app_settings.dart';
+import '../core/app_icons.dart';
 import '../core/theme.dart';
 import '../hr/leave_screen.dart' show HrProblem;
 import '../profile/profile_forms.dart' show PillButton;
 import '../profile/profile_photo.dart';
-import '../sales/quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField;
+import '../sales/quotation_form_screen.dart' show SalesTapField;
 import '../sales/report_screen.dart' show SalesPickSheet;
 import '../widgets/animated_logo.dart';
+import '../widgets/menu_list.dart';
 import 'company_api.dart';
 import 'settings_widgets.dart';
 
@@ -272,7 +273,7 @@ class ChangeBranchScreen extends StatefulWidget {
 class _ChangeBranchScreenState extends State<ChangeBranchScreen> {
   late final _api = CompanyApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name);
   List<Branch>? _units;
-  Branch? _current, _picked;
+  Branch? _current;
   String? _error;
 
   @override
@@ -295,62 +296,58 @@ class _ChangeBranchScreenState extends State<ChangeBranchScreen> {
     }
   }
 
-  Future<void> _pick() async {
-    final id = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => SalesPickSheet(title: 'Select Branch', options: [for (final u in _units!) if (u.id != _current!.id) (id: u.id, name: u.name)]),
-    );
-    if (id != null && mounted) setState(() => _picked = _units!.firstWhere((u) => u.id == id));
-  }
-
-  void _save() {
-    final to = _picked!;
-    AppSettings.instance.setUnit(widget.auth.user!.id, to.id);
-    final messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
-    messenger.showSnackBar(SnackBar(content: Text('You now work in ${to.name}.')));
-  }
-
   @override
   Widget build(BuildContext context) {
     final units = _units, current = _current;
-    return SettingsPage(title: 'Change Branch', children: [
-      if (_error != null) HrProblem(text: _error!, onRetry: _load),
-      if (units == null && _error == null) const Padding(padding: EdgeInsets.all(48), child: Center(child: LogoLoader())),
-      if (units != null && current != null) ...[
-        SettingsGroup(children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
+    return MenuPage(
+      title: 'Branch',
+      toggle: false,
+      loading: units == null && _error == null ? const Center(child: LogoLoader()) : null,
+      children: [
+        if (_error != null) HrProblem(text: _error!, onRetry: _load),
+        if (units != null && current != null) ...[
+          // Where the office modules open now, on the blue card the profile uses.
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF60A5FA), Color(0xFF2563EB), Color(0xFF1E40AF)]),
+              boxShadow: [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.28), blurRadius: 22, offset: const Offset(0, 10))],
+            ),
             child: Row(children: [
-              const SettingsIcon(Icons.apartment_rounded, AppColors.teal),
-              const SizedBox(width: 16),
+              Container(
+                width: 60,
+                height: 60,
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+                child: const AppIcon('Branches', fallback: Icons.account_tree_rounded, size: 42),
+              ),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Current Branch', style: TextStyle(fontSize: 13.5, color: AppColors.inkMuted)),
-                  Text(current.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
-                  if (current.email.isNotEmpty) Text(current.email, style: const TextStyle(fontSize: 14.5, color: AppColors.inkSoft)),
+                  Text('Current Branch', style: TextStyle(fontSize: 13.5, color: Colors.white.withValues(alpha: 0.85))),
+                  const SizedBox(height: 2),
+                  Text(current.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white, height: 1.2)),
+                  if (current.email.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: Colors.white.withValues(alpha: 0.55))),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.mail_outline_rounded, size: 13, color: Colors.white),
+                        const SizedBox(width: 4),
+                        Flexible(child: Text(current.email, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white))),
+                      ]),
+                    ),
+                  ],
                 ]),
               ),
             ]),
           ),
-        ]),
-        const SizedBox(height: 18),
-        if (units.length < 2)
-          const SettingsNote('Your login has one branch only. Ask your administrator if you need another.')
-        else ...[
-          SettingsGroup(children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: SalesTapField(key: const Key('branch-pick'), label: 'Change Branch', value: _picked?.name, placeholder: 'Select Branch', showPlaceholder: true, icon: Icons.expand_more_rounded, onTap: _pick),
-            ),
-          ]),
-          const SizedBox(height: 18),
-          SalesPrimaryButton(label: 'Save', onPressed: _picked == null ? null : _save),
-          const SizedBox(height: 18),
-          const SettingsNote('Sales, Purchase, Inventory, Accounts and Items open in this branch, on this phone. HR and Route to Market follow your own office.'),
+          const SizedBox(height: 16),
+          const SettingsNote('Sales, Purchase, Inventory, Accounts and Items open in this branch. HR and Route to Market follow your own office.'),
         ],
       ],
-    ]);
+    );
   }
 }

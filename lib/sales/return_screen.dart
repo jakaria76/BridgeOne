@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
@@ -13,6 +12,7 @@ import 'order_screen.dart' show orderDate;
 import 'quotation_screen.dart';
 import 'return_api.dart';
 import 'return_form_screen.dart';
+import '../widgets/page_style.dart';
 
 Color returnStatusColor(String status) => switch (status) {
       'DRAFT' || 'PENDING' => AppColors.warning,
@@ -161,11 +161,12 @@ class _ReturnListScreenState extends State<ReturnListScreen> {
       floatingActionButton: canCreate ? SalesGradientFab(label: 'Return w/o Ref.', onPressed: _withoutReference) : null,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              const QuotationHeader(title: 'Sales Return'),
+              const PageHeader(title: 'Sales Return'),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                 child: Container(
@@ -304,7 +305,7 @@ class _DeliveryCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.92),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         gradient: LinearGradient(colors: [const Color(0xFFEFF4FF), Colors.white.withValues(alpha: 0.92)], stops: const [0, 0.45]),
       ),
@@ -395,7 +396,7 @@ class _ReturnCard extends StatelessWidget {
       if (r.refNo != null && r.refNo!.trim().isNotEmpty) 'Ref ${r.refNo}',
     ].join(' · ');
     return Material(
-      color: Colors.white.withValues(alpha: 0.92),
+      color: Colors.white,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -567,11 +568,12 @@ class _ReturnDetailScreenState extends State<ReturnDetailScreen> {
     return Scaffold(
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
+        child: PageCanvas(
           child: SafeArea(
+            top: false,
             bottom: false,
             child: Column(children: [
-              QuotationHeader(
+              PageHeader(
                 title: widget.title,
                 trailing: d == null
                     ? null
