@@ -1,6 +1,8 @@
 import 'package:bridge_one/attendance/attendance_calendar_screen.dart';
+import 'package:bridge_one/attendance/attendance_view.dart';
 import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
+import 'package:bridge_one/profile/profile_screen.dart';
 import 'package:bridge_one/screens/home_screen.dart';
 import 'package:bridge_one/screens/login_screen.dart';
 import 'package:flutter/material.dart';
@@ -111,20 +113,18 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  testWidgets('home shows the employee, work tiles and Profile', (tester) async {
+  testWidgets('home shows the company, Quick Access and the menu; Menu lists every function', (tester) async {
     phone(tester);
     await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: signedIn())));
     await tester.pumpAndSettle();
     expect(find.text('Mariners Group'), findsOneWidget);
-    expect(find.text('30243'), findsOneWidget);
-    expect(find.text('Your work'), findsOneWidget);
+    expect(find.text('QUICK ACCESS'), findsOneWidget);
     expect(find.text('Retail Order'), findsOneWidget);
-    await tester.tap(find.text('Profile'));
+    expect(find.text('ALL MENU'), findsOneWidget);
+    await tester.tap(find.text('Menu').last);
     await tester.pumpAndSettle();
-    expect(find.text('My profile'), findsOneWidget);
-    expect(find.text('SR-Bogura-Md. Abdul Momin'), findsWidgets);
-    await tester.scrollUntilVisible(find.text('Sign out'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.text('Sign out'), findsOneWidget);
+    expect(find.text('Search menu'), findsOneWidget);
+    expect(find.text('Quick Access'), findsOneWidget);
   });
 
   testWidgets('the sidebar lists modules, account and sign out', (tester) async {
@@ -144,9 +144,12 @@ void main() {
     // Sign out stays above a 3-button navigation bar.
     final screen = tester.view.physicalSize.height / tester.view.devicePixelRatio;
     expect(tester.getRect(find.text('Sign out')).bottom, lessThan(screen - 48));
-    await tester.tap(find.text('My profile'));
+    final profile = find.descendant(of: find.byType(Drawer), matching: find.text('My profile'));
+    await tester.ensureVisible(profile);
     await tester.pumpAndSettle();
-    expect(find.text('DETAILS'), findsOneWidget);
+    await tester.tap(profile);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileScreen), findsOneWidget);
   });
 
   testWidgets('HR in the sidebar opens to its options; Attendance shows the month', (tester) async {
@@ -225,12 +228,9 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: signedIn())));
     await tester.pumpAndSettle();
     final screen = tester.view.physicalSize.height / tester.view.devicePixelRatio;
-    for (final label in ['Home', 'Attendance', 'Create', 'RTM', 'Profile']) {
+    for (final label in ['Home', 'Sales', 'Create', 'HR', 'Menu']) {
       expect(tester.getRect(find.text(label).last).bottom, lessThan(screen - 48), reason: label);
     }
-    await tester.tap(find.text('RTM'));
-    await tester.pumpAndSettle();
-    expect(find.text('Coming next in Bridge One.'), findsOneWidget);
     // + dims the screen and offers Check In above a close button.
     await tester.tap(find.text('Create'));
     await tester.pumpAndSettle();
@@ -243,18 +243,21 @@ void main() {
 
   testWidgets('attendance shows today from the database and the next punch', (tester) async {
     phone(tester, navBar: 48);
-    await tester.pumpWidget(MaterialApp(home: HomeScreen(auth: signedIn())));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Attendance').last);
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpWidget(MaterialApp(home: CheckInScreen(auth: signedIn())));
+    // Today, the registration and the area are read (real futures), then the page shows at once.
+    for (var i = 0; i < 10 && find.byKey(const Key('attendance-loading')).evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final page = find.byType(Scrollable).first;
     expect(find.textContaining('In since'), findsOneWidget);
-    expect(find.text('Day Out'), findsOneWidget); // checked in, so the next punch is Day Out
-    expect(find.text('Within 200 m of the Day In point'), findsOneWidget);
-    expect(find.text('Selfie needed'), findsOneWidget);
-    // No GPS in tests: the button waits for a location.
+    await tester.scrollUntilVisible(find.text('Take selfie for Day Out'), 200, scrollable: page);
+    // Checked in, so the next punch is Day Out; without the selfie it stays off.
+    expect(find.text('Day Out'), findsOneWidget);
     expect(tester.widget<FilledButton>(find.ancestor(of: find.text('Day Out'), matching: find.byType(FilledButton))).onPressed, isNull);
-    await tester.scrollUntilVisible(find.text('120 m from the place'), 200, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Selfie needed'), 200, scrollable: page);
+    expect(find.text('Within 200 m of the Day In point'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('120 m from the place'), 200, scrollable: page);
     expect(find.text("TODAY'S PUNCHES"), findsOneWidget);
     expect(find.text('Day In'), findsWidgets);
   });

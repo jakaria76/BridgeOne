@@ -1,7 +1,6 @@
 import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/core/app_icons.dart';
-import 'package:bridge_one/sales/sales_access.dart';
 import 'package:bridge_one/sales/sales_dashboard_api.dart';
 import 'package:bridge_one/sales/sales_dashboard_screen.dart';
 import 'package:flutter/material.dart';
