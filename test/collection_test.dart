@@ -206,7 +206,7 @@ void main() {
     await expectLater(api(CollectionDb()).findOutlet('OUT-zz'), throwsA(isA<OutletException>().having((e) => e.message, 'm', 'No outlet OUT-zz in your area.')));
   });
 
-  testWidgets('Retail Collection: View, totals, Collect and scanning an outlet', (tester) async {
+  testWidgets('Retail Collection: opens on the dues, totals, filters, Collect and scanning an outlet', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.5;
     addTearDown(tester.view.reset);
@@ -219,13 +219,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Loads at once, without a View button: the outlets that owe.
     expect(find.text('Bogura Sadar'), findsOneWidget);
-    expect(find.text('Regular'), findsOneWidget);
-    expect(find.text('No collection data available'), findsOneWidget);
-    expect(find.text('Select filters and tap View to load data.'), findsOneWidget);
-    expect(db.sheetParams, isNull, reason: 'nothing loads before View');
+    expect(find.text('View'), findsNothing);
+    expect(db.sheetParams, isNotNull);
+    expect(find.text('TO COLLECT'), findsOneWidget);
 
-    await tester.tap(find.text('View'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'All').first);
     await tester.pumpAndSettle();
     expect(find.text('৳300.00'), findsOneWidget, reason: "today's collection");
     expect(find.text('৳1,900.00'), findsOneWidget, reason: 'total invoice');
@@ -241,36 +241,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Mariner group'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Outlet'));
-    await tester.tap(find.text('Outlet'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('OUT-o2 · Momin Store'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('View'));
-    await tester.tap(find.text('View'));
-    await tester.pumpAndSettle();
-    expect(db.sheetParams!['outlet'], 'o2');
-    await tester.scrollUntilVisible(find.text('OUT-o2 · Momin Store'), -300, scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('OUT-o2 · Momin Store'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear'));
-    await tester.pumpAndSettle();
-
     await tester.ensureVisible(find.text('This Month'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('This Month'));
     await tester.pumpAndSettle();
     expect(db.sheetParams!['from'], DateTime.utc(2026, 12));
 
-    await tester.ensureVisible(find.text('Collect').first);
-    await tester.tap(find.text('Collect').first);
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Collect').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Collect').first);
     await tester.pumpAndSettle();
     expect(find.text('Collect · Mariner group'), findsOneWidget);
+    expect(find.text('Owes now'), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('collect-amount')), '250');
-    await tester.tap(find.widgetWithText(FilledButton, 'Collect').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Collect ৳ 250.00'));
     await tester.pumpAndSettle();
     expect(db.written('rtm_collections').single, containsPair('amount', 250.0));
-    expect(find.text('RC-1104261200004 saved.'), findsOneWidget);
+    expect(find.textContaining('RC-1104261200004 saved.'), findsOneWidget);
 
     await tester.scrollUntilVisible(find.byTooltip('Scan outlet code'), -300, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byTooltip('Scan outlet code'));

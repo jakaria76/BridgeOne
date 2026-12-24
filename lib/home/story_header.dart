@@ -7,11 +7,11 @@ import 'sales_story.dart';
 const double storyBarHeight = 64;
 
 /// The street under the bar when the page is at the top.
-const double storyOpenHeight = 164;
+const double storyOpenHeight = 120;
 
 /// The whole header once the page has scrolled: the bar and a short strip of the
 /// story under it.
-const double storyShortHeight = storyBarHeight + 112;
+const double storyShortHeight = storyBarHeight + 84;
 
 /// The page's rounded edge laid over the grass at the bottom.
 const double _sheet = 16;

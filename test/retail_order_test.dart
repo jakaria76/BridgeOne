@@ -4,6 +4,7 @@ import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/core/cloudinary.dart';
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/rtm/outlet_api.dart';
+import 'package:bridge_one/profile/profile_photo.dart';
 import 'package:bridge_one/rtm/retail_order_api.dart';
 import 'package:bridge_one/rtm/retail_order_screen.dart';
 import 'package:bridge_one/core/money.dart';
@@ -149,69 +150,67 @@ void main() {
     await expectLater(api(RetailDb(approved: false)).atOutlet('o1', near), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('not approved'))));
   });
 
-  test('No Order without reasons set up: the SR writes it; logged as a visit at the outlet', () async {
+  // No Order needs a photo of the outlet; the store takes it.
+  final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 1]);
+  final uploads = <String>[];
+  final files = CloudinaryStore(cloudName: 'demo', uploadPreset: 'p', client: MockClient((r) async {
+    uploads.add(r.url.path);
+    return http.Response('{}', 200);
+  }));
+  RetailOrderApi withStore(RetailDb db) => RetailOrderApi(db, userId: 'u1', userName: 'Md. Abdul Momin', now: now, store: files);
+
+  test('No Order without reasons set up: a common reason or a written one; logged as a visit at the outlet', () async {
     final db = RetailDb();
-    await expectLater(api(db).markNoOrder('o1', at: near), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('Write why'))));
-    await api(db).markNoOrder('o1', at: near, reason: ' Shop closed ');
+    await expectLater(withStore(db).markNoOrder('o1', at: near, photo: jpeg), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('Pick a reason or write'))));
+    await withStore(db).markNoOrder('o1', at: near, reason: ' Shop closed ', photo: jpeg);
     final none = db.writes.singleWhere((w) => w.$1.contains('INSERT INTO rtm_no_orders'));
     expect(none.$2['reason'], 'Shop closed');
     expect(none.$2['day'], DateTime.utc(2026, 12, 13));
     expect(none.$2['sr'], 'e1');
+    expect(none.$2['key'], startsWith('rtm-no-orders/o1/'));
     final visit = db.writes.singleWhere((w) => w.$1.contains('INSERT INTO rtm_visits'));
     expect(visit.$2['remarks'], 'No Order: Shop closed');
     expect(visit.$2['distance'], 33);
     expect(visit.$2['outlet'], 'o1');
   });
 
-  test("No Order with Order Configuration's reasons", () async {
+  test('No Order always needs a photo of the outlet', () async {
+    final db = RetailDb();
+    await expectLater(withStore(db).markNoOrder('o1', at: near, reason: 'Shop closed'), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('Take a photo of the outlet'))));
+    expect(db.writes, isEmpty);
+    final counted = FieldDayApi.outletsChanged.value;
+    uploads.clear();
+    await withStore(db).markNoOrder('o1', at: near, reason: 'Shop closed', photo: jpeg);
+    expect(uploads, hasLength(1));
+    expect(FieldDayApi.outletsChanged.value, counted + 1, reason: 'Attendance counts the outlets again');
+  });
+
+  test("No Order with Order Configuration's reasons, or a written one", () async {
     final reasons = [
       {'id': 'r1', 'label': 'Owner absent', 'remarks': null, 'isImageRequired': false, 'isReasonRequired': true},
       {'id': 'r2', 'label': 'Shop closed', 'remarks': null, 'isImageRequired': true, 'isReasonRequired': false},
     ];
     Future<void> fails(Future<void> Function(RetailOrderApi a) fn, String message, {RetailDb? db}) =>
-        expectLater(fn(api(db ?? RetailDb(reasons: reasons))), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains(message))));
-    await fails((a) => a.markNoOrder('o1', at: near, reason: 'x'), 'Pick the No Order reason');
-    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'r1'), 'needs a written reason');
-    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'r2'), 'needs a photo');
-    await fails((a) => a.markNoOrder('o1', at: far, reasonId: 'r1', reason: 'x'), 'Go within 50 m');
-    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'r1', reason: 'x'), 'already has order RO-9', db: RetailDb(reasons: reasons, orderedToday: true));
+        expectLater(fn(withStore(db ?? RetailDb(reasons: reasons))), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains(message))));
+    await fails((a) => a.markNoOrder('o1', at: near, photo: jpeg), 'Pick a reason or write');
+    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'gone', photo: jpeg), 'Pick the No Order reason again');
+    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'r1', photo: jpeg), 'needs a written reason');
+    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'r2'), 'Take a photo');
+    await fails((a) => a.markNoOrder('o1', at: far, reasonId: 'r1', reason: 'x', photo: jpeg), 'Go within 50 m');
+    await fails((a) => a.markNoOrder('o1', at: near, reasonId: 'r1', reason: 'x', photo: jpeg), 'already has order RO-9', db: RetailDb(reasons: reasons, orderedToday: true));
     final db = RetailDb(reasons: reasons);
-    await api(db).markNoOrder('o1', at: near, reasonId: 'r1', reason: 'Gone to Dhaka');
+    await withStore(db).markNoOrder('o1', at: near, reasonId: 'r1', reason: 'Gone to Dhaka', photo: jpeg);
     final none = db.writes.singleWhere((w) => w.$1.contains('INSERT INTO rtm_no_orders'));
     expect(none.$2['reason'], 'Owner absent');
     expect(none.$2['note'], 'Gone to Dhaka');
     expect(none.$2['reasonId'], 'r1');
-  });
 
-  test('a daily outlet minimum: every No Order needs an outlet photo, whatever the reason asks', () async {
-    final reasons = [
-      {'id': 'r1', 'label': 'Owner absent', 'remarks': null, 'isImageRequired': false, 'isReasonRequired': false},
-    ];
-    final uploads = <String>[];
-    final files = CloudinaryStore(cloudName: 'demo', uploadPreset: 'p', client: MockClient((r) async {
-      uploads.add(r.url.path);
-      return http.Response('{}', 200);
-    }));
-    RetailOrderApi withStore(RetailDb db) => RetailOrderApi(db, userId: 'u1', userName: 'Md. Abdul Momin', now: now, store: files);
-
-    final db = RetailDb(reasons: reasons, minOutlets: 20);
-    expect(await withStore(db).noOrderNeedsPhoto(), isTrue);
-    await expectLater(withStore(db).markNoOrder('o1', at: near, reasonId: 'r1'), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('Take a photo of the outlet'))));
-    expect(db.writes, isEmpty);
-
-    final counted = FieldDayApi.outletsChanged.value;
-    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 1]);
-    await withStore(db).markNoOrder('o1', at: near, reasonId: 'r1', photo: jpeg);
-    final none = db.writes.singleWhere((w) => w.$1.contains('INSERT INTO rtm_no_orders'));
-    expect(none.$2['key'], startsWith('rtm-no-orders/o1/'));
-    expect(uploads, hasLength(1));
-    expect(FieldDayApi.outletsChanged.value, counted + 1, reason: 'Attendance counts the outlets again');
-
-    // Without a minimum the reason decides, as before.
-    final free = RetailDb(reasons: reasons);
-    expect(await withStore(free).noOrderNeedsPhoto(), isFalse);
-    await withStore(free).markNoOrder('o1', at: near, reasonId: 'r1');
-    expect(free.writes.where((w) => w.$1.contains('INSERT INTO rtm_no_orders')), hasLength(1));
+    // Not on the list: written.
+    final own = RetailDb(reasons: reasons);
+    await withStore(own).markNoOrder('o1', at: near, reason: 'Road blocked', photo: jpeg);
+    final written = own.writes.singleWhere((w) => w.$1.contains('INSERT INTO rtm_no_orders'));
+    expect(written.$2['reason'], 'Road blocked');
+    expect(written.$2['reasonId'], isNull);
   });
 
   test("undoing today's No Order", () async {
@@ -232,8 +231,9 @@ void main() {
     });
     final db = RetailDb();
     final auth = AuthService(db, ApiClient())..user = AppUser(id: 'u1', name: 'Md. Abdul Momin', phone: '01700000000', role: 'SR', initials: 'AM');
-    String? shared;
-    await tester.pumpWidget(MaterialApp(home: RetailOrderScreen(auth: auth, now: now, locator: () async => near, share: (t) async => shared = t)));
+    ProfilePhotos.store = files;
+    addTearDown(() => ProfilePhotos.store = null);
+    await tester.pumpWidget(MaterialApp(home: RetailOrderScreen(auth: auth, now: now, locator: () async => near, photo: () async => jpeg)));
     await tester.pumpAndSettle();
 
     expect(find.text('Retail Order'), findsOneWidget);
@@ -264,19 +264,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(copied, contains("Today's order value: ৳ 2,500.50"));
     expect(copied, contains('Rahim Traders (OUT-o3) — No Order: Shop closed'));
-    await tester.tap(find.byTooltip('Share summary'));
-    await tester.pumpAndSettle();
-    expect(shared, contains('Mariner group (OUT-o1) — Pending'));
 
     await tester.tap(find.text('Take Order'));
     await tester.pumpAndSettle();
     expect(find.text('You are 33 m from the outlet.'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, 'No Order'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Reason *'), 'Owner absent');
-    await tester.tap(find.text('Save No Order'));
+    // Save waits for the photo and a reason.
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save No Order')).onPressed, isNull);
+    expect(find.text('Take the outlet photo to save.'), findsOneWidget);
+    await tester.tap(find.text('Take a photo of the outlet'));
     await tester.pumpAndSettle();
-    expect(db.writes.any((w) => w.$1.contains('INSERT INTO rtm_no_orders') && w.$2['reason'] == 'Owner absent'), isTrue);
+    expect(find.text('Photo added'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Reason *'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Owner not present'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Note (optional)'), 'Gone to Dhaka');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save No Order'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Save No Order'));
+      for (var i = 0; i < 40 && !db.writes.any((w) => w.$1.contains('INSERT INTO rtm_no_orders')); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(db.writes.any((w) => w.$1.contains('INSERT INTO rtm_no_orders') && w.$2['reason'] == 'Owner not present: Gone to Dhaka'), isTrue);
     expect(find.text('Mariner group: No Order saved.'), findsOneWidget);
   });
 
@@ -321,6 +334,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump();
     expect(file, 'RO-1.pdf application/pdf %PDF');
+
+    // Share (top): the day's orders as one PDF.
+    file = null;
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Share summary'));
+      for (var i = 0; i < 60 && file == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(file, startsWith('Retail Orders '));
+    expect(file, endsWith('.pdf application/pdf %PDF'));
     await tester.tap(find.byTooltip('Share order'));
     await tester.pumpAndSettle();
     expect(shared, startsWith('Retail Order RO-1\n'));
@@ -331,14 +356,50 @@ void main() {
     expect(find.text('Invoice Code : RO-1'), findsOneWidget);
     expect(find.text('successful'), findsNothing);
   });
+
+  testWidgets('Pending Orders: the SR, a date range, and the PDF of the pending orders', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final db = OrderedDb();
+    final auth = AuthService(db, ApiClient())..user = AppUser(id: 'u1', name: 'Md. Abdul Momin', phone: '01700000000', role: 'SR', initials: 'AM');
+    String? file;
+    await tester.pumpWidget(MaterialApp(
+      home: RetailOrderScreen(auth: auth, now: now, locator: () async => near, shareFile: (bytes, name, mime) async => file = '$name $mime ${String.fromCharCodes(bytes.take(4))}'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Pending orders'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pending Orders'), findsOneWidget);
+    expect(find.text('Md. Abdul Momin'), findsOneWidget);
+    expect(find.text('50067 · SR'), findsOneWidget);
+    expect(find.text('1 pending order'), findsOneWidget);
+    expect(find.text('RO-1'), findsOneWidget);
+    expect(db.pendingAsked.last, {'sr': 'e1', 'from': DateTime.utc(2026, 12, 13), 'to': DateTime.utc(2026, 12, 13)});
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Download PDF'));
+      for (var i = 0; i < 60 && file == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(file, 'Pending Orders 13-Dec-2026.pdf application/pdf %PDF');
+  });
 }
 
 /// RetailDb with today's order ord1 of Momin Store (o2) readable.
 class OrderedDb extends RetailDb {
+  final pendingAsked = <Map<String, Object?>>[];
   @override
   Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
     if (sql.contains('LEFT JOIN LATERAL')) return super.query(sql, params);
     if (sql.contains('SELECT "outletId" FROM rtm_orders WHERE id')) return [{'outletId': 'o2'}];
+    if (sql.contains('SELECT id, "outletId" FROM rtm_orders')) {
+      pendingAsked.add(params);
+      return [{'id': 'ord1', 'outletId': 'o2'}];
+    }
     if (sql.contains('o."distributorId", o."channelId"')) {
       return [{'id': 'o2', 'code': 'OUT-o2', 'name': 'Momin Store', 'distributorId': 'd1', 'channelId': null, 'latitude': 24.85, 'longitude': 89.37, 'distributor': 'D001 · Bogura Traders', 'mainNode': 'm1', 'noOrder': false}];
     }

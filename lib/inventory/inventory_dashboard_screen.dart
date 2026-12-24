@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../accounts/accounts_dashboard_screen.dart' show AccountsKpi;
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../sales/order_screen.dart' show orderDate;
 import '../sales/quotation_form_screen.dart' show SalesPrimaryButton, SalesTapField;
 import '../sales/quotation_screen.dart';
 import '../sales/sales_access.dart';
 import '../widgets/animated_logo.dart';
+import '../widgets/dash_kit.dart';
+import '../widgets/page_style.dart';
 import '../widgets/logo_refresh.dart';
 import 'inventory_dashboard_api.dart';
 
@@ -93,34 +93,35 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
   Widget build(BuildContext context) {
     final d = _data;
     return Scaffold(
+      backgroundColor: pageCanvas,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
-          child: SafeArea(
-            bottom: false,
-            child: Column(children: [
-              QuotationHeader(
-                title: 'Inventory Dashboard',
-                trailing: IconButton(tooltip: 'Filter', onPressed: _openFilter, icon: const Icon(Icons.filter_list_rounded, color: AppColors.accent, size: 28)),
-              ),
-              Expanded(
-                child: d == null && _error == null
-                    ? const Center(child: LogoLoader())
-                    : LogoRefresh(
-                        onRefresh: _load,
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: EdgeInsets.fromLTRB(16, 14, 16, 32 + MediaQuery.paddingOf(context).bottom),
-                          children: [
-                            if (_error != null) QuotationProblem(text: _error!, onRetry: _load),
-                            if (d != null) ..._body(d),
-                          ],
-                        ),
-                      ),
-              ),
-            ]),
+        child: Column(children: [
+          PageHeader(
+            title: 'Inventory Dashboard',
+            trailing: IconButton(
+              tooltip: 'Filter',
+              onPressed: _openFilter,
+              style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+              icon: const Icon(Icons.tune_rounded, color: AppColors.accent, size: 24),
+            ),
           ),
-        ),
+          Expanded(
+            child: d == null && _error == null
+                ? const Center(child: LogoLoader())
+                : LogoRefresh(
+                    onRefresh: _load,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(16, 14, 16, 32 + MediaQuery.paddingOf(context).bottom),
+                      children: [
+                        if (_error != null) QuotationProblem(text: _error!, onRetry: _load),
+                        if (d != null) ..._body(d),
+                      ],
+                    ),
+                  ),
+          ),
+        ]),
       ),
     );
   }
@@ -129,47 +130,84 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
     final period = '${quotationDate(d.from)} to ${quotationDate(d.to)}';
     final most = d.transactions.isEmpty ? 0.0 : d.transactions.first.amount.abs();
     final category = _category;
+    final change = d.closing - d.opening;
     return [
-      AccountsKpi(title: 'Inventory Balance', subtitle: period, cells: [('Total Balance', d.closing), ('Opening Balance', d.opening), ('Inventory Out', d.outflow), ('Inventory In', d.inflow)]),
-      _Card(
+      DashFilterChip(text: period, onTap: _openFilter),
+      DashHero(
+        label: 'Inventory Balance',
+        caption: 'Total Balance · $period',
+        value: _m(d.closing),
+        icon: Icons.inventory_2_rounded,
+        stats: [('Opening Balance', _m(d.opening)), ('Change', '${change >= 0 ? '+' : ''}${_m(change)}')],
+      ),
+      DashGrid(children: [
+        DashStat(label: 'Inventory In', value: _m(d.inflow), icon: Icons.south_west_rounded, color: dashGreen, note: 'Received'),
+        DashStat(label: 'Inventory Out', value: _m(d.outflow), icon: Icons.north_east_rounded, color: dashRed, note: 'Issued'),
+      ]),
+      DashSection(
         title: 'Valuation',
         subtitle: period,
-        child: Column(children: [
+        icon: Icons.pie_chart_outline_rounded,
+        color: dashViolet,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            const Expanded(child: Text('Total Valuation', style: TextStyle(fontSize: 14, color: AppColors.inkSoft))),
-            Text(_m(d.totalValuation), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: AppColors.ink)),
+            const Expanded(child: Text('Total Valuation', style: TextStyle(fontSize: 13.5, color: dashMuted))),
+            Text(_m(d.totalValuation), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.ink)),
           ]),
-          if (d.valuation.isEmpty) const _Nothing('No stock value in this period'),
-          for (final (i, v) in d.valuation.indexed)
-            _BarRow(
-              leading: Container(width: 12, height: 12, decoration: BoxDecoration(color: _typeColors[i % _typeColors.length], shape: BoxShape.circle)),
-              leadingWidth: 22,
-              name: v.name,
-              value: _m(v.value),
-              share: d.totalValuation > 0 ? v.value / d.totalValuation : 0,
-              color: _typeColors[i % _typeColors.length],
-            ),
+          if (d.valuation.isEmpty)
+            const DashEmpty('No stock value in this period')
+          else ...[
+            const SizedBox(height: 10),
+            DashStackBar(parts: [for (final (i, v) in d.valuation.indexed) (v.value, _typeColors[i % _typeColors.length])]),
+            const SizedBox(height: 6),
+            for (final (i, v) in d.valuation.indexed)
+              _ShareRow(
+                color: _typeColors[i % _typeColors.length],
+                name: v.name,
+                value: _m(v.value),
+                share: d.totalValuation > 0 ? v.value / d.totalValuation : 0,
+              ),
+          ],
         ]),
       ),
-      _Card(
+      DashSection(
         title: 'Transaction Value',
         subtitle: 'Top 05 · $period',
+        icon: Icons.sync_alt_rounded,
+        color: dashBlue,
         child: Column(children: [
-          if (d.transactions.isEmpty) const _Nothing('No stock moved in this period'),
+          if (d.transactions.isEmpty) const DashEmpty('No stock moved in this period'),
           for (final (i, t) in d.transactions.indexed)
-            _BarRow(
-              leading: Text('${i + 1}', style: const TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-              leadingWidth: 30,
-              name: t.name,
-              value: _m(t.amount),
-              share: most > 0 ? t.amount.abs() / most : 0,
-              color: const Color(0xFF3B6FF0),
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 12),
+              child: Column(children: [
+                Row(children: [
+                  Container(
+                    width: 26,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(color: const Color(0xFFF4F6FB), borderRadius: BorderRadius.circular(8)),
+                    child: Text('${i + 1}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: dashMuted)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(t.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14.5, color: AppColors.ink))),
+                  const SizedBox(width: 8),
+                  Text(_m(t.amount), style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: t.amount < 0 ? dashRed : dashGreen)),
+                ]),
+                const SizedBox(height: 7),
+                Padding(
+                  padding: const EdgeInsets.only(left: 36),
+                  child: DashBar(share: most > 0 ? t.amount.abs() / most : 0, color: t.amount < 0 ? dashRed.withValues(alpha: 0.75) : dashGreen.withValues(alpha: 0.8), height: 6),
+                ),
+              ]),
             ),
         ]),
       ),
-      _Card(
+      DashSection(
         title: 'Coverage Days',
         subtitle: 'Daily · $period',
+        icon: Icons.hourglass_bottom_rounded,
+        color: dashAmber,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SalesTapField(label: 'Item Category', value: category, icon: Icons.keyboard_arrow_down_rounded, onTap: d.categories.isEmpty ? null : () => _pickCategory(d.categories)),
           if (category == null) const _Nothing('Select an item category to see coverage') else _Coverage(key: ValueKey((category, d.from, d.to)), rows: d.coverage(category)),
@@ -179,71 +217,31 @@ class _InventoryDashboardScreenState extends State<InventoryDashboardScreen> {
   }
 }
 
-class _Card extends StatelessWidget {
-  const _Card({required this.title, required this.subtitle, required this.child});
-  final String title, subtitle;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 14),
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: const LinearGradient(colors: [Colors.white, Color(0xFFDFE8FC)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-          boxShadow: const [BoxShadow(color: Color(0x1F1E1B4B), blurRadius: 10, offset: Offset(0, 4))],
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.ink)),
-          Text(subtitle, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft)),
-          const SizedBox(height: 10),
-          child,
-        ]),
-      );
-}
-
 class _Nothing extends StatelessWidget {
   const _Nothing(this.text);
   final String text;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 28),
-        child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-      );
+  Widget build(BuildContext context) => DashEmpty(text);
 }
 
-/// A name and its value over a bar of its [share].
-class _BarRow extends StatelessWidget {
-  const _BarRow({required this.leading, required this.leadingWidth, required this.name, required this.value, required this.share, required this.color});
-  final Widget leading;
-  final double leadingWidth, share;
-  final String name, value;
+/// A part of the valuation: its colour, name, share and value.
+class _ShareRow extends StatelessWidget {
+  const _ShareRow({required this.color, required this.name, required this.value, required this.share});
   final Color color;
+  final String name, value;
+  final double share;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 12, bottom: 6),
-        child: Column(children: [
-          Row(children: [
-            SizedBox(width: leadingWidth, child: Align(alignment: Alignment.centerLeft, child: leading)),
-            Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, color: AppColors.ink))),
-            const SizedBox(width: 8),
-            Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink)),
-          ]),
-          const SizedBox(height: 8),
-          Container(
-            height: 8,
-            width: double.infinity,
-            decoration: BoxDecoration(color: const Color(0xFFE8EDF7), borderRadius: BorderRadius.circular(4)),
-            alignment: Alignment.centerLeft,
-            child: share <= 0
-                ? null
-                : FractionallySizedBox(
-                    widthFactor: share.clamp(0.02, 1).toDouble(),
-                    child: DecoratedBox(decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)), child: const SizedBox.expand()),
-                  ),
-          ),
+        padding: const EdgeInsets.only(top: 10),
+        child: Row(children: [
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
+          const SizedBox(width: 10),
+          Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14.5, color: AppColors.ink))),
+          Text('${(share * 100).toStringAsFixed(1)}%', style: const TextStyle(fontSize: 12.5, color: dashMuted)),
+          const SizedBox(width: 10),
+          Text(value, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
         ]),
       );
 }
@@ -277,7 +275,7 @@ class _Coverage extends StatelessWidget {
                 Container(
                   width: 20,
                   height: 2 + 104 * r.days / most,
-                  decoration: const BoxDecoration(color: Color(0xFF3B6FF0), borderRadius: BorderRadius.vertical(top: Radius.circular(4))),
+                  decoration: const BoxDecoration(color: dashAmber, borderRadius: BorderRadius.vertical(top: Radius.circular(4))),
                 ),
                 const SizedBox(height: 6),
                 Text('${r.day.day}/${r.day.month}', style: const TextStyle(fontSize: 11.5, color: AppColors.inkSoft)),

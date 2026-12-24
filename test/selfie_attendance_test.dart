@@ -162,16 +162,64 @@ void main() {
 
     test('the same shirt matches by colour, another does not, whatever the light', () {
       img.Image cloth(int r, int g, int b) => img.Image(width: 40, height: 40)..clear(img.ColorRgb8(r, g, b));
-      final blue = hueSatHistogram(cloth(30, 60, 200));
-      final blueDim = hueSatHistogram(cloth(20, 40, 140)); // the same blue under weaker light
-      final red = hueSatHistogram(cloth(200, 30, 40));
-      final white = hueSatHistogram(cloth(240, 240, 235));
+      final blue = labHistogram(cloth(30, 60, 200));
+      final blueDim = labHistogram(cloth(20, 40, 140)); // the same blue under weaker light
+      final red = labHistogram(cloth(200, 30, 40));
+      final white = labHistogram(cloth(240, 240, 235));
       expect(bhattacharyya(blue, blue), closeTo(1, 1e-9));
-      expect(bhattacharyya(blue, blueDim), greaterThan(0.9));
+      expect(bhattacharyya(blue, blueDim), greaterThan(0.8));
       expect(bhattacharyya(blue, red), lessThan(0.1));
       expect(bhattacharyya(white, blue), lessThan(0.1));
-      expect(outfitPercent(histogram: bhattacharyya(blue, blueDim), embedding: 0.88), greaterThan(85));
-      expect(outfitPercent(histogram: bhattacharyya(blue, red), embedding: 0.55), lessThan(20));
+      expect(outfitPercent(histogram: 0.97, distance: 2, embedding: 0.88), 100);
+      expect(outfitPercent(histogram: bhattacharyya(blue, red), distance: 60, embedding: 0.55), 0);
+    });
+
+    test('Lab: the colour distance quarters lightness and tells dark colours apart', () {
+      final (l, a, b) = rgbToLab(255, 255, 255);
+      expect(l, closeTo(100, 0.1));
+      expect(a, closeTo(0, 0.1));
+      expect(b, closeTo(0, 0.1));
+      expect(rgbToLab(0, 0, 0).$1, closeTo(0, 1e-6));
+      img.Image cloth(int r, int g, int b) => img.Image(width: 6, height: 6)..clear(img.ColorRgb8(r, g, b));
+      final black = medianLab(cloth(20, 20, 22))!, blackLit = medianLab(cloth(40, 38, 42))!;
+      final navy = medianLab(cloth(20, 30, 70))!, brown = medianLab(cloth(70, 45, 30))!;
+      final lit = bhattacharyya(labHistogram(cloth(20, 20, 22)), labHistogram(cloth(40, 38, 42)));
+      expect(outfitPercent(histogram: lit, distance: labDistance(black, blackLit)), greaterThan(70),
+          reason: 'the same black t-shirt in brighter light');
+      expect(labDistance(black, navy), greaterThan(outfitDistanceOther), reason: 'dark navy is not black');
+      expect(labDistance(black, brown), greaterThan(outfitDistanceOther), reason: 'brown is not black');
+      expect(bhattacharyya(labHistogram(cloth(20, 20, 22)), labHistogram(cloth(20, 30, 70))), lessThan(0.5));
+      expect(medianLab(cloth(1, 2, 3), keep: (x, y) => false), isNull);
+    });
+
+    test('the shirt is cut from the shoulders, below the chin, without the arms', () {
+      const pose = TorsoPose((100, 500), (500, 520));
+      // 400 wide shoulders: an eighth (50) in from each, from 520 + 48 down to 520 + 440.
+      expect(torsoFromPose(pose, 600, 2000), const PixelBox(150, 568, 300, 392));
+      expect(torsoFromPose(pose, 600, 800), const PixelBox(150, 568, 300, 232), reason: 'clamped to the picture');
+      expect(torsoFromPose(pose, 600, 2000, face: const FaceBox(200, 300, 200, 300))!.y, 630, reason: 'below the chin when that is lower');
+      expect(torsoFromPose(const TorsoPose((100, 500), (500, 500), leftHip: (150, 900), rightHip: (450, 920)), 600, 2000)!.height, 910 - 548, reason: 'down to the hips');
+      expect(torsoFromPose(const TorsoPose((100, 500), (120, 500)), 600, 2000), isNull, reason: 'shoulders too close');
+      final o = TorsoPose.ordered(shoulderA: (500, 1), shoulderB: (100, 2), hipA: (450, 3), hipB: (150, 4));
+      expect((o.leftShoulder, o.rightShoulder, o.leftHip, o.rightHip), ((100.0, 2.0), (500.0, 1.0), (150.0, 4.0), (450.0, 3.0)));
+    });
+
+    test('the quarters catch an open jacket over another shirt', () {
+      img.Image shirt(int Function(int x) r) {
+        final im = img.Image(width: 20, height: 20);
+        for (final p in im) {
+          final v = r(p.x);
+          p.setRgb(v, v, v);
+        }
+        return im;
+      }
+
+      final black = shirt((x) => 20);
+      final openOverWhite = shirt((x) => x < 10 ? 20 : 240); // half black jacket, half white shirt
+      final wholeOnly = bhattacharyya(clothesColours(black)[0], clothesColours(openOverWhite)[0]);
+      final withQuarters = colourSimilarity(clothesColours(black), clothesColours(openOverWhite));
+      expect(withQuarters, lessThan(wholeOnly));
+      expect(colourSimilarity(clothesColours(black), clothesColours(black)), closeTo(1, 1e-9));
     });
 
     test('the mappings stay in 0–100 and rise with similarity', () {
@@ -180,9 +228,10 @@ void main() {
       expect(facePercent(0.6), greaterThan(facePercent(0.4)));
       expect(facePercent(0.75), greaterThan(70), reason: 'the same person');
       expect(facePercent(0.2), lessThan(30), reason: 'someone else');
+      expect(facePercent(0.363), inInclusiveRange(40, 55), reason: "OpenCV's same-person threshold for SFace sits in the middle");
       expect(outfitPercent(histogram: 1, embedding: 1), 100);
       expect(outfitPercent(histogram: 0, embedding: 0), 0);
-      expect(outfitPercent(histogram: 0.9), 100, reason: 'colour alone without the texture model');
+      expect(outfitPercent(histogram: 0.97), 100, reason: 'colour alone without the texture model');
       expect(cosine([1, 0], [1, 0]), 1);
       expect(cosine([1, 0], [0, 1]), 0);
       expect(cosine([0, 0], [1, 1]), 0);
@@ -279,14 +328,102 @@ void main() {
     expect(overallPhotoMatch(80, null, 60), isNull);
   });
 
+  group('face alignment and the clothes mask', () {
+    test('landmarks are put in picture order whatever the detector calls left and right', () {
+      final m = FaceLandmarks.ordered(eyeA: (80, 50), eyeB: (40, 50), nose: (60, 70), mouthA: (75, 90), mouthB: (45, 90));
+      expect(m.points, [(40.0, 50.0), (80.0, 50.0), (60.0, 70.0), (45.0, 90.0), (75.0, 90.0)]);
+    });
+
+    test('the similarity transform recovers a rotation, scale and shift', () {
+      // x' = a·x − b·y + tx, y' = b·x + a·y + ty with a = 1.2, b = 0.3, tx = 5, ty = −7.
+      Pt map(Pt p) => (1.2 * p.$1 - 0.3 * p.$2 + 5, 0.3 * p.$1 + 1.2 * p.$2 - 7);
+      final src = <Pt>[(10, 20), (50, 18), (30, 40), (15, 60), (48, 62)];
+      final (a, b, tx, ty) = similarityTransform(src, [for (final p in src) map(p)]);
+      expect(a, closeTo(1.2, 1e-9));
+      expect(b, closeTo(0.3, 1e-9));
+      expect(tx, closeTo(5, 1e-9));
+      expect(ty, closeTo(-7, 1e-9));
+    });
+
+    test('alignFace brings a tilted, off-centre face onto the 112 × 112 template', () {
+      // A photo where the landmarks are the template doubled, turned 90° and shifted: each
+      // landmark is a white dot on black; after alignment the dots must sit on the template.
+      final image = img.Image(width: 400, height: 400);
+      Pt place(Pt t) => (300 - 2 * t.$2, 50 + 2 * t.$1); // (x, y) → rotate 90°, scale 2, shift
+      final placed = [for (final t in faceTemplate) place(t)];
+      for (final (x, y) in placed) {
+        img.fillCircle(image, x: x.round(), y: y.round(), radius: 3, color: img.ColorRgb8(255, 255, 255));
+      }
+      final aligned = alignFace(image, FaceLandmarks(placed[0], placed[1], placed[2], placed[3], placed[4]));
+      expect((aligned.width, aligned.height), (112, 112));
+      for (final (x, y) in faceTemplate) {
+        expect(aligned.getPixel(x.round(), y.round()).r, greaterThan(200), reason: 'landmark at ($x, $y)');
+      }
+      expect(aligned.getPixel(56, 20).r, lessThan(50));
+    });
+
+    test('sfaceInput is RGB planes of raw 0–255 values', () {
+      final face = img.Image(width: 112, height: 112);
+      img.fill(face, color: img.ColorRgb8(10, 20, 30));
+      final input = sfaceInput(face);
+      expect(input.length, 3 * 112 * 112);
+      expect((input[0], input[112 * 112], input[2 * 112 * 112]), (10.0, 20.0, 30.0));
+    });
+
+    test('a black t-shirt and a washed-out light denim are told apart by brightness', () {
+      img.Image cloth(int r, int g, int b) => img.fill(img.Image(width: 8, height: 8), color: img.ColorRgb8(r, g, b));
+      final black = labHistogram(cloth(20, 20, 22));
+      final blackLit = labHistogram(cloth(40, 38, 42)); // the same t-shirt under brighter light
+      final denim = labHistogram(cloth(170, 180, 195)); // light, nearly colourless blue
+      final white = labHistogram(cloth(245, 245, 245));
+      expect(bhattacharyya(black, blackLit), greaterThan(0.9));
+      expect(bhattacharyya(black, denim), lessThan(0.5));
+      expect(labDistance(medianLab(cloth(20, 20, 22))!, medianLab(cloth(170, 180, 195))!), greaterThan(outfitDistanceOther));
+      expect(bhattacharyya(denim, white), lessThan(0.9));
+      expect(outfitPercent(histogram: bhattacharyya(black, denim)), 0);
+    });
+
+    test('the background around the clothes is left out of the colours', () {
+      // A blue shirt in the middle of the box, a red wall on both sides.
+      final torso = img.Image(width: 30, height: 10);
+      for (final p in torso) {
+        final shirt = p.x >= 10 && p.x < 20;
+        p.setRgb(shirt ? 30 : 200, shirt ? 60 : 30, shirt ? 200 : 40);
+      }
+      const box = PixelBox(5, 5, 30, 10);
+      final confidences = Float32List(50 * 50);
+      for (var y = 5; y < 15; y++) {
+        for (var x = 15; x < 25; x++) {
+          confidences[y * 50 + x] = 0.9; // the person: columns 10–19 of the box
+        }
+      }
+      // A third of the box is the person: just at the share where the mask is trusted.
+      final (clothes, keep) = clothesOnly(torso, box, PersonMask(50, 50, confidences), 50, 50);
+      expect(keep, isNotNull);
+      expect(clothes.getPixel(0, 0).r, 128, reason: 'the wall painted grey');
+      expect(clothes.getPixel(15, 5).b, 200, reason: 'the shirt kept');
+      final shirtOnly = labHistogram(clothes, keep: keep);
+      final plainBlue = img.Image(width: 5, height: 5);
+      img.fill(plainBlue, color: img.ColorRgb8(30, 60, 200));
+      expect(bhattacharyya(shirtOnly, labHistogram(plainBlue)), closeTo(1, 1e-9));
+      expect(bhattacharyya(labHistogram(torso), labHistogram(plainBlue)), lessThan(0.7), reason: 'without the mask the wall counts');
+
+      // No mask, a mask of another size, or too little person: the crop as it is.
+      expect(clothesOnly(torso, box, null, 50, 50).$2, isNull);
+      expect(clothesOnly(torso, box, PersonMask(50, 50, confidences), 60, 50).$2, isNull);
+      expect(clothesOnly(torso, box, PersonMask(50, 50, Float32List(2500)), 50, 50).$2, isNull);
+    });
+  });
+
   test('the raw measures map to the percentages through one function each', () {
     final none = scoresOf(const PhotoMeasure());
     expect((none.face, none.outfit), (null, null));
-    final s = scoresOf(const PhotoMeasure(faceCosine: 0.70, histogram: 0.88, embedding: 0.85));
+    final s = scoresOf(const PhotoMeasure(faceCosine: 0.70, histogram: 0.97, distance: 2, embedding: 0.85));
     expect((s.face, s.outfit), (100.0, 100.0));
-    final low = scoresOf(const PhotoMeasure(faceCosine: 0.25, histogram: 0.45));
+    final low = scoresOf(const PhotoMeasure(faceCosine: 0.20, histogram: 0.45));
     expect((low.face, low.outfit), (0.0, 0.0));
-    expect(scoresOf(const PhotoMeasure(histogram: 0.665)).outfit, 50, reason: 'colour alone without the texture model');
+    expect(scoresOf(const PhotoMeasure(histogram: 0.91)).outfit, 50, reason: 'colour alone without the texture model');
+    expect(scoresOf(const PhotoMeasure(histogram: 0.97, distance: 4.75)).outfit, 75, reason: 'histogram 100 %, distance 50 %');
   });
 
   testWidgets('the photo match test screen measures two photos and shows the raw numbers with the percentages', (tester) async {
@@ -298,7 +435,7 @@ void main() {
           asked.add(checkIn);
           return selfie;
         },
-        measure: (a, b) async => const PhotoMeasure(faceCosine: 0.70, histogram: 0.88, embedding: 0.85),
+        measure: (a, b) async => const PhotoMeasure(faceCosine: 0.70, histogram: 0.97, distance: 2, embedding: 0.85),
       ),
     ));
     await tester.tap(find.byKey(const Key('lab-photo-0')));
@@ -309,7 +446,7 @@ void main() {
     expect(asked, [true, false]);
     await tester.scrollUntilVisible(find.byKey(const Key('lab-overall')), 200);
     expect(find.text('0.700'), findsOneWidget);
-    expect(find.text('0.880'), findsOneWidget);
+    expect(find.text('0.970'), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('lab-overall'))).data, '100.00 %  ≥ 70 %');
   });
 

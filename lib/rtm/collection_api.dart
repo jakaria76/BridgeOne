@@ -113,6 +113,12 @@ class CollectionApi {
   /// The SR's Base Points with their routes and markets.
   Future<SalesAreas> areas() => _retail.areasFor(RtmPage.collection);
 
+  /// Today's Route in SR Calendar Setup (the page opens on it), or null.
+  Future<String?> routeToday() => _guard(() async {
+    final q = db.query;
+    return (await _retail.dayRoute(q, await _outlets.selfRecord(q), today))?.id;
+  });
+
   /// The nodes at and below [nodeId] that the employee may use, and who covers each node
   /// (the ERP's territory sales force).
   Future<({List<String> under, String? Function(String?) pathOf, List<String> Function(String?) covering})> _area(Query q, Map<String, dynamic> self, String nodeId, {bool cover = false}) async {

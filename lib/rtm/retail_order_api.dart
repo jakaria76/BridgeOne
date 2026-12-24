@@ -136,8 +136,37 @@ class RetailOrderApi {
     }
   }
 
-  /// The employee's Base Points with their Routes and Markets.
-  Future<SalesAreas> areas() => areasFor(RtmPage.order);
+  /// The employee's Base Points with their Routes and Markets; with a Route set for today in
+  /// SR Calendar Setup, only that Route (and the Base Point above it).
+  Future<SalesAreas> areas() => _guard(() async {
+        final all = await areasFor(RtmPage.order);
+        final q = db.query;
+        final route = await dayRoute(q, await _outlets.selfRecord(q), today);
+        if (route == null) return all;
+        final parentOf = <String, String>{for (final MapEntry(key: parent, value: kids) in all.children.entries) for (final k in kids) k.id: parent};
+        final keep = {...route.nodes};
+        for (String? id = parentOf[route.id]; id != null && keep.add(id); id = parentOf[id]) {}
+        return SalesAreas(
+          basePoints: [for (final b in all.basePoints) if (keep.contains(b.id)) b],
+          children: {
+            for (final MapEntry(:key, :value) in all.children.entries)
+              if (keep.contains(key)) key: [for (final n in value) if (keep.contains(n.id)) n],
+          },
+          names: all.names,
+        );
+      });
+
+  /// The Route set for the employee on [day] in SR Calendar Setup (see [OutletApi.dayRoute]).
+  /// On that day Retail Order works only on that Route.
+  Future<({String id, String name, Set<String> nodes})?> dayRoute(Query q, Map<String, dynamic> self, DateTime day) => _outlets.dayRoute(q, self, day);
+
+  /// Throws unless the outlet is on the employee's Route today (no-op without one).
+  Future<void> checkDayRoute(Query q, Map<String, dynamic> self, String outletId, String outletName) async {
+    final route = await dayRoute(q, self, today);
+    if (route == null) return;
+    final on = (await q('SELECT 1 AS x FROM rtm_outlet_areas WHERE "outletId" = @id AND "nodeId"::text = ANY(@nodes::text[]) LIMIT 1', {'id': outletId, 'nodes': route.nodes.toList()})).isNotEmpty;
+    if (!on) throw OutletException('$outletName is not on your route. Your route today is ${route.name} (SR Calendar Setup).');
+  }
 
   /// The same for [page], for those who may view it.
   Future<SalesAreas> areasFor(RtmPage page) => _guard(() async {
@@ -173,7 +202,10 @@ class RetailOrderApi {
           return false;
         }
 
-        final under = [for (final id in byId.keys) if (below(id) && (scope.allowed == null || scope.allowed!.contains(id))) id];
+        // Retail Order (no page): only the Route of the day in SR Calendar Setup, when one is set.
+        final route = page == null ? await dayRoute(q, self, day) : null;
+        final under = [for (final id in byId.keys) if (below(id) && (scope.allowed == null || scope.allowed!.contains(id)) && (route == null || route.nodes.contains(id))) id];
+        if (route != null && under.isEmpty) throw OutletException('Your route today is ${route.name} (SR Calendar Setup).');
         String? pathOf(String? id) {
           final names = <String>[];
           for (var n = id == null ? null : byId[id]; n != null && names.length < 3; n = n['parentId'] == null ? null : byId[n['parentId']]) {
@@ -255,11 +287,17 @@ class RetailOrderApi {
         ];
       });
 
-  /// Whether a No Order needs a photo of the outlet whatever its reason: the employee's SR
-  /// Attendance Config sets a daily outlet minimum, and only a No Order with a photo counts.
-  Future<bool> noOrderNeedsPhoto() => _guard(() async => await _outletMinimum(db.query, await _outlets.selfRecord(db.query)) != null);
-
-  Future<int?> _outletMinimum(Query q, Map<String, dynamic> self) async => (await FieldDayApi.configFor(q, self))?['minOutlets'] as int?;
+  /// Reasons the SR can pick when Order Configuration sets none.
+  static const commonNoOrderReasons = [
+    'Shop closed',
+    'Owner not present',
+    'Enough stock',
+    'No cash',
+    'Price is high',
+    'Buys from another company',
+    'Will order next visit',
+    'Old dues not cleared',
+  ];
 
   /// The outlet, if the employee may work there and it can take orders (active, approved).
   Future<Map<String, dynamic>> checkOutlet(Query q, Map<String, dynamic> self, String outletId) async {
@@ -303,6 +341,7 @@ class RetailOrderApi {
         final self = await _outlets.selfRecord(q);
         if (self['isActive'] != true) throw OutletException('Your employment record is inactive. Contact HR.');
         final o = await checkOutlet(q, self, outletId);
+        await checkDayRoute(q, self, outletId, o['name'] as String);
         final distance = OutletGeofence.distance(o['name'] as String, o['latitude'] as double?, o['longitude'] as double?, at);
         final day = today;
         final existing = (await q('''SELECT number FROM rtm_orders WHERE "outletId" = @id AND "orderDate" = @day AND status::text <> 'CANCELLED' LIMIT 1''', {'id': outletId, 'day': day})).firstOrNull;
@@ -313,23 +352,22 @@ class RetailOrderApi {
         String? label = written.isEmpty ? null : written;
         String? note;
         String? pickedId;
-        if (reasons.isNotEmpty) {
-          final picked = reasons.where((r) => r.id == reasonId).firstOrNull;
-          if (picked == null) throw OutletException('Pick the No Order reason.');
+        // A reason of Order Configuration, or one the SR picks or writes.
+        final picked = reasonId == null ? null : reasons.where((r) => r.id == reasonId).firstOrNull;
+        if (reasonId != null && picked == null) throw OutletException('Pick the No Order reason again.');
+        if (picked != null) {
           if (picked.reasonRequired && written.isEmpty) throw OutletException('"${picked.label}" needs a written reason.');
-          if (picked.imageRequired && photo == null) throw OutletException('"${picked.label}" needs a photo of the outlet.');
           pickedId = picked.id;
           label = picked.label;
           note = written.isEmpty ? null : written;
         } else if (written.isEmpty) {
-          throw OutletException('Write why the outlet did not order.');
+          throw OutletException('Pick a reason or write why the outlet did not order.');
         }
-        // A daily outlet minimum: only a No Order with a photo counts, so it always needs one.
-        final minimum = await _outletMinimum(q, self);
-        if (minimum != null && photo == null) throw OutletException('Take a photo of the outlet: a No Order counts toward your $minimum outlets today only with a photo.');
+        // The photo proves the SR was at the outlet (and only then does the No Order count).
+        if (photo == null) throw OutletException('Take a photo of the outlet. A No Order needs one.');
 
         ({String key, String type})? file;
-        if (photo != null) {
+        {
           final type = OutletFile.sniff(photo);
           if (type == null || !type.startsWith('image/')) throw OutletException('The photo must be a PNG, JPEG or WebP image.');
           if (photo.length > maxAttachmentBytes) throw OutletException('The photo must be 5 MB or smaller.');

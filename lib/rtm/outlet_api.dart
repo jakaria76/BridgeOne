@@ -74,6 +74,7 @@ class OutletForm {
     required this.basePoints,
     required this.children,
     required this.approvalRequired,
+    this.dayRoute,
   });
   final List<District> districts;
   final List<Thana> thanas;
@@ -88,6 +89,33 @@ class OutletForm {
 
   /// New outlets wait for Outlet Setup Approval.
   final bool approvalRequired;
+
+  /// The employee's Route today in SR Calendar Setup: outlets are added only there, and the
+  /// form starts on it (Base Point and Route fixed). Null when none is set.
+  final AreaNode? dayRoute;
+
+  /// The Base Point a node is under (itself for a Base Point).
+  String? baseOf(String id) {
+    final parent = <String, String>{for (final MapEntry(key: p, value: kids) in children.entries) for (final k in kids) k.id: p};
+    final bases = {for (final b in basePoints) b.id};
+    final seen = <String>{};
+    for (String? at = id; at != null && seen.add(at); at = parent[at]) {
+      if (bases.contains(at)) return at;
+    }
+    return null;
+  }
+
+  /// The division, district and thana of the form's lists that a place's names match (the
+  /// phone's geocoder: "Dhaka Division", "Dhaka", "Gulshan"); null where nothing matches.
+  ({String? division, int? districtId, String? thanaId}) matchPlace({String? division, String? district, List<String?> localities = const []}) {
+    String norm(String? v) => (v ?? '').toLowerCase().replaceAll(RegExp(r'\b(division|district|zila|zilla|thana|upazila|city corporation|sadar)\b'), '').replaceAll(RegExp(r'[^a-z]'), '');
+    final div = norm(division).isEmpty ? null : divisions.where((d) => norm(d) == norm(division)).firstOrNull;
+    final names = [district, ...localities].map(norm).where((n) => n.isNotEmpty).toList();
+    final dist = names.isEmpty ? null : districtsOf(div).where((d) => norm(d.name) == norm(district)).firstOrNull ?? districtsOf(div).where((d) => names.contains(norm(d.name))).firstOrNull;
+    final local = [for (final l in localities) norm(l)].where((n) => n.isNotEmpty).toList();
+    final thana = dist == null ? null : thanasOf(dist.id).where((t) => local.contains(norm(t.name))).firstOrNull;
+    return (division: div ?? dist?.division, districtId: dist?.id, thanaId: thana?.id);
+  }
 
   List<String> get divisions => {for (final d in districts) d.division}.toList()..sort();
   List<District> districtsOf(String? division) => [for (final d in districts) if (division == null || d.division == division) d];
@@ -293,10 +321,34 @@ class OutletDetails {
 /// Outlet Setup Approval when the business unit's "Outlet Approval Required" is on.
 /// The picture and documents are stored like the ERP's (Cloudinary, rtm_outlet_attachments).
 class OutletApi {
-  OutletApi(this.db, {required this.userId, required this.userName, this.store});
+  OutletApi(this.db, {required this.userId, required this.userName, this.store, this.now});
   final Database db;
   final String userId;
   final String userName;
+
+  /// The time now; tests fix it.
+  final DateTime? now;
+
+  /// Today in Dhaka, as a date.
+  DateTime get today {
+    final l = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 6));
+    return DateTime.utc(l.year, l.month, l.day);
+  }
+
+  /// The Route set for the employee on [day] in SR Calendar Setup, with every node under it
+  /// (Markets …); null when none is set. That day Retail Order and new outlets keep to it.
+  Future<({String id, String name, Set<String> nodes})?> dayRoute(Query q, Map<String, dynamic> self, DateTime day) async {
+    final rows = await q('''
+      WITH RECURSIVE t AS (
+        SELECT n.id, n.name::text AS name FROM rtm_sr_calendar_days c JOIN sales_territory_nodes n ON n.id = c."routeNodeId"
+         WHERE c."employeeId" = @id AND c.day = @day::date
+        UNION
+        SELECT s.id, NULL::text FROM sales_territory_nodes s JOIN t ON s."parentId" = t.id)
+      SELECT id::text AS id, name FROM t''', {'id': self['id'], 'day': day});
+    final top = rows.where((r) => r['name'] != null).firstOrNull;
+    if (top == null) return null;
+    return (id: top['id'] as String, name: top['name'] as String, nodes: {for (final r in rows) r['id'] as String});
+  }
 
   /// Where files go; null when the app has no Cloudinary settings.
   final CloudinaryStore? store;
@@ -391,12 +443,35 @@ class OutletApi {
         for (final n in scope.nodes) {
           if (n['parentId'] != null && !scope.bases.contains(n['id']) && (scope.allowed == null || scope.allowed!.contains(n['id']))) (children[n['parentId'] as String] ??= []).add(node(n));
         }
+        // Today's Route (SR Calendar Setup): only it, its Markets, and the way down to it.
+        final route = await dayRoute(q, self, today);
+        var bases = [for (final n in scope.nodes) if (scope.bases.contains(n['id'])) node(n)];
+        AreaNode? routeNode;
+        if (route != null) {
+          final byId = {for (final n in scope.nodes) n['id'] as String: n};
+          final keep = {...route.nodes};
+          for (var at = byId[route.id]?['parentId'] as String?; at != null; at = byId[at]?['parentId'] as String?) {
+            if (!keep.add(at)) break;
+          }
+          routeNode = byId[route.id] == null ? null : node(byId[route.id]!);
+          if (routeNode != null) {
+            bases = [for (final b in bases) if (keep.contains(b.id)) b];
+            for (final k in children.keys.toList()) {
+              if (!keep.contains(k)) {
+                children.remove(k);
+              } else {
+                children[k] = [for (final c in children[k]!) if (keep.contains(c.id)) c];
+              }
+            }
+          }
+        }
         return OutletForm(
+          dayRoute: routeNode,
           districts: [for (final d in await q('SELECT id, name, division FROM districts ORDER BY name')) District(d['id'] as int, d['name'] as String, d['division'] as String)],
           thanas: [for (final t in await q('SELECT id, "districtId", name FROM thanas ORDER BY name')) Thana(t['id'] as String, t['districtId'] as int, t['name'] as String)],
           categories: values('category', baseCategories),
           businessTypes: values('businessType', baseBusinessTypes),
-          basePoints: [for (final n in scope.nodes) if (scope.bases.contains(n['id'])) node(n)],
+          basePoints: bases,
           children: children,
           approvalRequired: await _approvalRequired(q, self['businessUnitId']),
         );
@@ -422,6 +497,19 @@ class OutletApi {
   }
 
   /// Outlets in the employee's area and those they created, newest first.
+  /// The outlets of today's Route (SR Calendar Setup), and its name; every outlet of [list]
+  /// when no Route is set for today.
+  Future<({List<OutletRow> rows, String? route})> listToday() => _guard(() async {
+        final rows = await list();
+        final q = db.query;
+        final route = await dayRoute(q, await selfRecord(q), today);
+        if (route == null) return (rows: rows, route: null);
+        final on = {
+          for (final r in await q('SELECT DISTINCT "outletId"::text AS id FROM rtm_outlet_areas WHERE "nodeId"::text = ANY(@nodes::text[])', {'nodes': route.nodes.toList()})) r['id'] as String,
+        };
+        return (rows: [for (final r in rows) if (on.contains(r.id)) r], route: route.name);
+      });
+
   Future<List<OutletRow>> list() => _guard(() async {
         await _access.need(RtmPage.outlet, 'view');
         final q = db.query;
@@ -471,6 +559,9 @@ class OutletApi {
 
   static final _phone = RegExp(r'^[0-9+\-\s()]{6,30}$');
   static final _email = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
+
+  /// An outlet needs a Route (or a Market under it), not a Base Point alone.
+  static const routeRequired = 'Select the Route of the outlet. A Base Point alone is not enough.';
 
   /// Checks the form as the ERP's outletFormSchema; returns the first problem or null.
   static String? problemOf(OutletInput i) {
@@ -531,6 +622,13 @@ class OutletApi {
         for (final id in input.areaNodeIds) {
           if (!known.contains(id)) throw OutletException("Some areas are not in this business unit's sales base.");
           if (scope.allowed != null && !scope.allowed!.contains(id)) throw OutletException('You can only add outlets in your own Base Points.');
+        }
+        // A Route is required: an outlet on a Base Point alone is on no SR's route.
+        if (input.areaNodeIds.any(scope.bases.contains)) throw OutletException(routeRequired);
+        // Today's Route (SR Calendar Setup): new outlets go only there.
+        final route = await dayRoute(q, self, today);
+        if (route != null && input.areaNodeIds.any((id) => !route.nodes.contains(id))) {
+          throw OutletException('You can add outlets only on your route today: ${route.name} (SR Calendar Setup).');
         }
 
         // The distributor of the main area's Base Point, or the one picked among several.

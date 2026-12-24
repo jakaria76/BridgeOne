@@ -149,6 +149,25 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
 
   void _openAccounts() => widget.onPage(erpAccount, erpAccount.pages.first);
 
+  /// Each Overview card opens the page its figure comes from (Accounts Dashboard when the
+  /// login cannot open that one).
+  void _openCard(String card) {
+    final (module, title) = switch (card) {
+      'Revenue' => (erpSales, 'Sales Dashboard'),
+      'Cost of sales' || 'Gross profit' => (erpSales, 'Sales Analytics'),
+      'Expense' => (erpAccount, 'Expense & Advance'),
+      'Net profit' => (erpAccount, 'Daily Summary Report'),
+      'Receivable' => (erpAccount, 'Customer Due'),
+      _ => (erpAccount, 'Accounts Dashboard'),
+    };
+    final page = module.pages.where((p) => p.title == title).firstOrNull;
+    if (page != null && seesAny(widget.auth.user?.opens, page.access)) {
+      widget.onPage(module, page);
+    } else {
+      _openAccounts();
+    }
+  }
+
   Future<void> _search() async {
     final picked = await showModalBottomSheet<(ErpModule, ErpPage)>(
       context: context,
@@ -212,13 +231,13 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _Overview(data: data, onTap: _openAccounts),
+                                _Overview(data: data, onOpen: _openCard),
                                 const SizedBox(height: 10),
                                 _BalanceCard(data: data, onTap: _openAccounts),
                                 const SizedBox(height: 10),
                                 _TrendCard(data: data),
                                 const SizedBox(height: 10),
-                                _ReceivableCard(data: data, now: _now, onTap: _openAccounts),
+                                _ReceivableCard(data: data, now: _now, onTap: () => _openCard('Receivable')),
                                 const SizedBox(height: 10),
                                 _MostExpenseCard(data: data, now: _now),
                               ],
@@ -335,28 +354,21 @@ class _DarkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
+    // Plain white with a soft grey shadow: the figures carry the colour, not the card.
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(radius),
-      boxShadow: [
-        BoxShadow(color: accent.withValues(alpha: 0.16), blurRadius: 18, offset: const Offset(0, 8)),
-        const BoxShadow(color: Color(0x140F172A), blurRadius: 4, offset: Offset(0, 1)),
+      boxShadow: const [
+        BoxShadow(color: Color(0x120F172A), blurRadius: 14, offset: Offset(0, 4)),
+        BoxShadow(color: Color(0x0A0F172A), blurRadius: 2, offset: Offset(0, 1)),
       ],
     ),
     child: Material(
       color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(radius),
-        side: BorderSide(color: accent.withValues(alpha: 0.24), width: 1.2),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: const BorderSide(color: Color(0xFFE8EDF5))),
       clipBehavior: Clip.antiAlias,
-      child: Ink(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [accent.withValues(alpha: 0.10), accent.withValues(alpha: 0.0)], stops: const [0, 0.7]),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(padding: padding, child: child),
-        ),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(padding: padding, child: child),
       ),
     ),
   );
@@ -538,9 +550,11 @@ AccountsDashboard _emptyDashboard(DateTime now) => AccountsDashboard(
 
 /// Revenue, cost of sales, gross profit, expense and net profit for this month.
 class _Overview extends StatelessWidget {
-  const _Overview({required this.data, required this.onTap});
+  const _Overview({required this.data, required this.onOpen});
   final AccountsDashboard data;
-  final VoidCallback onTap;
+
+  /// Opens the page behind a card, by the card's title.
+  final ValueChanged<String> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -578,7 +592,7 @@ class _Overview extends StatelessWidget {
             value: rev,
             icon: Icons.trending_up_rounded,
             color: _Hc.accent,
-            onTap: onTap,
+            onTap: () => onOpen('Revenue'),
             foot: const Text('Total income this period', style: TextStyle(fontSize: 11, color: _Hc.muted)),
           ),
           _FigureCard(
@@ -586,24 +600,24 @@ class _Overview extends StatelessWidget {
             value: cogs,
             icon: Icons.inventory_2_rounded,
             color: _Hc.amber,
-            onTap: onTap,
+            onTap: () => onOpen('Cost of sales'),
             foot: Align(alignment: Alignment.centerLeft, child: _Pill('${_pct(of(cogs))} of revenue')),
           ),
         ),
         const SizedBox(height: 10),
         pair(
-          _FigureCard(title: 'Gross profit', value: gross, icon: Icons.savings_rounded, color: _Hc.green, onTap: onTap, foot: margin(of(gross), 'Gross margin')),
+          _FigureCard(title: 'Gross profit', value: gross, icon: Icons.savings_rounded, color: _Hc.green, onTap: () => onOpen('Gross profit'), foot: margin(of(gross), 'Gross margin')),
           _FigureCard(
             title: 'Expense',
             value: expense,
             icon: Icons.receipt_long_rounded,
             color: _Hc.pink,
-            onTap: onTap,
+            onTap: () => onOpen('Expense'),
             foot: Align(alignment: Alignment.centerLeft, child: _Pill('${_pct(of(expense))} of revenue')),
           ),
         ),
         const SizedBox(height: 10),
-        _FigureCard(title: 'Net profit', value: net, icon: Icons.account_balance_wallet_rounded, color: _Hc.violet, onTap: onTap, foot: margin(of(net), 'Net margin')),
+        _FigureCard(title: 'Net profit', value: net, icon: Icons.account_balance_wallet_rounded, color: _Hc.violet, onTap: () => onOpen('Net profit'), foot: margin(of(net), 'Net margin')),
       ],
     );
   }
@@ -621,9 +635,8 @@ class _FigureCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _DarkCard(
     onTap: onTap,
-    padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
-    accent: color,
-    radius: 16,
+    padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+    radius: 18,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -631,28 +644,28 @@ class _FigureCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: Text(
-                  title,
-                  style: const TextStyle(fontSize: 12.5, color: _Hc.muted, fontWeight: FontWeight.w500),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: _Hc.muted, fontWeight: FontWeight.w500)),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: _Num(
+                      _fullTaka(value),
+                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: _Hc.text),
+                      width: 120,
+                    ),
+                  ),
+                ],
               ),
             ),
-            AppIcon(title, fallback: icon, color: color, size: 26),
+            const SizedBox(width: 6),
+            AppIcon(title, fallback: icon, color: color, size: 34),
           ],
         ),
-        const SizedBox(height: 3),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: _Num(
-            _fullTaka(value),
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _Hc.text),
-            width: 110,
-          ),
-        ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 12),
         foot,
       ],
     ),

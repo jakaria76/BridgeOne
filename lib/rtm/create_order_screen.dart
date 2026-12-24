@@ -310,7 +310,7 @@ class _CreateOrderScreenState extends State<CreateOrderScreen> with SingleTicker
                       ),
                     ),
                     FilledButton(
-                      style: FilledButton.styleFrom(shape: const StadiumBorder(), padding: const EdgeInsets.fromLTRB(18, 10, 10, 10)),
+                      style: FilledButton.styleFrom(minimumSize: const Size(0, 44), shape: const StadiumBorder(), padding: const EdgeInsets.fromLTRB(18, 10, 10, 10)),
                       onPressed: form == null ? null : _next,
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,

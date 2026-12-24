@@ -340,6 +340,8 @@ void main() {
       api(OrderDb(features: {'stockCheckInSecondarySales': 'true'}, held: {'i2': 10})).save('o1', {'i2': 10}, at: near),
       throwsA(isA<OutletException>().having((e) => e.message, 'm', 'Peawal Mishti Badam: the distributor can supply only 5 (stock less open orders of the last 6 days).')),
     );
+    await expectLater(api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'})).form('o1'), throwsA(isA<OutletException>().having((e) => e.message, 'm', contains('Give Day In on My Field Day'))));
+    expect((await api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'}, checkedIn: true)).form('o1')).outlet.id, 'o1');
     await expectLater(api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'})).save('o1', {'i1': 1}, at: near), throwsA(isA<OutletException>().having((e) => e.message, 'm', contains('Give Day In on My Field Day'))));
     expect((await api(OrderDb(features: {'activeFieldDayRequiredForOrder': 'true'}, checkedIn: true)).save('o1', {'i1': 1}, at: near)).number, 'RO-1104261200001');
   });

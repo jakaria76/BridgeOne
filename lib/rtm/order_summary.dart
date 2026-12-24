@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
@@ -64,60 +65,561 @@ String orderText(OrderDetail o) => [
   if (o.collected > 0) 'Collection: ${taka(o.collected)}',
 ].join('\n');
 
-/// The order as a PDF (cash memo layout). Amounts are in Tk: the built-in font has no ৳.
-Future<Uint8List> orderPdf(OrderDetail o) async {
-  final doc = pw.Document(title: o.number, author: 'Bridge One');
+/// The Mariners Group logo for the order PDF (null when the asset cannot be read).
+Future<Uint8List?> _brandLogo() async {
+  try {
+    return (await rootBundle.load('assets/brand/mariners-group.png')).buffer.asUint8List();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The order as a PDF: a Mariners Group cash memo. Amounts are in Tk: the built-in font has no ৳.
+Future<Uint8List> orderPdf(OrderDetail o, {Uint8List? logo}) async {
+  logo ??= await _brandLogo();
+  final doc = pw.Document(title: o.number, author: 'Mariners Group', creator: 'Bridge One');
   String tk(double v) => taka(v).replaceFirst('৳', 'Tk');
-  pw.Widget row(String label, String value, {bool bold = false}) => pw.Padding(
-    padding: const pw.EdgeInsets.symmetric(vertical: 2),
+  // The built-in font is Latin-1 only.
+  String t(String s) => s.replaceAll('›', '>').replaceAll(RegExp(r'[‘’]'), '\'').replaceAll(RegExp(r'[“”]'), '"').replaceAll(RegExp(r'[–—]'), '-').replaceAll(RegExp(r'[^\x00-\xFF]'), '');
+  String n2(double v) => v.toStringAsFixed(2).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+\.)'), (m) => '${m[1]},');
+  const brand = PdfColor.fromInt(0xFF1E3A8A);
+  const brandSoft = PdfColor.fromInt(0xFFEEF2FF);
+  const ink = PdfColor.fromInt(0xFF0F172A);
+  const muted = PdfColor.fromInt(0xFF64748B);
+  const line = PdfColor.fromInt(0xFFE2E8F0);
+  const zebra = PdfColor.fromInt(0xFFF8FAFC);
+  const freeGreen = PdfColor.fromInt(0xFF047857);
+  final (status, _) = orderStatusOf(o);
+
+  pw.Widget label(String t) => pw.Text(t.toUpperCase(), style: const pw.TextStyle(fontSize: 7.5, color: muted, letterSpacing: 0.8));
+
+  pw.Widget infoBox(String title, List<String> lines) => pw.Expanded(
+    child: pw.Container(
+      padding: const pw.EdgeInsets.all(10),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: line), borderRadius: pw.BorderRadius.circular(6)),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          label(title),
+          pw.SizedBox(height: 4),
+          pw.Text(lines.first, style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold, color: ink)),
+          for (final l in lines.skip(1)) pw.Padding(padding: const pw.EdgeInsets.only(top: 2), child: pw.Text(l, style: const pw.TextStyle(fontSize: 9, color: muted))),
+        ],
+      ),
+    ),
+  );
+
+  pw.Widget total(String name, String value, {bool minus = false}) => pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(vertical: 3),
     child: pw.Row(
       children: [
-        pw.Expanded(
-          child: pw.Text(label, style: pw.TextStyle(fontWeight: bold ? pw.FontWeight.bold : null)),
-        ),
-        pw.Text(value, style: pw.TextStyle(fontWeight: bold ? pw.FontWeight.bold : null)),
+        pw.Expanded(child: pw.Text(name, style: const pw.TextStyle(fontSize: 9.5, color: muted))),
+        pw.Text(minus ? '- $value' : value, style: const pw.TextStyle(fontSize: 9.5, color: ink)),
       ],
     ),
   );
+
+  pw.Widget cell(String t, {pw.TextAlign align = pw.TextAlign.left, PdfColor color = ink, bool bold = false}) => pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+    child: pw.Text(t, textAlign: align, style: pw.TextStyle(fontSize: 9, color: color, fontWeight: bold ? pw.FontWeight.bold : null)),
+  );
+
+  pw.Widget signature(String who) => pw.Expanded(
+    child: pw.Column(
+      children: [
+        pw.Container(height: 0.8, color: muted),
+        pw.SizedBox(height: 4),
+        pw.Text(who, style: const pw.TextStyle(fontSize: 8.5, color: muted)),
+      ],
+    ),
+  );
+
   doc.addPage(
-    pw.Page(
+    pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(32),
-      build: (_) => pw.Column(
-        crossAxisAlignment: pw.CrossAxisAlignment.start,
-        children: [
-          pw.Text('Retail Order', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold)),
-          pw.SizedBox(height: 4),
-          pw.Text('Invoice Code: ${o.number}'),
-          pw.Text(orderStamp(o.createdAt).replaceFirst(' | ', ', ')),
-          pw.SizedBox(height: 12),
-          pw.Text('${o.outlet.name} (${o.outlet.code})', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
-          if (o.outlet.area != null) pw.Text(o.outlet.area!),
-          pw.Text('Distributor: ${o.outlet.distributor}'),
-          if (o.sr != null) pw.Text('SR: ${o.sr}'),
-          pw.SizedBox(height: 14),
-          pw.TableHelper.fromTextArray(
-            headers: ['#', 'Item', 'Qty', 'Rate', 'Discount', 'Amount'],
-            data: [
-              for (final (i, l) in o.lines.indexed) ['${i + 1}', l.isFree ? '${l.name} (free)' : l.name, '${_qty(l.qty)} ${l.uom}', l.rate.toStringAsFixed(2), l.discount.toStringAsFixed(2), l.amount.toStringAsFixed(2)],
+      margin: const pw.EdgeInsets.fromLTRB(36, 32, 36, 32),
+      header: (ctx) => ctx.pageNumber == 1
+          ? pw.Column(
+              children: [
+                pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.center,
+                  children: [
+                    if (logo != null) ...[pw.Image(pw.MemoryImage(logo), width: 54, height: 54), pw.SizedBox(width: 12)],
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text('Mariners Group', style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold, color: brand)),
+                          pw.SizedBox(height: 2),
+                          pw.Text('Distributor: ${t(o.outlet.distributor)}', style: const pw.TextStyle(fontSize: 9, color: muted)),
+                        ],
+                      ),
+                    ),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.end,
+                      children: [
+                        pw.Text('RETAIL ORDER', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: ink, letterSpacing: 1.5)),
+                        pw.SizedBox(height: 4),
+                        pw.Container(
+                          padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: pw.BoxDecoration(color: brandSoft, borderRadius: pw.BorderRadius.circular(10)),
+                          child: pw.Text(status, style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: brand)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+                pw.SizedBox(height: 12),
+                pw.Container(height: 3, color: brand),
+                pw.SizedBox(height: 14),
+              ],
+            )
+          : pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 10),
+              child: pw.Text('Retail Order ${o.number} (continued)', style: const pw.TextStyle(fontSize: 9, color: muted)),
+            ),
+      footer: (ctx) => pw.Container(
+        margin: const pw.EdgeInsets.only(top: 12),
+        padding: const pw.EdgeInsets.only(top: 6),
+        decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: line))),
+        child: pw.Row(
+          children: [
+            pw.Expanded(child: pw.Text('Mariners Group  |  Generated by Bridge One', style: const pw.TextStyle(fontSize: 8, color: muted))),
+            pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: muted)),
+          ],
+        ),
+      ),
+      build: (_) => [
+        // Invoice code and date.
+        pw.Container(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: pw.BoxDecoration(color: brandSoft, borderRadius: pw.BorderRadius.circular(6)),
+          child: pw.Row(
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [label('Invoice Code'), pw.SizedBox(height: 2), pw.Text(o.number, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: ink))],
+                ),
+              ),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [label('Order Date'), pw.SizedBox(height: 2), pw.Text(orderStamp(o.createdAt).replaceFirst(' | ', ', '), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: ink))],
+              ),
             ],
-            headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-            headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-            cellAlignments: {0: pw.Alignment.centerLeft, 1: pw.Alignment.centerLeft, 2: pw.Alignment.centerRight, 3: pw.Alignment.centerRight, 4: pw.Alignment.centerRight, 5: pw.Alignment.centerRight},
           ),
-          pw.SizedBox(height: 14),
-          pw.Align(
-            alignment: pw.Alignment.centerRight,
-            child: pw.SizedBox(
-              width: 240,
+        ),
+        pw.SizedBox(height: 10),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            infoBox('Bill to (Outlet)', [t(o.outlet.name), 'Code: ${o.outlet.code}', if (o.outlet.area != null) t(o.outlet.area!)]),
+            pw.SizedBox(width: 10),
+            infoBox('Distributor', [t(o.outlet.distributor)]),
+            pw.SizedBox(width: 10),
+            infoBox('Sales Representative', [t(o.sr ?? '-')]),
+          ],
+        ),
+        pw.SizedBox(height: 16),
+        pw.Table(
+          border: const pw.TableBorder(bottom: pw.BorderSide(color: line), horizontalInside: pw.BorderSide(color: line, width: 0.5)),
+          columnWidths: const {
+            0: pw.FixedColumnWidth(24),
+            1: pw.FlexColumnWidth(4),
+            2: pw.FlexColumnWidth(1.4),
+            3: pw.FlexColumnWidth(1.3),
+            4: pw.FlexColumnWidth(1.3),
+            5: pw.FlexColumnWidth(1.6),
+          },
+          children: [
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: brand),
+              children: [
+                for (final (h, a) in const [('#', pw.TextAlign.left), ('Item', pw.TextAlign.left), ('Qty', pw.TextAlign.right), ('Rate', pw.TextAlign.right), ('Discount', pw.TextAlign.right), ('Amount (Tk)', pw.TextAlign.right)])
+                  cell(h, align: a, color: PdfColors.white, bold: true),
+              ],
+            ),
+            for (final (i, l) in o.lines.indexed)
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: i.isOdd ? zebra : PdfColors.white),
+                children: [
+                  cell('${i + 1}', color: muted),
+                  cell(l.isFree ? '${t(l.name)}  (FREE)' : t(l.name), color: l.isFree ? freeGreen : ink, bold: l.isFree),
+                  cell('${_qty(l.qty)} ${l.uom}', align: pw.TextAlign.right),
+                  cell(l.isFree ? '-' : n2(l.rate), align: pw.TextAlign.right),
+                  cell(l.discount > 0 ? n2(l.discount) : '-', align: pw.TextAlign.right),
+                  cell(l.isFree ? '0.00' : n2(l.amount), align: pw.TextAlign.right, bold: true),
+                ],
+              ),
+          ],
+        ),
+        pw.SizedBox(height: 6),
+        pw.Text(itemsAndQuantities(o.bought.length, o.lines.fold(0.0, (t, l) => t + l.qty)), style: const pw.TextStyle(fontSize: 8.5, color: muted)),
+        pw.SizedBox(height: 12),
+        pw.Row(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Expanded(
+              child: o.remarks == null
+                  ? pw.SizedBox()
+                  : pw.Container(
+                      margin: const pw.EdgeInsets.only(right: 16),
+                      padding: const pw.EdgeInsets.all(10),
+                      decoration: pw.BoxDecoration(border: pw.Border.all(color: line), borderRadius: pw.BorderRadius.circular(6)),
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [label('Remarks'), pw.SizedBox(height: 3), pw.Text(t(o.remarks!), style: const pw.TextStyle(fontSize: 9.5, color: ink))],
+                      ),
+                    ),
+            ),
+            pw.SizedBox(
+              width: 230,
               child: pw.Column(
-                children: [row('Item Total', tk(o.subtotal)), row('Item Discount (-)', tk(o.itemDiscount)), row('Invoice Discount (-)', tk(o.invoiceDiscount)), row('Collection', tk(o.collected)), row('Ledger Balance', tk(o.ledger)), pw.Divider(), row('Net Payable', tk(o.total), bold: true)],
+                children: [
+                  total('Item Total', tk(o.subtotal)),
+                  if (o.itemDiscount > 0) total('Item Discount', tk(o.itemDiscount), minus: true),
+                  if (o.invoiceDiscount > 0) total('Invoice Discount', tk(o.invoiceDiscount), minus: true),
+                  pw.SizedBox(height: 4),
+                  pw.Container(
+                    padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: pw.BoxDecoration(color: brand, borderRadius: pw.BorderRadius.circular(6)),
+                    child: pw.Row(
+                      children: [
+                        pw.Expanded(child: pw.Text('Net Payable', style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColors.white))),
+                        pw.Text(tk(o.total), style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
+                      ],
+                    ),
+                  ),
+                  pw.SizedBox(height: 4),
+                  total('Collection', tk(o.collected)),
+                  total('Due', tk(o.total - o.collected > 0 ? o.total - o.collected : 0)),
+                  total('Ledger Balance', tk(o.ledger)),
+                ],
               ),
             ),
+          ],
+        ),
+        pw.SizedBox(height: 56),
+        pw.Row(
+          children: [
+            signature('Outlet signature'),
+            pw.SizedBox(width: 40),
+            signature('Sales Representative'),
+            pw.SizedBox(width: 40),
+            signature('Authorised by'),
+          ],
+        ),
+      ],
+    ),
+  );
+  return doc.save();
+}
+
+/// An outlet that said No Order, for the day's PDF.
+typedef NoOrderLine = ({String name, String code, String? reason});
+
+/// The day's retail orders as one PDF: a summary, then every order with its items. One A4
+/// page when it fits, more when it does not.
+Future<Uint8List> dayOrdersPdf({
+  required String date,
+  required String place,
+  required String sr,
+  required int outlets,
+  required List<OrderDetail> orders,
+  List<NoOrderLine> noOrders = const [],
+  Uint8List? logo,
+  String title = 'Daily Order Report',
+  List<(String, String)>? summary,
+  bool showDates = false,
+  String empty = 'No orders on this day.',
+  bool pagePerOutlet = false,
+}) async {
+  logo ??= await _brandLogo();
+  final doc = pw.Document(title: '$title $date', author: 'Mariners Group', creator: 'Bridge One');
+  String tk(double v) => taka(v).replaceFirst('৳', 'Tk');
+  String t(String s) => s.replaceAll('›', '>').replaceAll(RegExp(r'[‘’]'), '\'').replaceAll(RegExp(r'[“”]'), '"').replaceAll(RegExp(r'[–—]'), '-').replaceAll(RegExp(r'[^\x00-\xFF]'), '');
+  String n2(double v) => v.toStringAsFixed(2).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+\.)'), (m) => '${m[1]},');
+  String time(DateTime at) => orderStamp(at).split(' | ').last;
+  const brand = PdfColor.fromInt(0xFF1E3A8A);
+  const brandSoft = PdfColor.fromInt(0xFFEEF2FF);
+  const ink = PdfColor.fromInt(0xFF0F172A);
+  const muted = PdfColor.fromInt(0xFF64748B);
+  const line = PdfColor.fromInt(0xFFE2E8F0);
+  const zebra = PdfColor.fromInt(0xFFF8FAFC);
+  const freeGreen = PdfColor.fromInt(0xFF047857);
+  const red = PdfColor.fromInt(0xFFB91C1C);
+
+  final value = orders.fold(0.0, (s, o) => s + o.total);
+  final collected = orders.fold(0.0, (s, o) => s + o.collected);
+  final pending = outlets - orders.length - noOrders.length;
+
+  pw.Widget label(String s) => pw.Text(s.toUpperCase(), style: const pw.TextStyle(fontSize: 7, color: muted, letterSpacing: 0.8));
+  pw.Widget stat(String name, String v, {PdfColor color = ink}) => pw.Expanded(
+    child: pw.Container(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: line), borderRadius: pw.BorderRadius.circular(6)),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [label(name), pw.SizedBox(height: 3), pw.Text(v, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: color))],
+      ),
+    ),
+  );
+  pw.Widget cell(String s, {pw.TextAlign align = pw.TextAlign.left, PdfColor color = ink, bool bold = false, double size = 8.5}) => pw.Padding(
+    padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+    child: pw.Text(s, textAlign: align, style: pw.TextStyle(fontSize: size, color: color, fontWeight: bold ? pw.FontWeight.bold : null)),
+  );
+
+  List<pw.Widget> order(int i, OrderDetail o) => [
+    pw.SizedBox(height: 12),
+    // The outlet and its order.
+    pw.Container(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: const pw.BoxDecoration(color: brandSoft, borderRadius: pw.BorderRadius.vertical(top: pw.Radius.circular(6))),
+      child: pw.Row(
+        children: [
+          pw.Container(
+            width: 20,
+            height: 20,
+            alignment: pw.Alignment.center,
+            decoration: const pw.BoxDecoration(color: brand, shape: pw.BoxShape.circle),
+            child: pw.Text('${i + 1}', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: PdfColors.white)),
           ),
-          if (o.remarks != null) ...[pw.SizedBox(height: 12), pw.Text('Remarks: ${o.remarks}')],
+          pw.SizedBox(width: 8),
+          pw.Expanded(
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('${t(o.outlet.name)}  (${o.outlet.code})', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold, color: ink)),
+                pw.Text('${o.number}  |  ${showDates ? orderStamp(o.createdAt).replaceFirst(' | ', ', ') : time(o.createdAt)}${o.outlet.area == null ? '' : '  |  ${t(o.outlet.area!)}'}', style: const pw.TextStyle(fontSize: 8, color: muted)),
+              ],
+            ),
+          ),
+          pw.Text(tk(o.total), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: brand)),
         ],
       ),
+    ),
+    pw.Table(
+      border: const pw.TableBorder(left: pw.BorderSide(color: line), right: pw.BorderSide(color: line), horizontalInside: pw.BorderSide(color: line, width: 0.5)),
+      columnWidths: const {0: pw.FlexColumnWidth(5), 1: pw.FlexColumnWidth(1.4), 2: pw.FlexColumnWidth(1.2), 3: pw.FlexColumnWidth(1.2), 4: pw.FlexColumnWidth(1.5)},
+      children: [
+        pw.TableRow(
+          children: [
+            for (final (h, a) in const [('Item', pw.TextAlign.left), ('Qty', pw.TextAlign.right), ('Rate', pw.TextAlign.right), ('Discount', pw.TextAlign.right), ('Amount', pw.TextAlign.right)])
+              cell(h, align: a, color: muted, bold: true, size: 7.5),
+          ],
+        ),
+        for (final (j, l) in o.lines.indexed)
+          pw.TableRow(
+            decoration: pw.BoxDecoration(color: j.isOdd ? zebra : PdfColors.white),
+            children: [
+              cell(l.isFree ? '${t(l.name)}  (FREE)' : t(l.name), color: l.isFree ? freeGreen : ink, bold: l.isFree),
+              cell('${_qty(l.qty)} ${l.uom}', align: pw.TextAlign.right),
+              cell(l.isFree ? '-' : n2(l.rate), align: pw.TextAlign.right),
+              cell(l.discount > 0 ? n2(l.discount) : '-', align: pw.TextAlign.right),
+              cell(l.isFree ? '0.00' : n2(l.amount), align: pw.TextAlign.right, bold: true),
+            ],
+          ),
+      ],
+    ),
+    pw.Container(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: pw.BoxDecoration(border: pw.Border.all(color: line), borderRadius: const pw.BorderRadius.vertical(bottom: pw.Radius.circular(6))),
+      child: pw.Row(
+        children: [
+          pw.Expanded(
+            child: pw.Text(
+              [
+                'Item Total ${tk(o.subtotal)}',
+                if (o.discount > 0) 'Discount - ${tk(o.discount)}',
+                'Collection ${tk(o.collected)}',
+                if (o.remarks != null) 'Remarks: ${t(o.remarks!)}',
+              ].join('   |   '),
+              style: const pw.TextStyle(fontSize: 8, color: muted),
+            ),
+          ),
+          pw.Text('Net ${tk(o.total)}', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: ink)),
+        ],
+      ),
+    ),
+  ];
+
+  pw.Widget signatures(List<String> who) => pw.Row(
+    children: [
+      for (final (i, w) in who.indexed) ...[
+        if (i > 0) pw.SizedBox(width: 40),
+        pw.Expanded(
+          child: pw.Column(children: [pw.Container(height: 0.8, color: muted), pw.SizedBox(height: 4), pw.Text(w, style: const pw.TextStyle(fontSize: 8, color: muted))]),
+        ),
+      ],
+    ],
+  );
+
+  // One outlet a page (or more): the overview first, then each outlet from a new page.
+  List<pw.Widget> outletPages() {
+    final byOutlet = <String, List<OrderDetail>>{};
+    for (final o in orders) {
+      (byOutlet[o.outlet.id] ??= []).add(o);
+    }
+    final groups = byOutlet.values.toList();
+    return [
+      pw.SizedBox(height: 14),
+      pw.Text('OUTLETS', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: brand, letterSpacing: 1)),
+      pw.SizedBox(height: 4),
+      pw.Table(
+        border: const pw.TableBorder(bottom: pw.BorderSide(color: line), horizontalInside: pw.BorderSide(color: line, width: 0.5)),
+        columnWidths: const {0: pw.FixedColumnWidth(22), 1: pw.FlexColumnWidth(3.5), 2: pw.FlexColumnWidth(1.6), 3: pw.FlexColumnWidth(1), 4: pw.FlexColumnWidth(1.6)},
+        children: [
+          pw.TableRow(
+            decoration: const pw.BoxDecoration(color: zebra),
+            children: [
+              for (final (h, a) in const [('#', pw.TextAlign.left), ('Outlet', pw.TextAlign.left), ('Code', pw.TextAlign.left), ('Orders', pw.TextAlign.right), ('Value', pw.TextAlign.right)])
+                cell(h, align: a, color: muted, bold: true, size: 7.5),
+            ],
+          ),
+          for (final (i, g) in groups.indexed)
+            pw.TableRow(
+              children: [
+                cell('${i + 1}', color: muted),
+                cell(t(g.first.outlet.name)),
+                cell(g.first.outlet.code, color: muted),
+                cell('${g.length}', align: pw.TextAlign.right),
+                cell(tk(g.fold(0.0, (s, o) => s + o.total)), align: pw.TextAlign.right, bold: true),
+              ],
+            ),
+        ],
+      ),
+      for (final (i, g) in groups.indexed) ...[
+        pw.NewPage(),
+        pw.Row(
+          children: [
+            pw.Expanded(
+              child: pw.Text('OUTLET ${i + 1} OF ${groups.length}', style: pw.TextStyle(fontSize: 8.5, fontWeight: pw.FontWeight.bold, color: brand, letterSpacing: 1)),
+            ),
+            pw.Text('${g.length} ${g.length == 1 ? 'order' : 'orders'}  |  ${tk(g.fold(0.0, (s, o) => s + o.total))}', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: ink)),
+          ],
+        ),
+        for (final (j, o) in g.indexed) ...order(j, o),
+        pw.SizedBox(height: 44),
+        signatures(['Outlet', 'Sales Representative', 'Distributor']),
+      ],
+    ];
+  }
+
+  doc.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.fromLTRB(32, 28, 32, 28),
+      header: (ctx) => ctx.pageNumber == 1
+          ? pw.Column(
+              children: [
+                pw.Row(
+                  children: [
+                    if (logo != null) ...[pw.Image(pw.MemoryImage(logo), width: 50, height: 50), pw.SizedBox(width: 12)],
+                    pw.Expanded(
+                      child: pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.start,
+                        children: [
+                          pw.Text('Mariners Group', style: pw.TextStyle(fontSize: 19, fontWeight: pw.FontWeight.bold, color: brand)),
+                          pw.SizedBox(height: 2),
+                          pw.Text(t(place.isEmpty ? 'All areas' : place), style: const pw.TextStyle(fontSize: 9, color: muted)),
+                        ],
+                      ),
+                    ),
+                    pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.end,
+                      children: [
+                        pw.Text(title.toUpperCase(), style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: ink, letterSpacing: 1.2)),
+                        pw.SizedBox(height: 3),
+                        pw.Text(date, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold, color: brand)),
+                        pw.Text('SR: ${t(sr)}', style: const pw.TextStyle(fontSize: 9, color: muted)),
+                      ],
+                    ),
+                  ],
+                ),
+                pw.SizedBox(height: 10),
+                pw.Container(height: 3, color: brand),
+                pw.SizedBox(height: 12),
+              ],
+            )
+          : pw.Padding(
+              padding: const pw.EdgeInsets.only(bottom: 8),
+              child: pw.Text('$title  |  $date  |  ${t(sr)}', style: const pw.TextStyle(fontSize: 8.5, color: muted)),
+            ),
+      footer: (ctx) => pw.Container(
+        margin: const pw.EdgeInsets.only(top: 10),
+        padding: const pw.EdgeInsets.only(top: 5),
+        decoration: const pw.BoxDecoration(border: pw.Border(top: pw.BorderSide(color: line))),
+        child: pw.Row(
+          children: [
+            pw.Expanded(child: pw.Text('Mariners Group  |  Generated by Bridge One', style: const pw.TextStyle(fontSize: 7.5, color: muted))),
+            pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 7.5, color: muted)),
+          ],
+        ),
+      ),
+      build: (_) => [
+        if (summary != null)
+          pw.Row(
+            children: [
+              for (final (i, (name, v)) in summary.indexed) ...[if (i > 0) pw.SizedBox(width: 6), stat(name, v, color: i == 0 ? brand : ink)],
+            ],
+          ),
+        if (summary == null) pw.Row(
+          children: [
+            stat('Outlets', '$outlets'),
+            pw.SizedBox(width: 6),
+            stat('Ordered', '${orders.length}', color: brand),
+            pw.SizedBox(width: 6),
+            stat('No Order', '${noOrders.length}', color: red),
+            pw.SizedBox(width: 6),
+            stat('Not visited', '${pending < 0 ? 0 : pending}'),
+          ],
+        ),
+        if (summary == null) pw.SizedBox(height: 6),
+        if (summary == null) pw.Row(
+          children: [
+            stat('Order value', tk(value), color: brand),
+            pw.SizedBox(width: 6),
+            stat('Collection', tk(collected)),
+            pw.SizedBox(width: 6),
+            stat('Due', tk(value - collected > 0 ? value - collected : 0)),
+          ],
+        ),
+        if (orders.isEmpty)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 24),
+            child: pw.Center(child: pw.Text(empty, style: const pw.TextStyle(fontSize: 11, color: muted))),
+          ),
+        if (!pagePerOutlet) for (final (i, o) in orders.indexed) ...order(i, o),
+        if (pagePerOutlet && orders.isNotEmpty) ...outletPages(),
+        if (noOrders.isNotEmpty) ...[
+          pw.SizedBox(height: 16),
+          pw.Text('NO ORDER', style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold, color: red, letterSpacing: 1)),
+          pw.SizedBox(height: 4),
+          pw.Table(
+            border: const pw.TableBorder(bottom: pw.BorderSide(color: line), horizontalInside: pw.BorderSide(color: line, width: 0.5)),
+            columnWidths: const {0: pw.FixedColumnWidth(22), 1: pw.FlexColumnWidth(3), 2: pw.FlexColumnWidth(1.4), 3: pw.FlexColumnWidth(3)},
+            children: [
+              pw.TableRow(
+                decoration: const pw.BoxDecoration(color: zebra),
+                children: [cell('#', color: muted, bold: true, size: 7.5), cell('Outlet', color: muted, bold: true, size: 7.5), cell('Code', color: muted, bold: true, size: 7.5), cell('Reason', color: muted, bold: true, size: 7.5)],
+              ),
+              for (final (i, n) in noOrders.indexed)
+                pw.TableRow(children: [cell('${i + 1}', color: muted), cell(t(n.name)), cell(n.code, color: muted), cell(t(n.reason ?? '-'))]),
+            ],
+          ),
+        ],
+        if (!pagePerOutlet) pw.SizedBox(height: 40),
+        if (!pagePerOutlet) pw.Row(
+          children: [
+            for (final (i, who) in ['Sales Representative', 'Supervisor', 'Distributor'].indexed) ...[
+              if (i > 0) pw.SizedBox(width: 40),
+              pw.Expanded(
+                child: pw.Column(children: [pw.Container(height: 0.8, color: muted), pw.SizedBox(height: 4), pw.Text(who, style: const pw.TextStyle(fontSize: 8, color: muted))]),
+              ),
+            ],
+          ],
+        ),
+      ],
     ),
   );
   return doc.save();
@@ -295,8 +797,9 @@ class OrderTransaction extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(label, style: const TextStyle(fontSize: 15.5, color: AppColors.inkSoft)),
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15.5, color: AppColors.inkSoft)),
           ),
+          const SizedBox(width: 8),
           Text(
             taka(value),
             style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: AppColors.ink),
@@ -330,7 +833,14 @@ class OrderTransaction extends StatelessWidget {
                   action: onEditCollection == null
                       ? null
                       : FilledButton.tonalIcon(
-                          style: FilledButton.styleFrom(visualDensity: VisualDensity.compact, shape: const StadiumBorder()),
+                          // The theme gives buttons an infinite minimum width: in a Row that
+                          // squeezes the label into one letter a line.
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(64, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            tapTargetSize: MaterialTapTargetSize.padded,
+                            shape: const StadiumBorder(),
+                          ),
                           onPressed: onEditCollection,
                           icon: const Icon(Icons.edit_rounded, size: 16),
                           label: const Text('Edit'),

@@ -3,12 +3,13 @@ import 'package:flutter/services.dart';
 
 import '../auth/auth_service.dart';
 import '../core/money.dart';
-import '../core/soft_background.dart';
 import '../core/theme.dart';
 import '../sales/order_screen.dart' show orderDate;
 import '../sales/quotation_form_screen.dart' show SalesTapField, salesFieldDecoration;
 import '../sales/quotation_screen.dart';
 import '../widgets/animated_logo.dart';
+import '../widgets/dash_kit.dart';
+import '../widgets/page_style.dart';
 import '../widgets/logo_refresh.dart';
 import 'accounts_dashboard_api.dart';
 
@@ -85,34 +86,35 @@ class _AccountsDashboardScreenState extends State<AccountsDashboardScreen> {
   Widget build(BuildContext context) {
     final d = _data;
     return Scaffold(
+      backgroundColor: pageCanvas,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.dark,
-        child: SoftBackground(
-          child: SafeArea(
-            bottom: false,
-            child: Column(children: [
-              QuotationHeader(
-                title: 'Accounts Dashboard',
-                trailing: IconButton(tooltip: 'Filter', onPressed: _openFilter, icon: const Icon(Icons.filter_list_rounded, color: AppColors.accent, size: 28)),
-              ),
-              Expanded(
-                child: d == null && _error == null
-                    ? const Center(child: LogoLoader())
-                    : LogoRefresh(
-                        onRefresh: _load,
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: EdgeInsets.fromLTRB(16, 14, 16, 32 + MediaQuery.paddingOf(context).bottom),
-                          children: [
-                            if (_error != null) QuotationProblem(text: _error!, onRetry: _load),
-                            if (d != null) ..._body(d),
-                          ],
-                        ),
-                      ),
-              ),
-            ]),
+        child: Column(children: [
+          PageHeader(
+            title: 'Accounts Dashboard',
+            trailing: IconButton(
+              tooltip: 'Filter',
+              onPressed: _openFilter,
+              style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+              icon: const Icon(Icons.tune_rounded, color: AppColors.accent, size: 24),
+            ),
           ),
-        ),
+          Expanded(
+            child: d == null && _error == null
+                ? const Center(child: LogoLoader())
+                : LogoRefresh(
+                    onRefresh: _load,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(16, 14, 16, 32 + MediaQuery.paddingOf(context).bottom),
+                      children: [
+                        if (_error != null) QuotationProblem(text: _error!, onRetry: _load),
+                        if (d != null) ..._body(d),
+                      ],
+                    ),
+                  ),
+          ),
+        ]),
       ),
     );
   }
@@ -121,118 +123,205 @@ class _AccountsDashboardScreenState extends State<AccountsDashboardScreen> {
     final asOn = 'As on ${quotationDate(d.to)}';
     final period = '${quotationDate(d.from)} to ${quotationDate(d.to)}';
     final office = _scope?.offices.where((o) => o.id == _filter.officeId).firstOrNull?.name;
+    final net = d.income - d.expense;
     return [
-      if (office != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('Office: $office', style: const TextStyle(fontSize: 13, color: AppColors.inkSoft))),
-      AccountsKpi(title: 'Account Balance', subtitle: asOn, cells: [('Accounts Payable', d.payable), ('Accounts Receivable', d.receivable)]),
-      AccountsKpi(title: 'Cash & Equivalent', subtitle: asOn, cells: [('Cash In Hand', d.cashInHand), ('Cash At Bank', d.cashAtBank)]),
-      AccountsKpi(title: 'Income & Expense', subtitle: period, cells: [('Income', d.income), ('Total Expense', -d.expense), ('Cash In Hand', d.periodCashInHand), ('Cash At Bank', d.periodCashAtBank)]),
-      AccountsKpi(title: 'Cashflow', subtitle: period, cells: [('Opening', d.opening), ('Receive', d.receive), ('Payments', d.payments), ('Closing', d.closing)]),
-      _Card(
+      DashFilterChip(text: office == null ? period : '$office · $period', onTap: _openFilter),
+      DashHero(
+        label: 'Cash & Equivalent',
+        caption: asOn,
+        value: _m(d.cashInHand + d.cashAtBank),
+        icon: Icons.account_balance_wallet_rounded,
+        stats: [('Cash In Hand', _m(d.cashInHand)), ('Cash At Bank', _m(d.cashAtBank))],
+      ),
+      DashHeading('Account Balance', caption: asOn),
+      DashGrid(children: [
+        DashStat(label: 'Accounts Receivable', value: _m(d.receivable), icon: Icons.call_received_rounded, color: dashGreen, note: 'Customers owe'),
+        DashStat(label: 'Accounts Payable', value: _m(d.payable), icon: Icons.call_made_rounded, color: dashRed, note: 'We owe'),
+      ]),
+      DashHeading('Income & Expense', caption: period),
+      DashGrid(children: [
+        DashStat(label: 'Income', value: _m(d.income), icon: Icons.trending_up_rounded, color: dashGreen),
+        DashStat(label: 'Total Expense', value: _m(-d.expense), icon: Icons.trending_down_rounded, color: dashRed),
+        DashStat(label: 'Cash In Hand', value: _m(d.periodCashInHand), icon: Icons.payments_rounded, color: dashAmber, note: 'Moved this period'),
+        DashStat(label: 'Cash At Bank', value: _m(d.periodCashAtBank), icon: Icons.account_balance_rounded, color: dashBlue, note: 'Moved this period'),
+      ]),
+      DashSection(
+        title: 'Cashflow',
+        subtitle: period,
+        icon: Icons.swap_vert_rounded,
+        color: dashTeal,
+        child: Column(children: [
+          _FlowRow(label: 'Opening', value: d.opening, icon: Icons.flag_outlined, color: dashMuted),
+          _FlowRow(label: 'Receive', value: d.receive, icon: Icons.add_rounded, color: dashGreen),
+          _FlowRow(label: 'Payments', value: d.payments, icon: Icons.remove_rounded, color: dashRed),
+          const Divider(height: 14, color: pageLine),
+          _FlowRow(label: 'Closing', value: d.closing, icon: Icons.drag_handle_rounded, color: dashBlue, bold: true),
+        ]),
+      ),
+      DashSection(
+        title: 'Net Result',
+        subtitle: 'Income less total expense',
+        icon: net >= 0 ? Icons.thumb_up_alt_outlined : Icons.warning_amber_rounded,
+        color: net >= 0 ? dashGreen : dashRed,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(_m(net), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: net >= 0 ? dashGreen : dashRed)),
+          const SizedBox(height: 10),
+          DashStackBar(parts: [(d.income, dashGreen), (d.expense, dashRed)]),
+          const SizedBox(height: 8),
+          const Wrap(spacing: 16, children: [DashDot(dashGreen, 'Income'), DashDot(dashRed, 'Expense')]),
+        ]),
+      ),
+      DashSection(
         title: 'Financial Ratio Analysis',
         subtitle: period,
-        child: Column(children: [
+        icon: Icons.analytics_outlined,
+        color: dashViolet,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           for (final (i, r) in d.ratios.indexed)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(border: i == d.ratios.length - 1 ? null : const Border(bottom: BorderSide(color: Color(0xFFE6EAF4)))),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                SizedBox(width: 40, child: Text(r.sl, style: const TextStyle(fontSize: 13, color: AppColors.inkSoft))),
-                Expanded(child: Text(r.name, style: TextStyle(fontSize: 15, fontWeight: r.header ? FontWeight.w600 : FontWeight.w400, color: AppColors.ink))),
-                const SizedBox(width: 8),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text(_ratio(r.value), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink)),
-                  Text(r.header ? 'Std' : 'Std ${r.std} · ${r.metric}', style: const TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+            if (r.header)
+              Container(
+                margin: EdgeInsets.only(top: i == 0 ? 0 : 12, bottom: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(color: const Color(0xFFF4F6FB), borderRadius: BorderRadius.circular(10)),
+                child: Text('${r.sl}  ${r.name}', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(children: [
+                  SizedBox(width: 38, child: Text(r.sl, style: const TextStyle(fontSize: 12.5, color: dashMuted))),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(r.name, style: const TextStyle(fontSize: 14.5, color: AppColors.ink)),
+                      Text('Std ${r.std} · ${r.metric}', style: const TextStyle(fontSize: 12, color: dashMuted)),
+                    ]),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 56),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: dashViolet.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10)),
+                    child: Text(_ratio(r.value), textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                  ),
                 ]),
-              ]),
-            ),
-          const SizedBox(height: 6),
+              ),
+          const SizedBox(height: 8),
           const Text('1.01–3.01 as the ERP works them out; 3.02–4.06 use the usual formulas on the same balances (days = days in the period).', style: TextStyle(fontSize: 11.5, color: AppColors.inkMuted)),
         ]),
       ),
-      _Card(
+      DashSection(
         title: 'Monthly Statistics',
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          DropdownButtonFormField<int>(
-            initialValue: _year ?? d.year,
-            decoration: salesFieldDecoration('Year'),
-            items: [for (final y in {..._years, d.year}.toList()..sort((a, b) => b.compareTo(a))) DropdownMenuItem(value: y, child: Text('$y'))],
-            onChanged: (v) {
-              setState(() => _year = v);
-              _load();
-            },
+        subtitle: 'Income and expense by month',
+        icon: Icons.bar_chart_rounded,
+        trailing: PopupMenuButton<int>(
+          tooltip: 'Year',
+          initialValue: _year ?? d.year,
+          onSelected: (v) {
+            setState(() => _year = v);
+            _load();
+          },
+          itemBuilder: (_) => [for (final y in {..._years, d.year}.toList()..sort((a, b) => b.compareTo(a))) PopupMenuItem(value: y, child: Text('$y'))],
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 36),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: pageLine)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('${_year ?? d.year}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.ink)),
+              const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: dashMuted),
+            ]),
           ),
-          const SizedBox(height: 14),
-          const Row(children: [
-            _Dot(Color(0xFF2563EB)),
-            SizedBox(width: 6),
-            Text('Income', style: TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-            SizedBox(width: 18),
-            _Dot(Color(0xFF7C3AED)),
-            SizedBox(width: 6),
-            Text('Expense', style: TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-          ]),
-          const SizedBox(height: 8),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Wrap(spacing: 16, children: [DashDot(dashBlue, 'Income'), DashDot(dashViolet, 'Expense')]),
+          const SizedBox(height: 12),
+          _MonthChart(rows: d.monthly),
+          const SizedBox(height: 10),
           ..._monthly(d),
         ]),
       ),
     ];
   }
 
+  /// The months with any figure, as rows: month, income and expense.
   List<Widget> _monthly(AccountsDashboard d) {
-    final maxIncome = d.monthly.fold(0.0, (m, r) => r.income > m ? r.income : m);
-    final maxExpense = d.monthly.fold(0.0, (m, r) => r.expense > m ? r.expense : m);
-    Widget bar(double v, double max, Color c) => ClipRRect(
-          borderRadius: BorderRadius.circular(6),
-          child: LinearProgressIndicator(value: max > 0 ? (v / max).clamp(0, 1).toDouble() : 0, minHeight: 9, color: c, backgroundColor: const Color(0xFFE8EDF7)),
-        );
+    final rows = [for (final r in d.monthly) if (r.income != 0 || r.expense != 0) r];
+    if (rows.isEmpty) return const [DashEmpty('No income or expense in this year')];
     return [
-      for (final r in d.monthly)
-        Padding(
+      const Padding(
+        padding: EdgeInsets.only(bottom: 4),
+        child: Row(children: [
+          Expanded(child: Text('Month', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dashMuted))),
+          Expanded(child: Text('Income', textAlign: TextAlign.end, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dashMuted))),
+          Expanded(child: Text('Expense', textAlign: TextAlign.end, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: dashMuted))),
+        ]),
+      ),
+      for (final r in rows)
+        Container(
           padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: const BoxDecoration(border: Border(top: BorderSide(color: pageLine))),
           child: Row(children: [
-            SizedBox(width: 40, child: Text(r.month, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft))),
-            Expanded(child: Column(children: [bar(r.income, maxIncome, const Color(0xFF2563EB)), const SizedBox(height: 8), bar(r.expense, maxExpense, const Color(0xFF7C3AED))])),
-            const SizedBox(width: 12),
-            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Text(_m(r.income), style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.ink)),
-              Text(_m(r.expense > 0 ? -r.expense : 0), style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: AppColors.ink)),
-            ]),
+            Expanded(child: Text(r.month, style: const TextStyle(fontSize: 14, color: AppColors.ink))),
+            Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: Text(_m(r.income), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink)))),
+            Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: Text(_m(r.expense > 0 ? -r.expense : 0), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.ink)))),
           ]),
         ),
     ];
   }
 }
 
-class _Dot extends StatelessWidget {
-  const _Dot(this.color);
+/// A step of the cashflow: a sign, its name and the amount.
+class _FlowRow extends StatelessWidget {
+  const _FlowRow({required this.label, required this.value, required this.icon, required this.color, this.bold = false});
+  final String label;
+  final double value;
+  final IconData icon;
   final Color color;
+  final bool bold;
 
   @override
-  Widget build(BuildContext context) => Container(width: 12, height: 12, decoration: BoxDecoration(color: color, shape: BoxShape.circle));
-}
-
-class _Card extends StatelessWidget {
-  const _Card({required this.title, this.subtitle, required this.child});
-  final String title;
-  final String? subtitle;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 16),
-        padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: const LinearGradient(colors: [Colors.white, Color(0xFFE8EEFC)], begin: Alignment.topCenter, end: Alignment.bottomCenter),
-          boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))],
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.ink)),
-          if (subtitle != null) Text(subtitle!, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft)),
-          const SizedBox(height: 10),
-          child,
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.10), shape: BoxShape.circle),
+            child: Icon(icon, size: 16, color: color),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(label, style: TextStyle(fontSize: 14.5, fontWeight: bold ? FontWeight.w700 : FontWeight.w500, color: AppColors.ink))),
+          Text(_m(value), style: TextStyle(fontSize: bold ? 16 : 15, fontWeight: bold ? FontWeight.w800 : FontWeight.w600, color: AppColors.ink)),
         ]),
       );
+}
+
+/// Twelve months side by side: an income and an expense bar each.
+class _MonthChart extends StatelessWidget {
+  const _MonthChart({required this.rows});
+  final List<({String month, double income, double expense})> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final most = rows.fold(0.0, (m, r) => [m, r.income.abs(), r.expense.abs()].reduce((a, b) => a > b ? a : b));
+    Widget bar(double v, Color c) => Container(
+          width: 7,
+          height: most > 0 ? 2 + 98 * (v.abs() / most) : 2,
+          decoration: BoxDecoration(color: c, borderRadius: const BorderRadius.vertical(top: Radius.circular(3))),
+        );
+    return SizedBox(
+      height: 124,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        for (final r in rows)
+          Expanded(
+            child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+              Row(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [bar(r.income, dashBlue), const SizedBox(width: 2), bar(r.expense, dashViolet)]),
+              const SizedBox(height: 6),
+              FittedBox(child: Text(r.month.length > 3 ? r.month.substring(0, 3) : r.month, style: const TextStyle(fontSize: 10.5, color: dashMuted))),
+            ]),
+          ),
+      ]),
+    );
+  }
 }
 
 class AccountsKpi extends StatelessWidget {
@@ -241,38 +330,26 @@ class AccountsKpi extends StatelessWidget {
   final List<(String, double)> cells;
 
   @override
-  Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 16),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24), boxShadow: const [BoxShadow(color: Color(0x141E1B4B), blurRadius: 12, offset: Offset(0, 4))]),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), gradient: const LinearGradient(colors: [Color(0xFFF4F7FE), Color(0xFFDDE6FA)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.ink)),
-            Text(subtitle, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-            const SizedBox(height: 10),
+  Widget build(BuildContext context) => DashSection(
+        title: title,
+        subtitle: subtitle,
+        child: Column(children: [
+          for (var i = 0; i < cells.length; i += 2)
             Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(14)),
-              child: Column(children: [
-                for (var i = 0; i < cells.length; i += 2)
-                  Padding(
-                    padding: EdgeInsets.only(top: i == 0 ? 0 : 10),
-                    child: Row(children: [
-                      for (final c in cells.skip(i).take(2))
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(c.$1, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft)),
-                            FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(_m(c.$2), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.ink))),
-                          ]),
-                        ),
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 10, bottom: i + 2 < cells.length ? 10 : 0),
+              decoration: BoxDecoration(border: i + 2 < cells.length ? const Border(bottom: BorderSide(color: pageLine)) : null),
+              child: Row(children: [
+                for (final c in cells.skip(i).take(2))
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(c.$1, style: const TextStyle(fontSize: 13, color: dashMuted)),
+                      const SizedBox(height: 2),
+                      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(_m(c.$2), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: AppColors.ink))),
                     ]),
                   ),
               ]),
             ),
-          ]),
-        ),
+        ]),
       );
 }
 

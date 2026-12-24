@@ -15,6 +15,15 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+// onnxruntime (SFace face match) still compiles against android-33, but the AndroidX libraries
+// the app brings in need 34+: compile it against the same SDK as the app.
+subprojects {
+    afterEvaluate {
+        if (project.name == "onnxruntime") {
+            project.extensions.configure<com.android.build.gradle.LibraryExtension>("android") { compileSdk = 36 }
+        }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }

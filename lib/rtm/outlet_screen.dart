@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -152,7 +153,13 @@ class OutletListScreen extends StatefulWidget {
 class _OutletListScreenState extends State<OutletListScreen> {
   late final _api = OutletApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, store: ProfilePhotos.store);
   List<OutletRow>? _rows;
+
+  /// Today's Route (SR Calendar Setup): the list shows only its outlets.
+  String? _route;
   String? _error;
+  String _search = '';
+  final _searchText = TextEditingController();
+  _ListFilter _filter = _ListFilter.all;
 
   @override
   void initState() {
@@ -160,11 +167,22 @@ class _OutletListScreenState extends State<OutletListScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _searchText.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     setState(() => _error = null);
     try {
-      final rows = await _api.list();
-      if (mounted) setState(() => _rows = rows);
+      final today = await _api.listToday();
+      if (mounted) {
+        setState(() {
+          _rows = today.rows;
+          _route = today.route;
+        });
+      }
     } on OutletException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -173,13 +191,20 @@ class _OutletListScreenState extends State<OutletListScreen> {
   Future<void> _create() async {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => CreateOutletScreen(api: _api, locator: _locator, photo: widget.photo ?? _takePhoto, document: widget.document ?? _pickDocument),
+        builder: (_) => CreateOutletScreen(
+          api: _api,
+          locator: _locator,
+          watch: widget.locator == null ? () => watchFixes(refuseMock: true) : null,
+          photo: widget.photo ?? _takePhoto,
+          document: widget.document ?? _pickDocument,
+        ),
       ),
     );
     if (saved == true && mounted) await _load();
   }
 
-  Locator get _locator => widget.locator ?? () => locateMe(refuseMock: true);
+  /// The best GPS reading of several seconds: one reading jumps between ±15 m and ±40 m at the same spot.
+  Locator get _locator => widget.locator ?? () => locateBest(refuseMock: true);
 
   void _say(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
@@ -235,6 +260,11 @@ class _OutletListScreenState extends State<OutletListScreen> {
   @override
   Widget build(BuildContext context) {
     final rows = _rows;
+    final all = rows ?? const <OutletRow>[];
+    final shown = [
+      for (final o in all)
+        if (_matches(_filter, o) && (_search.isEmpty || '${o.name} ${o.nameBn ?? ''} ${o.code} ${o.phone ?? ''} ${o.ownerName ?? ''}'.toLowerCase().contains(_search.toLowerCase()))) o,
+    ];
     return Scaffold(
       floatingActionButton: _OutletButton(onPressed: _create),
       body: RtmCanvas(
@@ -253,12 +283,70 @@ class _OutletListScreenState extends State<OutletListScreen> {
                           padding: EdgeInsets.fromLTRB(16, 16, 16, 100 + MediaQuery.paddingOf(context).bottom),
                           children: [
                             if (_error != null) HrProblem(text: _error!, onRetry: _load),
-                            if (rows != null && rows.isEmpty) const _Empty(),
-                            for (final o in rows ?? const <OutletRow>[])
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: OutletCard(outlet: o, onResubmit: o.mine && o.status == 'REJECTED' ? () => _resubmit(o) : null, onCheckDistance: () => _checkDistance(o), onSetLocation: () => _setLocation(o), onTap: () => OutletDetailsScreen.open(context, widget.auth, o.id)),
-                              ),
+                            if (rows != null) ...[
+                              _RouteBanner(route: _route, outlets: all),
+                              const SizedBox(height: 12),
+                              if (all.isNotEmpty) ...[
+                                TextField(
+                                  controller: _searchText,
+                                  onChanged: (v) => setState(() => _search = v.trim()),
+                                  decoration: InputDecoration(
+                                    hintText: 'Search name, code, phone or owner',
+                                    prefixIcon: const Icon(Icons.search_rounded),
+                                    suffixIcon: _search.isEmpty
+                                        ? null
+                                        : IconButton(
+                                            tooltip: 'Clear search',
+                                            onPressed: () => setState(() {
+                                              _searchText.clear();
+                                              _search = '';
+                                            }),
+                                            icon: const Icon(Icons.close_rounded),
+                                          ),
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: rtmLine)),
+                                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: const BorderSide(color: rtmLine)),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final f in _ListFilter.values)
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 8),
+                                          child: ChoiceChip(
+                                            label: Text('${_listFilterNames[f]} ${all.where((o) => _matches(f, o)).length}'),
+                                            selected: _filter == f,
+                                            showCheckmark: false,
+                                            selectedColor: AppColors.accent,
+                                            backgroundColor: Colors.white,
+                                            side: BorderSide(color: _filter == f ? AppColors.accent : rtmLine),
+                                            labelStyle: TextStyle(color: _filter == f ? Colors.white : AppColors.inkSoft, fontWeight: FontWeight.w600),
+                                            shape: const StadiumBorder(),
+                                            onSelected: (_) => setState(() => _filter = f),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                              ],
+                              if (all.isEmpty) const _Empty(),
+                              if (all.isNotEmpty && shown.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 24),
+                                  child: Text('No outlet matches.', textAlign: TextAlign.center, style: TextStyle(fontSize: 14.5, color: AppColors.inkMuted)),
+                                ),
+                              for (final o in shown)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 12),
+                                  child: OutletCard(outlet: o, onResubmit: o.mine && o.status == 'REJECTED' ? () => _resubmit(o) : null, onCheckDistance: () => _checkDistance(o), onSetLocation: () => _setLocation(o), onTap: () => OutletDetailsScreen.open(context, widget.auth, o.id)),
+                                ),
+                            ],
                           ],
                         ),
                       ),
@@ -266,6 +354,99 @@ class _OutletListScreenState extends State<OutletListScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+enum _ListFilter { all, approved, pending, rejected, noLocation }
+
+const _listFilterNames = {_ListFilter.all: 'All', _ListFilter.approved: 'Approved', _ListFilter.pending: 'Pending', _ListFilter.rejected: 'Rejected', _ListFilter.noLocation: 'No location'};
+
+bool _matches(_ListFilter f, OutletRow o) => switch (f) {
+  _ListFilter.all => true,
+  _ListFilter.approved => o.status == 'APPROVED',
+  _ListFilter.pending => o.status == 'PENDING',
+  _ListFilter.rejected => o.status == 'REJECTED',
+  _ListFilter.noLocation => o.latitude == null || o.longitude == null,
+};
+
+/// Today's Route and how its outlets stand.
+class _RouteBanner extends StatelessWidget {
+  const _RouteBanner({required this.route, required this.outlets});
+  final String? route;
+  final List<OutletRow> outlets;
+
+  @override
+  Widget build(BuildContext context) {
+    int count(bool Function(OutletRow) test) => outlets.where(test).length;
+    Widget stat(String label, int n, Color dot) => Expanded(
+      child: Row(
+        children: [
+          Container(width: 8, height: 8, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: '$n ', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                TextSpan(text: label, style: TextStyle(color: Colors.white.withValues(alpha: 0.85))),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFF2B3FC7), Color(0xFF5B3FE0)]),
+        boxShadow: const [BoxShadow(color: Color(0x332B3FC7), blurRadius: 16, offset: Offset(0, 6))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(route == null ? 'YOUR OUTLETS' : "TODAY'S ROUTE", style: TextStyle(fontSize: 12, letterSpacing: 1, fontWeight: FontWeight.w600, color: Colors.white.withValues(alpha: 0.8))),
+                    const SizedBox(height: 4),
+                    Text(route ?? 'All areas', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(14)),
+                child: Column(
+                  children: [
+                    Text('${outlets.length}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white)),
+                    Text(outlets.length == 1 ? 'outlet' : 'outlets', style: TextStyle(fontSize: 11.5, color: Colors.white.withValues(alpha: 0.85))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (route == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('No route is set for you today in SR Calendar Setup.', style: TextStyle(fontSize: 12.5, color: Colors.white.withValues(alpha: 0.85))),
+            ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              stat('approved', count((o) => o.status == 'APPROVED'), const Color(0xFF6EE7B7)),
+              stat('pending', count((o) => o.status == 'PENDING'), const Color(0xFFFCD34D)),
+              stat('no location', count((o) => o.latitude == null || o.longitude == null), const Color(0xFFFDA4AF)),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -339,7 +520,8 @@ class _Empty extends StatelessWidget {
   );
 }
 
-/// An outlet: name, code and approval status, owner, area and distributor.
+/// An outlet: name, code and approval status, owner, area and distributor, and what to do
+/// about its location.
 class OutletCard extends StatelessWidget {
   const OutletCard({super.key, required this.outlet, this.onResubmit, this.onCheckDistance, this.onSetLocation, this.onTap});
   final OutletRow outlet;
@@ -352,113 +534,142 @@ class OutletCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final o = outlet;
     final color = _statusColor(o.status);
+    final located = o.latitude != null && o.longitude != null;
+    final initial = o.name.trim().isEmpty ? '?' : o.name.trim()[0].toUpperCase();
     Widget line(IconData icon, String text) => Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 16, color: AppColors.accent),
+          Icon(icon, size: 16, color: AppColors.inkMuted),
           const SizedBox(width: 8),
-          Expanded(
-            child: Text(text, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-          ),
+          Expanded(child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft))),
         ],
       ),
     );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: Colors.white,
-          border: Border.all(color: rtmLine),
-          boxShadow: const [BoxShadow(color: Color(0x0F0F172A), blurRadius: 10, offset: Offset(0, 4))],
+    Widget action(String label, IconData icon, VoidCallback? onPressed, {Color? tint}) => Expanded(
+      child: TextButton.icon(
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          foregroundColor: tint ?? AppColors.accent,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        o.name,
-                        style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: AppColors.ink),
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ),
+    );
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: rtmLine)),
+          child: Stack(
+            children: [
+              Positioned(left: 0, top: 0, bottom: 0, width: 5, child: ColoredBox(color: color)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(19, 14, 14, 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(13)),
+                          child: Text(initial, style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: color)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(o.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                              if (o.nameBn != null) Text(o.nameBn!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, color: AppColors.inkSoft)),
+                              Text([o.code, ?o.phone].join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                          child: Text(_statusLabel(o.status), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: color)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    if (o.ownerName != null) line(Icons.person_outline_rounded, o.ownerName!),
+                    if (o.area != null) line(Icons.alt_route_rounded, o.area!),
+                    if (o.address != null) line(Icons.home_work_outlined, o.address!),
+                    line(Icons.local_shipping_outlined, o.distributor),
+                    if (!located)
+                      Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(color: AppColors.danger.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(12)),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.location_off_outlined, size: 16, color: AppColors.danger),
+                            SizedBox(width: 8),
+                            Expanded(child: Text('No location saved: orders cannot be taken yet.', style: TextStyle(fontSize: 13, color: AppColors.danger))),
+                          ],
+                        ),
                       ),
-                      if (o.nameBn != null) Text(o.nameBn!, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-                      Text(o.code, style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
-                    ],
-                  ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Created ${leaveDate(o.createdAt.toUtc().add(const Duration(hours: 6)))}${o.files > 0 ? ' · ${o.files} file${o.files == 1 ? '' : 's'}' : ''}${o.approvedBy != null && o.status != 'PENDING' ? ' · ${_statusLabel(o.status)} by ${o.approvedBy}' : ''}',
+                        style: const TextStyle(fontSize: 12, color: AppColors.inkMuted),
+                      ),
+                    ),
+                    const Divider(height: 16),
+                    Row(
+                      children: [
+                        if (located) ...[
+                          action('Google Maps', Icons.map_outlined, () => openInGoogleMaps(o.latitude!, o.longitude!)),
+                          if (onCheckDistance != null) action('Check distance', Icons.my_location_rounded, onCheckDistance),
+                        ] else if (onSetLocation != null)
+                          action('Set location', Icons.add_location_alt_outlined, onSetLocation, tint: AppColors.danger),
+                        if (onResubmit != null) action('Send again', Icons.send_rounded, onResubmit),
+                      ],
+                    ),
+                  ],
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-                  child: Text(
-                    _statusLabel(o.status),
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: color),
-                  ),
-                ),
-              ],
-            ),
-            if (o.ownerName != null || o.phone != null) line(Icons.person_outline_rounded, [?o.ownerName, ?o.phone].join(' · ')),
-            if (o.area != null) line(Icons.place_outlined, o.area!),
-            if (o.address != null) line(Icons.home_work_outlined, o.address!),
-            line(Icons.local_shipping_outlined, o.distributor),
-            const SizedBox(height: 8),
-            if (o.latitude != null && o.longitude != null)
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  OutlinedButton.icon(onPressed: () => openInGoogleMaps(o.latitude!, o.longitude!), icon: const Icon(Icons.map_outlined, size: 18), label: const Text('Google Maps')),
-                  if (onCheckDistance != null) OutlinedButton.icon(onPressed: onCheckDistance, icon: const Icon(Icons.my_location_rounded, size: 18), label: const Text('Check distance')),
-                ],
-              )
-            else
-              Row(
-                children: [
-                  const Icon(Icons.location_off_outlined, size: 16, color: AppColors.danger),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text('No location saved: orders cannot be taken yet.', style: TextStyle(fontSize: 13, color: AppColors.danger)),
-                  ),
-                  if (onSetLocation != null) TextButton(onPressed: onSetLocation, child: const Text('Set location')),
-                ],
               ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Created ${leaveDate(o.createdAt.toUtc().add(const Duration(hours: 6)))}${o.files > 0 ? ' · ${o.files} file${o.files == 1 ? '' : 's'}' : ''}${o.approvedBy != null && o.status != 'PENDING' ? ' · ${_statusLabel(o.status)} by ${o.approvedBy}' : ''}',
-                    style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted),
-                  ),
-                ),
-                if (onResubmit != null) TextButton.icon(onPressed: onResubmit, icon: const Icon(Icons.send_rounded, size: 16), label: const Text('Send again')),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// Create Outlet Setup: the ERP's Outlet Create form, two fields to a row.
+/// Create Outlet Setup: the ERP's Outlet Create form in sections (location, outlet, owner,
+/// area, address, pictures; optional details folded away).
 class CreateOutletScreen extends StatefulWidget {
-  const CreateOutletScreen({super.key, required this.api, required this.locator, required this.photo, required this.document, this.place});
+  const CreateOutletScreen({super.key, required this.api, required this.locator, this.watch, required this.photo, required this.document, this.place, this.areaOf});
   final OutletApi api;
   final Locator locator;
+
+  /// The live GPS. With it the screen keeps listening while the user stands at the outlet and
+  /// the pin only gets more accurate; without it (tests) [locator] is read once.
+  final Stream<Fix> Function()? watch;
   final PhotoPicker photo;
   final DocumentPicker document;
 
   /// Turns the position into an address for an empty Address field.
   final Future<String?> Function(double lat, double lng)? place;
+
+  /// The division, district and localities of the position, to pick empty Division / District /
+  /// Thana from (see [OutletForm.matchPlace]).
+  final Future<({String? division, String? district, List<String?> localities})?> Function(double lat, double lng)? areaOf;
 
   @override
   State<CreateOutletScreen> createState() => _CreateOutletScreenState();
@@ -478,8 +689,18 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
   final _documents = <OutletFile>[];
   bool _locating = false;
   String? _locationError;
+  StreamSubscription<Fix>? _gps;
+  Timer? _gpsStop;
+  bool _more = false;
+
+  /// Base Point and Route are today's Route in SR Calendar Setup and cannot be changed.
+  bool get _routeLocked => _form?.dayRoute != null;
   bool _saving = false;
   String? _error;
+
+  /// The live GPS stops once the pin is this accurate, or after [_gpsWindow].
+  static const _gpsGoal = 10.0;
+  static const _gpsWindow = Duration(seconds: 45);
 
   TextEditingController _c(String key) => _controllers.putIfAbsent(key, TextEditingController.new);
 
@@ -487,11 +708,13 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
   void initState() {
     super.initState();
     _load();
-    _locate();
+    _startGps();
   }
 
   @override
   void dispose() {
+    _gps?.cancel();
+    _gpsStop?.cancel();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -504,10 +727,93 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
       final form = await widget.api.form();
       if (!mounted) return;
       setState(() => _form = form);
-      if (form.basePoints.length == 1) await _pickBase(form.basePoints.single.id);
+      final route = form.dayRoute;
+      if (route != null) {
+        setState(() {
+          _basePoint = form.baseOf(route.id);
+          _route = route.id;
+          _market = null;
+        });
+        await _refreshDistributors();
+      } else if (form.basePoints.length == 1) {
+        await _pickBase(form.basePoints.single.id);
+      }
+      final fix = _currentFix;
+      if (fix != null) await _fillArea(fix);
     } on OutletException catch (e) {
       if (mounted) setState(() => _loadError = e.message);
     }
+  }
+
+  Fix? get _currentFix => _input.latitude == null || _input.longitude == null || _input.locationAccuracy == null ? null : (lat: _input.latitude!, lng: _input.longitude!, accuracy: _input.locationAccuracy!);
+
+  /// Takes the outlet's location: the live GPS when there is one, else one reading.
+  void _startGps() {
+    final watch = widget.watch;
+    if (watch == null) {
+      _locate();
+      return;
+    }
+    _gps?.cancel();
+    _gpsStop?.cancel();
+    setState(() {
+      _locating = true;
+      _locationError = null;
+    });
+    _gps = watch().listen(_onFix, onError: (Object e) {
+      if (!mounted) return;
+      setState(() => _locationError = e is LocationException ? e.message : 'Could not read your location.');
+      _stopGps();
+    });
+    _gpsStop = Timer(_gpsWindow, _stopGps);
+  }
+
+  void _stopGps() {
+    _gps?.cancel();
+    _gps = null;
+    _gpsStop?.cancel();
+    _gpsStop = null;
+    if (mounted && _locating) setState(() => _locating = false);
+  }
+
+  /// A live reading: kept only when it is more accurate (see [keepBetterFix]).
+  void _onFix(Fix f) {
+    if (!mounted) return;
+    final first = _currentFix == null;
+    final p = keepBetterFix(_currentFix, f);
+    setState(() {
+      _input.latitude = p.lat;
+      _input.longitude = p.lng;
+      _input.locationAccuracy = p.accuracy;
+      _locationError = null;
+    });
+    if (p.accuracy <= _gpsGoal) _stopGps();
+    if (first) _fillAddress(p);
+  }
+
+  Future<void> _fillAddress(Fix p) async {
+    await _fillArea(p);
+    if (_c('address').text.trim().isNotEmpty) return;
+    final address = await (widget.place ?? placeOf)(p.lat, p.lng);
+    if (address != null && mounted && _c('address').text.trim().isEmpty) _c('address').text = address;
+  }
+
+  bool _areaFilled = false;
+
+  /// Picks Division / District / Thana from the phone's location, once, where they are still
+  /// empty and the names match the lists exactly; the user can change them.
+  Future<void> _fillArea(Fix p) async {
+    final form = _form;
+    if (form == null || _areaFilled || _division != null || _input.districtId != null) return;
+    _areaFilled = true;
+    final place = await (widget.areaOf ?? adminAreaOf)(p.lat, p.lng);
+    if (place == null || !mounted || _division != null || _input.districtId != null) return;
+    final m = form.matchPlace(division: place.division, district: place.district, localities: place.localities);
+    setState(() {
+      _division = m.division;
+      _input.districtId = m.districtId;
+      _input.thanaId = m.thanaId;
+    });
   }
 
   Future<void> _locate() async {
@@ -516,17 +822,17 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
       _locationError = null;
     });
     try {
-      final p = await widget.locator();
+      final read = await widget.locator();
       if (!mounted) return;
+      // A refresh at the same spot never swaps a good pin for a worse reading.
+      final had = _input.latitude == null || _input.longitude == null || _input.locationAccuracy == null ? null : (lat: _input.latitude!, lng: _input.longitude!, accuracy: _input.locationAccuracy!);
+      final p = keepBetterFix(had, read);
       setState(() {
         _input.latitude = p.lat;
         _input.longitude = p.lng;
         _input.locationAccuracy = p.accuracy;
       });
-      if (_c('address').text.trim().isEmpty) {
-        final address = await (widget.place ?? placeOf)(p.lat, p.lng);
-        if (address != null && mounted && _c('address').text.trim().isEmpty) _c('address').text = address;
-      }
+      await _fillAddress(p);
     } on LocationException catch (e) {
       if (mounted) setState(() => _locationError = e.message);
     } catch (_) {
@@ -579,6 +885,10 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
   void _addArea() {
     final id = _picked;
     if (id == null) return;
+    if (_route == null) {
+      setState(() => _error = OutletApi.routeRequired);
+      return;
+    }
     if (_areas.any((a) => a.id == id)) {
       setState(() => _error = 'The same area is added twice.');
       return;
@@ -637,7 +947,8 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
       ..nid = _c('nid').text
       ..email = _c('email').text
       ..areaNodeIds = _areaIds;
-    final problem = OutletApi.problemOf(i);
+    final bases = {for (final b in _form?.basePoints ?? const <AreaNode>[]) b.id};
+    final problem = OutletApi.problemOf(i) ?? (i.areaNodeIds.isEmpty || i.areaNodeIds.any(bases.contains) ? OutletApi.routeRequired : null);
     if (problem != null) {
       setState(() => _error = problem);
       return;
@@ -665,77 +976,136 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
 
   // ── Fields ──
 
-  static final _fieldShape = BorderRadius.circular(18);
+  static final _fieldShape = BorderRadius.circular(14);
 
-  InputDecoration _decoration(String label, {Widget? suffix}) => InputDecoration(
+  InputDecoration _decoration(String label, {Widget? suffix, String? hint}) => InputDecoration(
     labelText: label,
+    hintText: hint,
     floatingLabelBehavior: FloatingLabelBehavior.auto,
     filled: true,
-    fillColor: Colors.white,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+    fillColor: AppColors.canvas,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
     suffixIcon: suffix,
-    border: OutlineInputBorder(
-      borderRadius: _fieldShape,
-      borderSide: const BorderSide(color: AppColors.line),
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: _fieldShape,
-      borderSide: BorderSide(color: rtmLine),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: _fieldShape,
-      borderSide: const BorderSide(color: AppColors.accent, width: 1.4),
+    border: OutlineInputBorder(borderRadius: _fieldShape, borderSide: const BorderSide(color: AppColors.line)),
+    enabledBorder: OutlineInputBorder(borderRadius: _fieldShape, borderSide: const BorderSide(color: AppColors.line)),
+    disabledBorder: OutlineInputBorder(borderRadius: _fieldShape, borderSide: BorderSide(color: AppColors.line.withValues(alpha: 0.6))),
+    focusedBorder: OutlineInputBorder(borderRadius: _fieldShape, borderSide: const BorderSide(color: AppColors.accent, width: 1.4)),
+  );
+
+  /// One field on its own line (labels are never cut on a narrow phone).
+  Widget _field(Widget child) => Padding(padding: const EdgeInsets.only(bottom: 12), child: child);
+
+  Widget _text(String key, String label, {TextInputType? keyboard, int maxLength = 150, int lines = 1, String? hint, TextCapitalization caps = TextCapitalization.none}) => _field(
+    TextField(
+      controller: _c(key),
+      enabled: !_saving,
+      keyboardType: keyboard,
+      textCapitalization: caps,
+      maxLines: lines,
+      minLines: 1,
+      maxLength: maxLength,
+      buildCounter: (_, {required currentLength, required isFocused, required maxLength}) => null,
+      decoration: _decoration(label, hint: hint),
     ),
   );
 
-  Widget _text(String key, String label, {TextInputType? keyboard, int maxLength = 150, int lines = 1}) =>
-      TextField(controller: _c(key), enabled: !_saving, keyboardType: keyboard, maxLines: lines, minLines: 1, inputFormatters: null, maxLength: maxLength, buildCounter: (_, {required currentLength, required isFocused, required maxLength}) => null, decoration: _decoration(label));
-
   /// A picker field: tapping opens a searchable list.
-  Widget _select<T>(String label, T? value, List<(T, String)> options, ValueChanged<T?> onChanged, {bool clearable = true}) {
+  Widget _select<T>(String label, T? value, List<(T, String)> options, ValueChanged<T?> onChanged, {bool clearable = true, String? hint, bool locked = false}) {
     final selected = options.where((o) => o.$1 == value).firstOrNull?.$2;
-    final enabled = options.isNotEmpty && !_saving;
-    return InkWell(
-      borderRadius: _fieldShape,
-      onTap: enabled
-          ? () async {
-              final picked = await showModalBottomSheet<(T?,)>(
-                context: context,
-                isScrollControlled: true,
-                showDragHandle: true,
-                builder: (_) => OptionSheet<T>(title: label, options: options, value: value, clearable: clearable),
-              );
-              if (picked != null) onChanged(picked.$1);
-            }
-          : null,
-      child: InputDecorator(
-        isEmpty: selected == null,
-        decoration: _decoration(label, suffix: Icon(Icons.expand_more_rounded, color: enabled ? AppColors.inkSoft : AppColors.line)).copyWith(enabled: enabled),
-        child: Text(
-          selected ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 16, color: AppColors.ink),
+    final enabled = options.isNotEmpty && !_saving && !locked;
+    return _field(
+      InkWell(
+        borderRadius: _fieldShape,
+        onTap: enabled
+            ? () async {
+                final picked = await showModalBottomSheet<(T?,)>(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (_) => OptionSheet<T>(title: label, options: options, value: value, clearable: clearable),
+                );
+                if (picked != null) onChanged(picked.$1);
+              }
+            : null,
+        child: InputDecorator(
+          isEmpty: selected == null,
+          decoration: _decoration(label, hint: enabled || locked ? null : hint, suffix: Icon(locked ? Icons.lock_outline_rounded : Icons.expand_more_rounded, size: locked ? 18 : null, color: enabled ? AppColors.inkSoft : AppColors.inkMuted)).copyWith(enabled: enabled || locked),
+          child: Text(selected ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, color: AppColors.ink)),
         ),
       ),
     );
   }
 
-  /// Whether the GPS is good enough to save the outlet's location.
-  Widget _gpsNote(double? accuracy) {
-    final good = accuracy != null && accuracy <= outletPinAccuracyM;
-    final color = good ? AppColors.success : AppColors.danger;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+  /// A card of the form: an icon, a title, a line saying what it is for, and its fields.
+  Widget _section({required IconData icon, required String title, String? subtitle, required List<Widget> children, Widget? trailing}) => Container(
+    margin: const EdgeInsets.only(bottom: 14),
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: rtmLine),
+      boxShadow: [BoxShadow(color: AppColors.ink.withValues(alpha: 0.04), blurRadius: 12, offset: const Offset(0, 4))],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: AppColors.accentSoft, borderRadius: BorderRadius.circular(11)),
+              child: Icon(icon, size: 20, color: AppColors.accent),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.ink)),
+                  if (subtitle != null) Text(subtitle, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+        const SizedBox(height: 14),
+        ...children,
+      ],
+    ),
+  );
+
+  /// How the outlet's location stands: finding, improving, ready, or too weak.
+  Widget _gpsStatus() {
+    final accuracy = _input.locationAccuracy;
+    final hasFix = _input.latitude != null && _input.longitude != null && accuracy != null;
+    final good = hasFix && accuracy <= outletPinAccuracyM;
+    final (Color color, IconData icon, String title, String detail) = switch (()) {
+      _ when _locationError != null => (AppColors.danger, Icons.location_off_rounded, 'No location', _locationError!),
+      _ when !hasFix => (AppColors.warning, Icons.gps_not_fixed_rounded, 'Finding your location…', 'Stand at the outlet and keep the phone still.'),
+      _ when good && _locating => (AppColors.success, Icons.gps_fixed_rounded, 'Location ready · ±${accuracy.round()} m', 'Still sharpening it. You can fill in the form now.'),
+      _ when good => (AppColors.success, Icons.gps_fixed_rounded, 'Location ready · ±${accuracy.round()} m', 'Orders will be allowed within $orderRadiusM m of this pin.'),
+      _ when _locating => (AppColors.warning, Icons.gps_not_fixed_rounded, 'Improving GPS · ±${accuracy.round()} m', 'Hold still at the outlet, near the door or outside. It usually takes a few seconds.'),
+      _ => (AppColors.danger, Icons.gps_off_rounded, 'GPS ±${accuracy.round()} m is not accurate enough.', 'Step outside near the outlet and tap Refresh until it is within $outletPinAccuracyM m.'),
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(14), border: Border.all(color: color.withValues(alpha: 0.25))),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(good ? Icons.gps_fixed_rounded : Icons.gps_not_fixed_rounded, size: 18, color: color),
-          const SizedBox(width: 8),
+          if (_locating && !good) SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: color)) else Icon(icon, size: 22, color: color),
+          const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              good ? 'GPS ±${accuracy.round()} m. Stand at the outlet: orders will only be allowed within $orderRadiusM m of this point.' : 'GPS ±${accuracy?.round() ?? '?'} m is not accurate enough. Step outside near the outlet and refresh until it is within $outletPinAccuracyM m.',
-              style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w500),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: color)),
+                const SizedBox(height: 2),
+                Text(detail, style: const TextStyle(fontSize: 13, color: AppColors.inkSoft)),
+              ],
             ),
           ),
         ],
@@ -743,51 +1113,73 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
     );
   }
 
-  Widget _row(Widget a, [Widget? b]) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: a),
-        const SizedBox(width: 12),
-        Expanded(child: b ?? const SizedBox()),
-      ],
+  Widget _locationSection() => _section(
+    icon: Icons.my_location_rounded,
+    title: 'Outlet location',
+    subtitle: 'Taken from your phone at the outlet',
+    trailing: TextButton.icon(
+      onPressed: _locating || _saving ? null : _startGps,
+      icon: const Icon(Icons.refresh_rounded, size: 18),
+      label: const Text('Refresh'),
     ),
+    children: [
+      _gpsStatus(),
+      if (_input.latitude != null && _input.longitude != null) ...[
+        OutletMap(lat: _input.latitude!, lng: _input.longitude!, accuracy: _input.locationAccuracy, height: 170),
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 4),
+          child: Row(
+            children: [
+              const Icon(Icons.place_outlined, size: 16, color: AppColors.inkMuted),
+              const SizedBox(width: 4),
+              Flexible(child: Text(_input.latitude!.toStringAsFixed(7), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted))),
+              const Text(', ', style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+              Flexible(child: Text(_input.longitude!.toStringAsFixed(7), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted))),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Open in Google Maps',
+                onPressed: () => openInGoogleMaps(_input.latitude!, _input.longitude!),
+                icon: const Icon(Icons.map_outlined, size: 20, color: AppColors.accent),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ],
   );
 
-  Widget _chipButton(String label, IconData icon, VoidCallback? onTap) => Material(
-    color: AppColors.accentSoft,
-    borderRadius: BorderRadius.circular(18),
-    child: InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: _saving ? null : onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: AppColors.accentStrong),
-              ),
+  /// A large tappable tile: the outlet picture, or a document to attach.
+  Widget _attachTile({required IconData icon, required String title, required String subtitle, required VoidCallback? onTap, bool done = false}) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Material(
+      color: done ? AppColors.success.withValues(alpha: 0.08) : AppColors.accentSoft,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: _saving ? null : onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                Icon(done ? Icons.check_circle_rounded : icon, color: done ? AppColors.success : AppColors.accent, size: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: done ? AppColors.success : AppColors.accentStrong)),
+                      Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, color: AppColors.inkMuted),
+              ],
             ),
-            const SizedBox(width: 8),
-            Icon(icon, color: AppColors.accent, size: 22),
-          ],
+          ),
         ),
       ),
-    ),
-  );
-
-  Widget _readonly(String text) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
-    decoration: BoxDecoration(color: AppColors.line.withValues(alpha: 0.7), borderRadius: _fieldShape),
-    child: Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 15.5, color: AppColors.inkSoft),
     ),
   );
 
@@ -795,17 +1187,33 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
     children: [
       Icon(f.mimeType == 'application/pdf' ? Icons.picture_as_pdf_rounded : Icons.image_rounded, size: 18, color: AppColors.accent),
       const SizedBox(width: 8),
-      Expanded(
-        child: Text(
-          f.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 14, color: AppColors.inkSoft),
-        ),
-      ),
-      IconButton(tooltip: 'Remove ${f.name}', visualDensity: VisualDensity.compact, onPressed: _saving ? null : onRemove, icon: const Icon(Icons.close_rounded, size: 18)),
+      Expanded(child: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft))),
+      IconButton(tooltip: 'Remove ${f.name}', onPressed: _saving ? null : onRemove, icon: const Icon(Icons.close_rounded, size: 20)),
     ],
   );
+
+  Widget _distributorLine() {
+    final list = _distributors;
+    if (list == null) return const SizedBox.shrink();
+    if (list.length > 1) return _select('Distributor *', _input.distributorId, [for (final d in list) (d.id, d.label)], (v) => setState(() => _input.distributorId = v));
+    final ok = list.length == 1;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(ok ? Icons.local_shipping_outlined : Icons.error_outline_rounded, size: 18, color: ok ? AppColors.inkMuted : AppColors.danger),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              ok ? 'Distributor: ${list.single.label}' : 'No distributor is set for this Base Point.',
+              style: TextStyle(fontSize: 13.5, color: ok ? AppColors.inkSoft : AppColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -821,204 +1229,191 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
                     ? Center(
                         child: _loadError == null
                             ? const LogoLoader()
-                            : Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: HrProblem(text: _loadError!, onRetry: _load),
-                              ),
+                            : Padding(padding: const EdgeInsets.all(16), child: HrProblem(text: _loadError!, onRetry: _load)),
                       )
                     : ListView(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
                         children: [
-                          _row(_text('phone', 'Contact Number *', keyboard: TextInputType.phone, maxLength: 30), _text('name', 'Outlet Name *')),
-                          _row(_text('nameBn', 'আউটলেটের নাম (বাংলা)'), _text('partner', 'Partner Code', maxLength: 30)),
-                          _row(_text('limit', 'Credit Limit', keyboard: const TextInputType.numberWithOptions(decimal: true), maxLength: 15), _select('Outlet Category', _input.category, [for (final c in form.categories) (c, c)], (v) => setState(() => _input.category = v))),
-                          _row(
-                            _select('Business Type', _input.businessType, [for (final b in form.businessTypes) (b, b)], (v) => setState(() => _input.businessType = v)),
-                            _select(
-                              'Division',
-                              _division,
-                              [for (final d in form.divisions) (d, d)],
-                              (v) => setState(() {
-                                _division = v;
-                                if (_input.districtId != null && !form.districtsOf(v).any((d) => d.id == _input.districtId)) {
-                                  _input.districtId = null;
-                                  _input.thanaId = null;
-                                }
-                              }),
-                            ),
-                          ),
-                          _row(
-                            _select(
-                              'District',
-                              _input.districtId,
-                              [for (final d in form.districtsOf(_division)) (d.id, d.name)],
-                              (v) => setState(() {
-                                _input.districtId = v;
-                                _input.thanaId = null;
-                                if (v != null) _division = form.districts.firstWhere((d) => d.id == v).division;
-                              }),
-                            ),
-                            _select('Thana/Upazila', _input.thanaId, [for (final t in form.thanasOf(_input.districtId)) (t.id, t.name)], (v) => setState(() => _input.thanaId = v)),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Row(
-                              children: [
-                                Expanded(child: _readonly(_input.latitude?.toStringAsFixed(7) ?? (_locating ? 'Locating…' : 'Latitude'))),
-                                const SizedBox(width: 12),
-                                Expanded(child: _readonly(_input.longitude?.toStringAsFixed(7) ?? (_locating ? 'Locating…' : 'Longitude'))),
-                                const SizedBox(width: 12),
-                                Material(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(14),
-                                  child: IconButton(
-                                    tooltip: 'Refresh location',
-                                    onPressed: _locating || _saving ? null : _locate,
-                                    icon: _locating ? const SizedBox(width: 20, height: 20, child: LogoLoader()) : const Icon(Icons.refresh_rounded, color: AppColors.accent),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_locationError != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Text(_locationError!, style: const TextStyle(fontSize: 13, color: AppColors.danger)),
-                            ),
-                          if (_input.latitude != null && _input.longitude != null) ...[
-                            _gpsNote(_input.locationAccuracy),
-                            OutletMap(lat: _input.latitude!, lng: _input.longitude!, accuracy: _input.locationAccuracy),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(onPressed: () => openInGoogleMaps(_input.latitude!, _input.longitude!), icon: const Icon(Icons.map_outlined, size: 18), label: const Text('Open in Google Maps')),
-                            ),
-                          ],
-                          _row(_text('owner', 'Owner Name *'), _text('contact', 'Contact Person *')),
-                          _row(_text('address', 'Address', maxLength: 300, lines: 3), _text('license', 'Trade License', maxLength: 60)),
-                          _row(_text('nid', 'Nid', keyboard: TextInputType.number, maxLength: 17), _text('email', 'Email Address', keyboard: TextInputType.emailAddress)),
-                          _row(
-                            InkWell(
-                              borderRadius: _fieldShape,
-                              onTap: _saving
-                                  ? null
-                                  : () async {
-                                      final now = DateTime.now();
-                                      final picked = await showDatePicker(context: context, initialDate: _input.dateOfBirth ?? DateTime(now.year - 30), firstDate: DateTime(1920), lastDate: now);
-                                      if (picked != null) setState(() => _input.dateOfBirth = picked);
-                                    },
-                              child: InputDecorator(
-                                isEmpty: _input.dateOfBirth == null,
-                                decoration: _decoration('DOB', suffix: const Icon(Icons.calendar_month_rounded, color: AppColors.inkSoft)),
-                                child: Text(_input.dateOfBirth == null ? '' : leaveDate(_input.dateOfBirth!), style: const TextStyle(fontSize: 16, color: AppColors.ink)),
-                              ),
-                            ),
-                          ),
-                          Padding(padding: const EdgeInsets.only(bottom: 12), child: _select('Marital Status', _input.maritalStatus, [for (final m in maritalStatuses) (m, m)], (v) => setState(() => _input.maritalStatus = v))),
-                          _row(_chipButton(_picture == null ? 'Outlet Picture' : 'Retake Picture', Icons.camera_rounded, _takePicture), _select('Other Document', _documentType, [for (final t in outletDocumentTypes) (t, t)], (v) => setState(() => _documentType = v))),
-                          Align(alignment: Alignment.centerLeft, child: _chipButton('Add Other Document', Icons.picture_as_pdf_rounded, _addDocument)),
-                          const SizedBox(height: 14),
-                          _row(
-                            _select('Base Point', _basePoint, [for (final b in form.basePoints) (b.id, b.name)], _pickBase, clearable: false),
-                            _select('Route', _route, [for (final r in form.under(_basePoint)) (r.id, r.name)], (v) {
-                              setState(() {
-                                _route = v;
-                                _market = null;
-                              });
-                              _refreshDistributors();
-                            }),
-                          ),
-                          _row(
-                            _select('Market', _market, [for (final m in form.under(_route)) (m.id, m.name)], (v) {
-                              setState(() => _market = v);
-                              _refreshDistributors();
-                            }),
-                          ),
-                          if (form.basePoints.isEmpty) const HrProblem(text: 'You are not placed on any Base Point in Sales Setup, so you cannot add outlets yet. Ask the administrator.'),
-                          if (_distributors != null && _distributors!.length > 1)
-                            Padding(padding: const EdgeInsets.only(bottom: 12), child: _select('Distributor *', _input.distributorId, [for (final d in _distributors!) (d.id, d.label)], (v) => setState(() => _input.distributorId = v)))
-                          else if (_distributors != null && _distributors!.length == 1)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-                              child: Text('Distributor: ${_distributors!.single.label}', style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted)),
-                            )
-                          else if (_distributors != null)
-                            const Padding(
-                              padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
-                              child: Text('No distributor is set for this Base Point.', style: TextStyle(fontSize: 13.5, color: AppColors.danger)),
-                            ),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          _locationSection(),
+                          _section(
+                            icon: Icons.storefront_rounded,
+                            title: 'Outlet',
+                            subtitle: 'The shop and its phone number',
                             children: [
-                              Expanded(
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF3B4FD8),
-                                      padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 16),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                    ),
-                                    onPressed: _picked == null || _saving ? null : _addArea,
-                                    icon: const Icon(Icons.add_rounded),
-                                    label: const Text('ADD', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                                  ),
+                              _text('name', 'Outlet Name *', caps: TextCapitalization.words),
+                              _text('nameBn', 'আউটলেটের নাম (বাংলা)'),
+                              _text('phone', 'Contact Number *', keyboard: TextInputType.phone, maxLength: 30, hint: '01XXXXXXXXX'),
+                              _select('Outlet Category', _input.category, [for (final c in form.categories) (c, c)], (v) => setState(() => _input.category = v)),
+                              _select('Business Type', _input.businessType, [for (final b in form.businessTypes) (b, b)], (v) => setState(() => _input.businessType = v)),
+                            ],
+                          ),
+                          _section(
+                            icon: Icons.person_outline_rounded,
+                            title: 'Owner',
+                            subtitle: 'Who runs the outlet',
+                            children: [
+                              _text('owner', 'Owner Name *', caps: TextCapitalization.words),
+                              _text('contact', 'Contact Person *', caps: TextCapitalization.words),
+                            ],
+                          ),
+                          _section(
+                            icon: Icons.alt_route_rounded,
+                            title: 'Sales area',
+                            subtitle: _routeLocked ? "Today's route from SR Calendar Setup" : 'Base Point, then the Route and Market',
+                            children: [
+                              if (form.basePoints.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.only(bottom: 12),
+                                  child: HrProblem(text: 'You are not placed on any Base Point in Sales Setup, so you cannot add outlets yet. Ask the administrator.'),
                                 ),
-                              ),
-                              Expanded(
+                              _select('Base Point', _basePoint, [for (final b in form.basePoints) (b.id, b.name)], _pickBase, clearable: false, locked: _routeLocked),
+                              _select('Route *', _route, [for (final r in form.under(_basePoint)) (r.id, r.name)], (v) {
+                                setState(() {
+                                  _route = v;
+                                  _market = null;
+                                });
+                                _refreshDistributors();
+                              }, hint: 'Pick the Base Point first', locked: _routeLocked),
+                              _select('Market', _market, [for (final m in form.under(_route)) (m.id, m.name)], (v) {
+                                setState(() => _market = v);
+                                _refreshDistributors();
+                              }, hint: _route == null ? 'Pick the Route first' : 'No market under this Route'),
+                              _distributorLine(),
+                              for (final (i, a) in _areas.indexed)
+                                Row(
+                                  children: [
+                                    Icon(i == 0 ? Icons.star_rounded : Icons.place_outlined, size: 18, color: AppColors.accent),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: Text(a.label, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft))),
+                                    IconButton(
+                                      tooltip: 'Remove ${a.label}',
+                                      onPressed: _saving
+                                          ? null
+                                          : () {
+                                              setState(() => _areas.removeAt(i));
+                                              _refreshDistributors();
+                                            },
+                                      icon: const Icon(Icons.close_rounded, size: 20),
+                                    ),
+                                  ],
+                                ),
+                              Align(
+                                alignment: Alignment.centerLeft,
                                 child: Padding(
-                                  padding: const EdgeInsets.only(top: 14),
-                                  child: _picture == null
-                                      ? const Text(
-                                          'No file attached.',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(fontSize: 14.5, color: AppColors.inkMuted),
-                                        )
-                                      : _fileLine(_picture!, () => setState(() => _picture = null)),
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: TextButton.icon(
+                                    onPressed: _picked == null || _saving ? null : _addArea,
+                                    icon: const Icon(Icons.add_rounded, size: 18),
+                                    label: Text(_areas.isEmpty ? 'Add this area to the list' : 'Add another area'),
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                          for (final (i, a) in _areas.indexed)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Row(
-                                children: [
-                                  Icon(i == 0 ? Icons.star_rounded : Icons.place_outlined, size: 18, color: AppColors.accent),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(a.label, style: const TextStyle(fontSize: 14, color: AppColors.inkSoft)),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Remove ${a.label}',
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: _saving
-                                        ? null
-                                        : () {
-                                            setState(() => _areas.removeAt(i));
-                                            _refreshDistributors();
-                                          },
-                                    icon: const Icon(Icons.close_rounded, size: 18),
-                                  ),
-                                ],
+                          _section(
+                            icon: Icons.home_work_outlined,
+                            title: 'Address',
+                            subtitle: 'Filled from the location; correct it if needed',
+                            children: [
+                              _text('address', 'Address', maxLength: 300, lines: 3),
+                              _select(
+                                'Division',
+                                _division,
+                                [for (final d in form.divisions) (d, d)],
+                                (v) => setState(() {
+                                  _division = v;
+                                  if (_input.districtId != null && !form.districtsOf(v).any((d) => d.id == _input.districtId)) {
+                                    _input.districtId = null;
+                                    _input.thanaId = null;
+                                  }
+                                }),
                               ),
+                              _select(
+                                'District',
+                                _input.districtId,
+                                [for (final d in form.districtsOf(_division)) (d.id, d.name)],
+                                (v) => setState(() {
+                                  _input.districtId = v;
+                                  _input.thanaId = null;
+                                  if (v != null) _division = form.districts.firstWhere((d) => d.id == v).division;
+                                }),
+                              ),
+                              _select('Thana/Upazila', _input.thanaId, [for (final t in form.thanasOf(_input.districtId)) (t.id, t.name)], (v) => setState(() => _input.thanaId = v), hint: 'Pick the District first'),
+                            ],
+                          ),
+                          _section(
+                            icon: Icons.photo_camera_outlined,
+                            title: 'Pictures and documents',
+                            subtitle: 'A photo of the shop front helps approval',
+                            children: [
+                              _attachTile(
+                                icon: Icons.camera_alt_rounded,
+                                title: _picture == null ? 'Take outlet picture' : 'Outlet picture taken',
+                                subtitle: _picture == null ? 'Opens the camera' : 'Tap to retake',
+                                done: _picture != null,
+                                onTap: _takePicture,
+                              ),
+                              if (_picture != null) _fileLine(_picture!, () => setState(() => _picture = null)),
+                              _select('Other Document', _documentType, [for (final t in outletDocumentTypes) (t, t)], (v) => setState(() => _documentType = v)),
+                              _attachTile(
+                                icon: Icons.upload_file_rounded,
+                                title: 'Add document',
+                                subtitle: _documentType == null ? 'Choose the kind of document above' : 'PDF or picture, up to 5 MB',
+                                onTap: _addDocument,
+                              ),
+                              for (final (i, f) in _documents.indexed) _fileLine(f, () => setState(() => _documents.removeAt(i))),
+                            ],
+                          ),
+                          _section(
+                            icon: Icons.tune_rounded,
+                            title: 'More details',
+                            subtitle: 'Optional',
+                            trailing: IconButton(
+                              tooltip: _more ? 'Hide more details' : 'Show more details',
+                              onPressed: () => setState(() => _more = !_more),
+                              icon: Icon(_more ? Icons.expand_less_rounded : Icons.expand_more_rounded),
                             ),
-                          const SizedBox(height: 8),
-                          if (_documents.isEmpty)
-                            const Text(
-                              'No file attached.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 14.5, color: AppColors.accent),
-                            )
-                          else
-                            for (final (i, f) in _documents.indexed) _fileLine(f, () => setState(() => _documents.removeAt(i))),
+                            children: [
+                              if (!_more)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: InkWell(
+                                    onTap: () => setState(() => _more = true),
+                                    child: const Text('Partner code, credit limit, trade license, NID, email, date of birth, marital status', style: TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+                                  ),
+                                )
+                              else ...[
+                                _text('partner', 'Partner Code', maxLength: 30),
+                                _text('limit', 'Credit Limit', keyboard: const TextInputType.numberWithOptions(decimal: true), maxLength: 15),
+                                _text('license', 'Trade License', maxLength: 60),
+                                _text('nid', 'NID', keyboard: TextInputType.number, maxLength: 17),
+                                _text('email', 'Email Address', keyboard: TextInputType.emailAddress),
+                                _field(
+                                  InkWell(
+                                    borderRadius: _fieldShape,
+                                    onTap: _saving
+                                        ? null
+                                        : () async {
+                                            final now = DateTime.now();
+                                            final picked = await showDatePicker(context: context, initialDate: _input.dateOfBirth ?? DateTime(now.year - 30), firstDate: DateTime(1920), lastDate: now);
+                                            if (picked != null) setState(() => _input.dateOfBirth = picked);
+                                          },
+                                    child: InputDecorator(
+                                      isEmpty: _input.dateOfBirth == null,
+                                      decoration: _decoration('Date of Birth', suffix: const Icon(Icons.calendar_month_rounded, color: AppColors.inkSoft)),
+                                      child: Text(_input.dateOfBirth == null ? '' : leaveDate(_input.dateOfBirth!), style: const TextStyle(fontSize: 16, color: AppColors.ink)),
+                                    ),
+                                  ),
+                                ),
+                                _select('Marital Status', _input.maritalStatus, [for (final m in maritalStatuses) (m, m)], (v) => setState(() => _input.maritalStatus = v)),
+                              ],
+                            ],
+                          ),
                         ],
                       ),
               ),
               if (form != null && _error != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: HrProblem(text: _error!),
-                ),
+                Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: HrProblem(text: _error!)),
               if (form != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -1037,10 +1432,7 @@ class _CreateOutletScreenState extends State<CreateOutletScreen> {
                       onPressed: _saving ? null : _save,
                       child: _saving
                           ? const SizedBox(width: 22, height: 22, child: LogoLoader(color: Colors.white))
-                          : const Text(
-                              'Save',
-                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white),
-                            ),
+                          : const Text('Save', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white)),
                     ),
                   ),
                 ),

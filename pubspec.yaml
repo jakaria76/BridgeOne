@@ -66,6 +66,9 @@ dependencies:
   google_mlkit_face_detection: ^1.0.3
   tflite_flutter: ^0.12.1
   image: ^4.14.0
+  onnxruntime: 1.4.1
+  google_mlkit_selfie_segmentation: ^1.0.3
+  google_mlkit_pose_detection: ^1.0.3
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -91,7 +94,7 @@ flutter:
     - assets/icons/
     - assets/app_icons/
     - assets/geo/
-    - assets/models/mobilefacenet.tflite
+    - assets/models/face_recognition_sface_2021dec.onnx
     - assets/models/mobilenet_v3_small_feature_vector.tflite
 
   # To add assets to your application, add an assets section, like this:

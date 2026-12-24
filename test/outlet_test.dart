@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:bridge_one/auth/auth_service.dart';
 import 'package:bridge_one/core/api_client.dart';
 import 'package:bridge_one/core/cloudinary.dart';
+import 'package:bridge_one/core/place.dart' show Fix;
 import 'package:bridge_one/rtm/outlet_api.dart';
 import 'package:bridge_one/rtm/outlet_geofence.dart';
 import 'package:bridge_one/rtm/outlet_screen.dart';
@@ -119,9 +121,68 @@ CloudinaryStore cloud() => CloudinaryStore(
 
 OutletApi api(OutletDb db, {CloudinaryStore? store}) => OutletApi(db, userId: 'u1', userName: 'Md. Abdul Momin', store: store);
 
+/// [OutletDb] with a Route set for today in SR Calendar Setup: Colony (r1) and its market.
+class RouteDayDb extends OutletDb {
+  RouteDayDb({super.designation, super.assigned});
+
+  @override
+  Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    if (sql.contains('FROM rtm_sr_calendar_days c JOIN sales_territory_nodes n')) return [{'id': 'r1', 'name': 'Colony'}, {'id': 'm1', 'name': null}];
+    return super.query(sql, params);
+  }
+}
+
+/// [RouteDayDb] with two outlets: o1 on today's Route, o2 on another.
+class TwoRoutesDb extends RouteDayDb {
+  @override
+  Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    Map<String, dynamic> row(String id, String name, String node) => {
+      'id': id, 'code': 'OUT-$id', 'name': name, 'nameBn': null, 'status': 'APPROVED', 'createdAt': DateTime.utc(2026, 12, 1), 'phone': null, 'ownerName': null,
+      'address': null, 'approvedBy': null, 'createdBy': 'someone', 'latitude': null, 'longitude': null, 'distributor': 'D001 · Bogura Traders', 'mainNode': node, 'files': 0,
+    };
+    if (sql.contains('FROM rtm_outlets o JOIN customers c')) return [row('o1', 'Momin Store', 'm1'), row('o2', 'Sherpur Shop', 'm2')];
+    if (sql.contains('SELECT DISTINCT "outletId"::text AS id FROM rtm_outlet_areas')) {
+      return [if ((params['nodes'] as List).contains('m1')) {'id': 'o1'}];
+    }
+    return super.query(sql, params);
+  }
+}
+
 OutletInput valid() => OutletInput(name: 'Momin Store', phone: '01711000000', ownerName: 'Abdul Momin', contactPerson: 'Rahim', areaNodeIds: ['m1'], latitude: 24.85, longitude: 89.37, locationAccuracy: 8);
 
 void main() {
+  test("Outlet List keeps to today's Route in SR Calendar Setup", () async {
+    final today = await api(TwoRoutesDb()).listToday();
+    expect(today.route, 'Colony');
+    expect(today.rows.map((o) => o.name), ['Momin Store']);
+  });
+
+  test('today''s Route in SR Calendar Setup: the form keeps to it and outlets elsewhere are refused', () async {
+    // A manager (all Base Points) with a Route today sees only that Route and its Base Point.
+    final form = await api(RouteDayDb(designation: 'TSM', assigned: const [])).form();
+    expect(form.dayRoute?.name, 'Colony');
+    expect(form.basePoints.map((b) => b.name), ['Bogura Sadar']);
+    expect(form.under('bp1').map((r) => r.name), ['Colony']);
+    expect(form.under('r1').map((m) => m.name), ['Niscintopur']);
+    expect(form.baseOf('r1'), 'bp1');
+    expect(form.baseOf('m1'), 'bp1');
+
+    final db = RouteDayDb(designation: 'TSM', assigned: const []);
+    await expectLater(api(db).create(valid()..areaNodeIds = ['m2']), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('only on your route today: Colony'))));
+    await expectLater(api(db).create(valid()..areaNodeIds = ['bp1']), throwsA(isA<OutletException>()));
+    await api(db).create(valid());
+    expect(db.outlets, hasLength(1));
+    expect((await api(OutletDb()).form()).dayRoute, isNull, reason: 'no Route today: not limited');
+  });
+
+  test('the phone''s place picks the division, district and thana that match exactly', () async {
+    final form = await api(OutletDb()).form();
+    final m = form.matchPlace(division: 'Rajshahi Division', district: 'Bogura District', localities: [null, 'Bogura']);
+    expect(m, (division: 'Rajshahi', districtId: 10, thanaId: 'th1'));
+    final dhaka = form.matchPlace(division: 'Dhaka Division', district: 'Dhaka', localities: ['Mirpur', 'Dhaka']);
+    expect(dhaka, (division: 'Dhaka', districtId: 1, thanaId: 'th2'));
+    expect(form.matchPlace(division: 'Sylhet Division', district: 'Sylhet'), (division: null, districtId: null, thanaId: null));
+  });
   test('an SR sees only their Base Point, with its Routes and Markets', () async {
     final form = await api(OutletDb()).form();
     expect(form.basePoints.map((b) => b.name), ['Bogura Sadar']);
@@ -224,16 +285,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Create Outlet Setup'), findsOneWidget);
     expect(find.text('23.7811459'), findsOneWidget);
+    await scrollTo(tester, find.widgetWithText(TextField, 'Contact Number *'));
     await tester.enterText(find.widgetWithText(TextField, 'Contact Number *'), '01711000000');
+    await scrollTo(tester, find.widgetWithText(TextField, 'Outlet Name *'));
     await tester.enterText(find.widgetWithText(TextField, 'Outlet Name *'), 'Momin Store');
+    await scrollTo(tester, find.widgetWithText(TextField, 'Owner Name *'));
     await tester.enterText(find.widgetWithText(TextField, 'Owner Name *'), 'Abdul Momin');
+    await scrollTo(tester, find.widgetWithText(TextField, 'Contact Person *'));
     await tester.enterText(find.widgetWithText(TextField, 'Contact Person *'), 'Rahim');
     await scrollTo(tester, find.text('Distributor: D001 · Bogura Traders 1'));
     expect(find.text('Bogura Sadar'), findsOneWidget);
 
     // Saving without a Route / Market uses the Base Point; pick them instead.
-    await scrollTo(tester, find.text('Route'));
-    await tester.tap(find.text('Route'));
+    await scrollTo(tester, find.text('Route *'));
+    await tester.tap(find.text('Route *'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Colony'));
     await tester.pumpAndSettle();
@@ -307,14 +372,59 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.textContaining('is not accurate enough'), findsOneWidget);
+    await scrollTo(tester, find.widgetWithText(TextField, 'Contact Number *'));
     await tester.enterText(find.widgetWithText(TextField, 'Contact Number *'), '01711000000');
+    await scrollTo(tester, find.widgetWithText(TextField, 'Outlet Name *'));
     await tester.enterText(find.widgetWithText(TextField, 'Outlet Name *'), 'Momin Store');
+    await scrollTo(tester, find.widgetWithText(TextField, 'Owner Name *'));
     await tester.enterText(find.widgetWithText(TextField, 'Owner Name *'), 'Abdul Momin');
+    await scrollTo(tester, find.widgetWithText(TextField, 'Contact Person *'));
     await tester.enterText(find.widgetWithText(TextField, 'Contact Person *'), 'Rahim');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Your GPS is ±60 m'), findsOneWidget);
     expect(db.outlets, isEmpty);
+  });
+
+  testWidgets('the live GPS keeps the most accurate pin and stops once it is sharp', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.5;
+    addTearDown(tester.view.reset);
+    final gps = StreamController<Fix>();
+    await tester.pumpWidget(MaterialApp(
+      home: CreateOutletScreen(
+        api: api(OutletDb()),
+        locator: () async => throw StateError('the live GPS is used'),
+        watch: () => gps.stream,
+        photo: () async => null,
+        document: () async => null,
+        place: (_, _) async => null,
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('Finding your location…'), findsOneWidget);
+
+    gps.add((lat: 23.7811056, lng: 90.4014391, accuracy: 34));
+    await tester.pump();
+    expect(find.text('Improving GPS · ±34 m'), findsOneWidget, reason: 'still listening, not an error');
+    expect(find.textContaining('is not accurate enough'), findsNothing);
+
+    gps.add((lat: 23.7810791, lng: 90.4013435, accuracy: 17));
+    await tester.pump();
+    expect(find.text('Location ready · ±17 m'), findsOneWidget);
+
+    gps.add((lat: 23.7811056, lng: 90.4014391, accuracy: 40)); // a worse reading at the same spot
+    await tester.pump();
+    expect(find.text('Location ready · ±17 m'), findsOneWidget);
+    expect(find.text('23.7810791'), findsOneWidget);
+
+    gps.add((lat: 23.7810800, lng: 90.4013440, accuracy: 8));
+    await tester.pump();
+    await tester.pump(); // the stop rebuilds once more
+    expect(find.text('Location ready · ±8 m'), findsOneWidget);
+    expect(gps.hasListener, isFalse, reason: 'stops once within 10 m');
+    unawaited(gps.close()); // no listener left, so close() would never complete
+    await tester.pumpWidget(const SizedBox());
   });
 }
 

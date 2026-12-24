@@ -533,6 +533,7 @@ class _HomeScreenState extends State<HomeScreen> {
     'expense' => _openExpense(),
     'product-gallery' => ProductGalleryScreen.open(context, widget.auth),
     'inventory-report' => InventoryReportListScreen.open(context, widget.auth),
+    'sales-report' => SalesReportListScreen.open(context, widget.auth),
     'hr' => _openModule(erpHr),
     'rtm' => seesAny(_opens, erpRtm.pages.first.access) ? _openRtmDashboard() : _openModule(erpRtm),
     'settings' => _openSettings(),
@@ -1113,7 +1114,6 @@ const _allMenu = [
   _Action('product-gallery', 'Product Gallery', 'Browse products', Icons.photo_library_rounded, AppColors.violet, 'Products with their pictures and prices.'),
   _Action('contact', 'Contact', 'Employee directory', Icons.contact_phone_rounded, AppColors.orange, 'Your colleagues and how to reach them.'),
   _Action('rtm', 'RTM', 'See RTM Dashboard', Icons.view_in_ar_rounded, Color(0xFFE11D48), "Today's route, outlets, visits, orders, deliveries and collections."),
-  _Action('crm', 'CRM', 'Customers & leads', Icons.groups_rounded, AppColors.accent, 'Customers, leads and follow-ups.'),
   _Action('hr', 'HR', 'People & payroll', Icons.diversity_3_rounded, AppColors.violet, 'Leave, payslips and your HR records.'),
   _Action('settings', 'Settings', 'App settings', Icons.settings_rounded, AppColors.success, 'How the app looks and works.'),
 ];
@@ -1121,8 +1121,6 @@ const _allMenu = [
 /// What opens an All Menu tile; the tiles not named are open to every login.
 final _tileAccess = <String, List<String>>{
   'expense': ['/accounts/expenses'],
-  // The ERP has no CRM permission to give, so only the master sees it.
-  'crm': [],
   'sales-report': ['/sales/reports'],
   'inventory-report': ['/inventory/inventory-reports'],
   'product-gallery': ['/sales/orders'],
@@ -1266,7 +1264,8 @@ class _SalesTab extends StatelessWidget {
 
   static List<String>? _access(_SalesItem item) => switch (item.title) {
     'RTM' => _tileAccess['rtm'],
-    'Field Collection' => const ['/sales/collections'],
+    // Money collected from the outlets in the field: RTM's Retail Collection.
+    'Field Collection' => const ['/rtm/collection'],
     _ => erpSales.pages.where((p) => p.title == item.title).firstOrNull?.access,
   };
 
@@ -1275,6 +1274,7 @@ class _SalesTab extends StatelessWidget {
 
   void _open(BuildContext context, _SalesItem item) {
     if (item.title == 'RTM') return onRtm();
+    if (item.title == 'Field Collection') return onPage(erpRtm, erpRtm.pages.firstWhere((p) => p.title == 'Retail Collection'));
     // A built ERP page opens as from the sidebar; the rest say they are coming.
     final page = erpSales.pages.where((p) => p.title == item.title).firstOrNull;
     if (page != null) return onPage(erpSales, page);

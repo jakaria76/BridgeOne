@@ -278,6 +278,18 @@ class OrderLineView {
   final String? imageUrl;
 }
 
+/// The signed-in SR, for the Pending Orders page and its PDF.
+class SrProfile {
+  const SrProfile({required this.name, required this.code, this.designation, this.basePoints = const [], this.routeToday});
+  final String name;
+  final String code;
+  final String? designation;
+  final List<String> basePoints;
+
+  /// Today's Route in SR Calendar Setup.
+  final String? routeToday;
+}
+
 /// A saved retail order with what the outlet owes and what was collected that day.
 class OrderDetail {
   const OrderDetail({
@@ -590,8 +602,11 @@ class OrderApi {
     final self = await _outlets.selfRecord(q);
     final unit = self['businessUnitId'];
     final outlet = await _orderOutlet(q, self, outletId);
+    await _retail.checkDayRoute(q, self, outletId, outlet.name);
     OrderEdit? editing;
     if (orderId == null) {
+      // Day In first (Branch Config), said before the SR fills the order.
+      await _assertFieldDay(q, self);
       await _assertNoOrderYet(q, outletId);
     } else {
       final o = await _editable(q, outletId, orderId);
@@ -756,6 +771,7 @@ class OrderApi {
     if (self['isActive'] != true) throw OutletException('Your employment record is inactive. Contact HR.');
     final unit = self['businessUnitId'];
     final outlet = await _orderOutlet(q, self, outletId);
+    await _retail.checkDayRoute(q, self, outletId, outlet.name);
     final distance = OutletGeofence.distance(outlet.name, outlet.latitude, outlet.longitude, at);
     await assertSrLevel(q, self);
     await _assertFieldDay(q, self);
@@ -887,6 +903,37 @@ class OrderApi {
     final row = (await q('SELECT "outletId" FROM rtm_orders WHERE id::text = @id', {'id': orderId})).firstOrNull;
     if (row == null) throw OutletException('Order not found.');
     return _detail(q, orderId, await _orderOutlet(q, self, row['outletId'] as String));
+  });
+
+  /// The signed-in SR.
+  Future<SrProfile> srProfile() => _guard(() async {
+    final q = db.query;
+    final self = await _outlets.selfRecord(q);
+    final scope = await _outlets.areaScope(q, self);
+    final route = await _retail.dayRoute(q, self, today);
+    return SrProfile(
+      name: self['name'] as String,
+      code: self['employeeCode'] as String,
+      designation: self['designation'] as String?,
+      basePoints: [for (final n in scope.nodes) if (scope.bases.contains(n['id'])) n['name'] as String],
+      routeToday: route?.name,
+    );
+  });
+
+  /// The SR's own orders from [from] to [to] (order dates) that are not delivered yet
+  /// (Pending or Approved), oldest first.
+  Future<List<OrderDetail>> pendingOrders(DateTime from, DateTime to) => _guard(() async {
+    await _access.need(RtmPage.order, 'view');
+    final q = db.query;
+    final self = await _outlets.selfRecord(q);
+    final rows = await q('''
+      SELECT id, "outletId" FROM rtm_orders
+       WHERE "srId"::text = @sr AND "orderDate" >= @from AND "orderDate" <= @to AND status::text IN ('PENDING', 'APPROVED')
+       ORDER BY "orderDate", "createdAt"''', {'sr': self['id'], 'from': from, 'to': to});
+    final outlets = <String, OrderOutlet>{};
+    return [
+      for (final r in rows) await _detail(q, r['id'] as String, outlets[r['outletId'] as String] ??= await _orderOutlet(q, self, r['outletId'] as String)),
+    ];
   });
 
   Future<OrderDetail> _detail(Query q, String orderId, OrderOutlet outlet) async {

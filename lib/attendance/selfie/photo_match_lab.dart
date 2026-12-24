@@ -101,6 +101,7 @@ class _PhotoMatchLabState extends State<PhotoMatchLab> {
           if (m != null && scores != null) ...[
             _row('Face cosine', _raw(m.faceCosine), 'Face', _pc(scores.face)),
             _row('Colour coefficient', _raw(m.histogram), '', ''),
+            _row('Colour distance (ΔE)', m.distance == null ? '—' : m.distance!.toStringAsFixed(1), '', ''),
             _row('Texture cosine', _raw(m.embedding), 'Clothes', _pc(scores.outfit)),
             const Divider(height: 28),
             Row(children: [
@@ -114,7 +115,7 @@ class _PhotoMatchLabState extends State<PhotoMatchLab> {
             const SizedBox(height: 20),
             const Text(
               'Mapping now: face cosine $faceCosineLow → 0 %, $faceCosineHigh → 100 %. '
-              'Colour $outfitHistogramLow → 0 %, $outfitHistogramHigh → 100 %; '
+              'Colour $outfitHistogramLow → 0 %, $outfitHistogramHigh → 100 %, averaged with ΔE $outfitDistanceOther → 0 %, $outfitDistanceSame → 100 %; '
               'texture $outfitEmbeddingLow → 0 %, $outfitEmbeddingHigh → 100 %; '
               'clothes = colour × $outfitHistogramShare + texture × rest.',
               style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted),
