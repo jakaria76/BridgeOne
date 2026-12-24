@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../attendance/field_day.dart';
 import '../core/cloudinary.dart';
 import '../core/database.dart';
 import 'outlet_api.dart';
@@ -254,6 +255,12 @@ class RetailOrderApi {
         ];
       });
 
+  /// Whether a No Order needs a photo of the outlet whatever its reason: the employee's SR
+  /// Attendance Config sets a daily outlet minimum, and only a No Order with a photo counts.
+  Future<bool> noOrderNeedsPhoto() => _guard(() async => await _outletMinimum(db.query, await _outlets.selfRecord(db.query)) != null);
+
+  Future<int?> _outletMinimum(Query q, Map<String, dynamic> self) async => (await FieldDayApi.configFor(q, self))?['minOutlets'] as int?;
+
   /// The outlet, if the employee may work there and it can take orders (active, approved).
   Future<Map<String, dynamic>> checkOutlet(Query q, Map<String, dynamic> self, String outletId) async {
     final scope = await _outlets.areaScope(q, self);
@@ -317,6 +324,9 @@ class RetailOrderApi {
         } else if (written.isEmpty) {
           throw OutletException('Write why the outlet did not order.');
         }
+        // A daily outlet minimum: only a No Order with a photo counts, so it always needs one.
+        final minimum = await _outletMinimum(q, self);
+        if (minimum != null && photo == null) throw OutletException('Take a photo of the outlet: a No Order counts toward your $minimum outlets today only with a photo.');
 
         ({String key, String type})? file;
         if (photo != null) {
@@ -363,6 +373,7 @@ class RetailOrderApi {
             'by': _by,
           });
         });
+        FieldDayApi.outletsChanged.value++;
       });
 
   /// Undoes today's No Order so the outlet is Pending again.
@@ -374,6 +385,7 @@ class RetailOrderApi {
         if (row == null) throw OutletException("Only today's No Order can be undone.");
         await checkOutlet(q, self, row['outletId'] as String);
         await q('DELETE FROM rtm_no_orders WHERE id = @id', {'id': noOrderId});
+        FieldDayApi.outletsChanged.value++;
       });
 }
 

@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import '../attendance/field_day.dart';
 import '../core/database.dart';
 import 'outlet_api.dart';
 import 'outlet_geofence.dart';
@@ -768,7 +769,7 @@ class OrderApi {
     final note = remarks.trim().length > 500 ? remarks.trim().substring(0, 500) : remarks.trim();
     final day = today;
 
-    return db.inTransaction((t) async {
+    final saved = await db.inTransaction((t) async {
       await t('SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext(@key))', {'key': 'rtm-order:$outletId:${day.toIso8601String().substring(0, 10)}'});
       if (orderId != null) await _editable(t, outletId, orderId);
       await _assertNoOrderYet(t, outletId, except: orderId);
@@ -874,6 +875,9 @@ class OrderApi {
       );
       return _detail(t, id, outlet);
     });
+    // Today's outlets covered changed (Attendance shows the count).
+    FieldDayApi.outletsChanged.value++;
+    return saved;
   });
 
   /// A retail order of an outlet in the SR's area, with the outlet's ledger and the day's collections.

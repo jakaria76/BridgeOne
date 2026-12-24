@@ -1,5 +1,7 @@
 import 'package:bridge_one/auth/auth_service.dart';
+import 'package:bridge_one/attendance/field_day.dart';
 import 'package:bridge_one/core/api_client.dart';
+import 'package:bridge_one/core/cloudinary.dart';
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/rtm/outlet_api.dart';
 import 'package:bridge_one/rtm/retail_order_api.dart';
@@ -8,6 +10,8 @@ import 'package:bridge_one/core/money.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 /// 13 Dec 2026, 10:00 in Dhaka.
 final now = DateTime.utc(2026, 12, 13, 4);
@@ -51,8 +55,11 @@ Map<String, dynamic> outlet(String id, String name, {String? orderId, double tot
 
 /// SR e1 on Base Point bp1 (Bogura Sadar) › Route r1 (Colony) › Market m1 (Niscintopur).
 class RetailDb extends Database {
-  RetailDb({this.reasons = const [], this.orderedToday = false, this.approved = true}) : super(url: 'postgresql://t:t@t/t');
+  RetailDb({this.reasons = const [], this.orderedToday = false, this.approved = true, this.minOutlets}) : super(url: 'postgresql://t:t@t/t');
   final List<Map<String, dynamic>> reasons;
+
+  /// The SR Attendance Config's daily outlet minimum, or none.
+  final int? minOutlets;
   final bool orderedToday;
   final bool approved;
   final queries = <String>[];
@@ -89,6 +96,7 @@ class RetailDb extends Database {
       return [{'id': params['id'], 'name': 'Mariner group', 'latitude': 24.85, 'longitude': 89.37, 'status': approved ? 'APPROVED' : 'PENDING', 'isActive': true}];
     }
     if (sql.contains('FROM rtm_no_order_reasons')) return reasons;
+    if (sql.contains('FROM rtm_attendance_configs')) return minOutlets == null ? const [] : [{'officeId': null, 'designation': null, 'minOutlets': minOutlets}];
     if (sql.contains('SELECT number FROM rtm_orders')) return orderedToday ? [{'number': 'RO-9'}] : const [];
     if (sql.contains('SELECT "outletId" FROM rtm_no_orders')) return params['id'] == 'n1' ? [{'outletId': 'o3'}] : const [];
     if (sql.contains('INSERT') || sql.contains('DELETE')) writes.add((sql, params));
@@ -173,6 +181,37 @@ void main() {
     expect(none.$2['reason'], 'Owner absent');
     expect(none.$2['note'], 'Gone to Dhaka');
     expect(none.$2['reasonId'], 'r1');
+  });
+
+  test('a daily outlet minimum: every No Order needs an outlet photo, whatever the reason asks', () async {
+    final reasons = [
+      {'id': 'r1', 'label': 'Owner absent', 'remarks': null, 'isImageRequired': false, 'isReasonRequired': false},
+    ];
+    final uploads = <String>[];
+    final files = CloudinaryStore(cloudName: 'demo', uploadPreset: 'p', client: MockClient((r) async {
+      uploads.add(r.url.path);
+      return http.Response('{}', 200);
+    }));
+    RetailOrderApi withStore(RetailDb db) => RetailOrderApi(db, userId: 'u1', userName: 'Md. Abdul Momin', now: now, store: files);
+
+    final db = RetailDb(reasons: reasons, minOutlets: 20);
+    expect(await withStore(db).noOrderNeedsPhoto(), isTrue);
+    await expectLater(withStore(db).markNoOrder('o1', at: near, reasonId: 'r1'), throwsA(isA<OutletException>().having((e) => e.message, 'message', contains('Take a photo of the outlet'))));
+    expect(db.writes, isEmpty);
+
+    final counted = FieldDayApi.outletsChanged.value;
+    final jpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46, 0x49, 0x46, 0, 1]);
+    await withStore(db).markNoOrder('o1', at: near, reasonId: 'r1', photo: jpeg);
+    final none = db.writes.singleWhere((w) => w.$1.contains('INSERT INTO rtm_no_orders'));
+    expect(none.$2['key'], startsWith('rtm-no-orders/o1/'));
+    expect(uploads, hasLength(1));
+    expect(FieldDayApi.outletsChanged.value, counted + 1, reason: 'Attendance counts the outlets again');
+
+    // Without a minimum the reason decides, as before.
+    final free = RetailDb(reasons: reasons);
+    expect(await withStore(free).noOrderNeedsPhoto(), isFalse);
+    await withStore(free).markNoOrder('o1', at: near, reasonId: 'r1');
+    expect(free.writes.where((w) => w.$1.contains('INSERT INTO rtm_no_orders')), hasLength(1));
   });
 
   test("undoing today's No Order", () async {

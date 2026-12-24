@@ -905,9 +905,15 @@ class _NoOrderSheetState extends State<NoOrderSheet> {
   bool _busy = false;
   String? _error;
 
+  /// A daily outlet minimum is set: every No Order needs a photo (camera only).
+  bool _photoAlways = false;
+
   @override
   void initState() {
     super.initState();
+    widget.api.noOrderNeedsPhoto().then((v) {
+      if (mounted && v) setState(() => _photoAlways = true);
+    }, onError: (Object _) {});
     widget.api.noOrderReasons().then(
       (r) {
         if (mounted) setState(() => _reasons = r);
@@ -988,12 +994,17 @@ class _NoOrderSheetState extends State<NoOrderSheet> {
                           if (bytes != null && mounted) setState(() => _photo = bytes);
                         },
                   icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                  label: Text(_photo == null ? ((_picked?.imageRequired ?? false) ? 'Photo *' : 'Photo') : 'Retake photo'),
+                  label: Text(_photo == null ? (_photoAlways || (_picked?.imageRequired ?? false) ? 'Photo *' : 'Photo') : 'Retake photo'),
                 ),
                 const SizedBox(width: 10),
                 if (_photo != null) const Text('Photo added', style: TextStyle(color: AppColors.success)),
               ],
             ),
+            if (_photoAlways && _photo == null)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Take a photo of the outlet with the camera: a No Order counts toward your outlets today only with one.', style: TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+              ),
           ],
           if (_error != null)
             Padding(
