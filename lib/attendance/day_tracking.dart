@@ -30,8 +30,8 @@ enum TrackingState {
 /// After Day In a foreground service (a "Tracking on" notification) saves the phone's
 /// position every [interval] to `rtm_location_pings`, also when the app is closed. The
 /// ERP shows those points as the day's route (RTM › Employee Tracking › View day).
-/// It stops only at Day Out (given here or in the ERP) or at the end of the day; signing
-/// out does not stop it.
+/// It stops at Day Out (given here or in the ERP), when today's Day In is gone (reset in the
+/// ERP's RTM Attendance) or at the end of the day; signing out does not stop it.
 class DayTracking {
   static const interval = Duration(minutes: 5);
 
@@ -122,17 +122,30 @@ class DayTracking {
     }
   }
 
+  /// Whether tracking should stop for [employeeId] on [now]'s Dhaka day: Day Out given, or no Day
+  /// In anymore (an admin reset the day in the ERP). Throws when the database cannot be reached.
+  static Future<bool> dayOver(Query q, String employeeId, DateTime now) async {
+    final bounds = _dayBounds(now);
+    final rows = await q('''SELECT kind::text AS kind FROM rtm_visits WHERE "employeeId" = @id AND kind::text IN ('CHECK_IN', 'CHECK_OUT') AND "visitedAt" >= @start AND "visitedAt" < @end''', {'id': employeeId, 'start': bounds.start, 'end': bounds.end});
+    final kinds = {for (final r in rows) r['kind']};
+    return kinds.contains('CHECK_OUT') || !kinds.contains('CHECK_IN');
+  }
+
   /// Saves [pending] oldest first, until the network fails; what is left stays on the phone.
+  /// A fix is saved only while its day still has a Day In: after a reset in the ERP the fixes
+  /// still waiting on the phone are dropped, not written back.
   static Future<void> _send(Database db, List<Map<String, Object?>> pending) async {
     if (pending.length > _maxPending) pending.removeRange(0, pending.length - _maxPending);
     final before = pending.length;
     while (pending.isNotEmpty) {
       try {
+        final day = _dayBounds(pending.first['at'] as DateTime);
         await db.query('''
           INSERT INTO rtm_location_pings (id, "businessUnitId", "employeeId", "recordedAt", latitude, longitude, "accuracyM", "speedMps")
           SELECT gen_random_uuid(), o."businessUnitId", e.id, @at, @lat, @lng, @accuracy, @speed
             FROM employees e JOIN offices o ON o.id = e."officeId"
-           WHERE e.id = @employee''', pending.first);
+           WHERE e.id = @employee
+             AND EXISTS (SELECT 1 FROM rtm_visits v WHERE v."employeeId" = e.id AND v.kind::text = 'CHECK_IN' AND v."visitedAt" >= @dayStart AND v."visitedAt" < @dayEnd)''', {...pending.first, 'dayStart': day.start, 'dayEnd': day.end});
         pending.removeAt(0);
       } on Exception {
         // No network: kept for the next time.
@@ -214,11 +227,9 @@ Future<void> _onStart(ServiceInstance service) async {
     try {
       final now = DateTime.now();
       if (DayTracking._dhakaDay(now) != day) return await finish();
-      // Day Out given (here or in the ERP): stop. Offline: keep tracking.
+      // Day Out given (here or in the ERP), or the Day In reset in the ERP: stop. Offline: keep tracking.
       try {
-        final bounds = DayTracking._dayBounds(now);
-        final out = await database.one('''SELECT 1 AS x FROM rtm_visits WHERE "employeeId" = @id AND kind = 'CHECK_OUT' AND "visitedAt" >= @start AND "visitedAt" < @end LIMIT 1''', {'id': employeeId, 'start': bounds.start, 'end': bounds.end});
-        if (out != null) return await finish();
+        if (await DayTracking.dayOver(database.query, employeeId, now)) return await finish();
       } on Exception {
         // No network (or no answer): decide again next time.
       }
