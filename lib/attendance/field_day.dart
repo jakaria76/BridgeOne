@@ -1,9 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
+import '../core/cloudinary.dart';
 import '../core/database.dart';
 import '../hr/workspace_access.dart';
 import '../core/device_rules.dart';
 import 'sales_area.dart';
+import 'selfie/photo_match.dart' show maxSelfieBytes;
 
 /// The SR Attendance Config rules that apply to the signed-in employee (set in the ERP).
 class CheckInRules {
@@ -15,7 +19,10 @@ class CheckInRules {
         outsideAction = j['outsideAction'] as String?,
         maxAccuracyM = (j['maxAccuracyM'] as num?)?.toInt(),
         selfieOnCheckIn = j['selfieOnCheckIn'] == true,
-        selfieOnCheckOut = j['selfieOnCheckOut'] == true;
+        selfieOnCheckOut = j['selfieOnCheckOut'] == true,
+        photoMatchMinPercent = (j['photoMatchMinPercent'] as num?)?.toInt(),
+        outfitWeightPercent = (j['outfitWeightPercent'] as num?)?.toInt() ?? 60,
+        minOutlets = (j['minOutlets'] as num?)?.toInt();
 
   final String? inTime;
   final String? outTime;
@@ -29,6 +36,16 @@ class CheckInRules {
   final int? maxAccuracyM;
   final bool selfieOnCheckIn;
   final bool selfieOnCheckOut;
+
+  /// The Day Out selfie must match the Day In selfie at least this much (0–100), or the ERP marks
+  /// the day Absent; null = not checked.
+  final int? photoMatchMinPercent;
+
+  /// The clothes' share of the photo match (the face has the rest), in percent.
+  final int outfitWeightPercent;
+
+  /// Outlets to cover in a day (an order, or a No Order with a photo), or the day is Absent; null = none.
+  final int? minOutlets;
 }
 
 /// A check-in or check-out made today.
@@ -40,7 +57,10 @@ class Punch {
         latitude = (j['latitude'] as num?)?.toDouble(),
         longitude = (j['longitude'] as num?)?.toDouble(),
         distanceM = (j['distanceM'] as num?)?.toInt(),
-        outOfArea = j['outOfArea'] == true;
+        outOfArea = j['outOfArea'] == true,
+        photoKey = j['photoKey'] as String?,
+        faceMatch = (j['faceMatch'] as num?)?.toDouble(),
+        outfitMatch = (j['outfitMatch'] as num?)?.toDouble();
 
   final String id;
   final bool checkIn;
@@ -49,6 +69,13 @@ class Punch {
   final double? longitude;
   final int? distanceM;
   final bool outOfArea;
+
+  /// The selfie's file in the ERP's storage, if one was taken.
+  final String? photoKey;
+
+  /// A Day Out: how far its selfie matched the Day In selfie (0–100), face and clothes.
+  final double? faceMatch;
+  final double? outfitMatch;
 }
 
 /// Today's attendance of the signed-in employee, from the ERP's My Field Day.
@@ -59,6 +86,7 @@ class FieldDay {
         checkedIn = j['checkIn'] != null,
         checkedOut = j['checkOut'] != null,
         punches = [for (final p in (j['punches'] as List? ?? const [])) Punch.fromJson(p as Map<String, dynamic>)],
+        outlets = (j['outlets'] as num?)?.toInt() ?? 0,
         rules = j['rules'] == null ? null : CheckInRules.fromJson(j['rules'] as Map<String, dynamic>);
 
   /// False when this login is not linked to an employee in the ERP.
@@ -70,6 +98,15 @@ class FieldDay {
   final bool checkedOut;
   final List<Punch> punches;
   final CheckInRules? rules;
+
+  /// Outlets covered today (see [FieldDayApi.outletsCovered]).
+  final int outlets;
+
+  /// This morning's Day In selfie, to compare the Day Out selfie with.
+  String? get checkInPhotoKey => punches.where((p) => p.checkIn).firstOrNull?.photoKey;
+
+  /// Fewer outlets than the config asks for: the ERP will mark the day Absent.
+  bool get fewOutlets => rules?.minOutlets != null && outlets < rules!.minOutlets!;
 
   /// What the next punch is: check in, check out, or nothing (the day is done).
   bool get canCheckIn => linked && !checkedIn;
@@ -94,7 +131,7 @@ class AttendanceException implements Exception {
 ///
 /// The employee is always the one linked to the signed-in login (`employees.userId`).
 class FieldDayApi {
-  FieldDayApi(this.db, {required this.userId, required this.userName, required this.deviceId, this.places});
+  FieldDayApi(this.db, {required this.userId, required this.userName, required this.deviceId, this.places, this.store});
   final Database db;
   final String userId;
 
@@ -109,7 +146,11 @@ class FieldDayApi {
   /// sales area.
   final Future<BdPlaces> Function()? places;
 
-  static const selfieUnavailable = 'Your attendance rules ask for a selfie, which this app cannot save yet. Give Day In from the ERP, or ask your administrator.';
+  /// The ERP's file store, where selfies go.
+  final CloudinaryStore? store;
+
+  /// Bumped after an order or a No Order is saved, so screens showing today's outlets count again.
+  static final outletsChanged = ValueNotifier<int>(0);
 
   /// Bangladesh keeps +06:00 all year, so a calendar day is a fixed window.
   static const _dhaka = Duration(hours: 6);
@@ -154,11 +195,14 @@ class FieldDayApi {
       });
 
   /// Checks in or out at the given position, after the SR Attendance Config's rules.
-  Future<FieldDay> punch({required bool checkIn, required double latitude, required double longitude, required double accuracy, List<int>? selfie}) => _guard(() async {
+  /// [selfie] is the JPEG taken just before (camera only), required when the config asks for one;
+  /// it is uploaded as `rtm-visits/<employeeId>/<uuid>` and its key saved with the punch. At Day Out
+  /// [faceMatch] and [outfitMatch] are how far (0–100) the selfie matches this morning's; null when
+  /// that part could not be measured.
+  Future<FieldDay> punch({required bool checkIn, required double latitude, required double longitude, required double accuracy, Uint8List? selfie, double? faceMatch, double? outfitMatch}) => _guard(() async {
         final refusal = await workspaceRefusal(db, userId, attendancePages, 'attendance');
         if (refusal != null) throw AttendanceException(refusal);
-        await db.transaction((tx) async {
-          final q = txQuery(tx);
+        await db.inTransaction((q) async {
 
           final self = await _self(q);
           if (self == null) throw AttendanceException('Your login is not linked to an employee record yet. Ask HR to link it in Employee › ERP Access.');
@@ -235,18 +279,33 @@ class FieldDayApi {
                 outOfArea = true;
               }
             }
-            // The ERP keeps selfies in its file storage, which the app cannot reach.
             final needsSelfie = checkIn ? config['selfieOnCheckIn'] == true : config['selfieOnCheckOut'] == true;
-            if (needsSelfie) throw AttendanceException(selfieUnavailable);
+            if (needsSelfie && selfie == null) throw AttendanceException('Take a selfie to give ${checkIn ? 'Day In' : 'Day Out'}.');
           } else if (atPlace == null && places.isNotEmpty) {
             // No config: outside every registered place is marked, not refused.
             distanceM = places.first.distanceM;
             outOfArea = checkIn;
           }
 
+          // The selfie goes to the ERP's storage last, once every rule has passed.
+          String? photoKey;
+          if (selfie != null) {
+            if (selfie.isEmpty) throw AttendanceException('The selfie is empty. Take it again.');
+            if (selfie.length > maxSelfieBytes) throw AttendanceException('The selfie is larger than 5 MB. Take it again.');
+            if (!isPicture(selfie)) throw AttendanceException('The selfie must be a JPEG, PNG or WebP picture.');
+            final files = store;
+            if (files == null) throw AttendanceException('Photo upload is not set up in this app. Ask the administrator.');
+            photoKey = 'rtm-visits/$employeeId/${newUuid()}';
+            try {
+              await files.put(photoKey, selfie);
+            } on CloudinaryException catch (e) {
+              throw AttendanceException(e.message);
+            }
+          }
+
           await q('''
-            INSERT INTO rtm_visits (id, "businessUnitId", "employeeId", "outletId", kind, "visitedAt", latitude, longitude, remarks, "accuracyM", "distanceM", "outOfArea", "photoKey", "createdBy")
-            VALUES (gen_random_uuid(), @unit, @employee, NULL, @kind::"RtmVisitKind", now(), @lat, @lng, NULL, @accuracy, @distance, @out, NULL, @by)''', {
+            INSERT INTO rtm_visits (id, "businessUnitId", "employeeId", "outletId", kind, "visitedAt", latitude, longitude, remarks, "accuracyM", "distanceM", "outOfArea", "photoKey", "faceMatchPercent", "outfitMatchPercent", "createdBy")
+            VALUES (gen_random_uuid(), @unit, @employee, NULL, @kind::"RtmVisitKind", now(), @lat, @lng, NULL, @accuracy, @distance, @out, @photo, @face, @outfit, @by)''', {
             'unit': self['businessUnitId'],
             'employee': employeeId,
             'kind': checkIn ? 'CHECK_IN' : 'CHECK_OUT',
@@ -255,6 +314,10 @@ class FieldDayApi {
             'accuracy': accuracyM,
             'distance': distanceM,
             'out': outOfArea,
+            'photo': photoKey,
+            // Only the Day Out row carries the match with this morning's selfie.
+            'face': checkIn || faceMatch == null ? null : _percent(faceMatch),
+            'outfit': checkIn || outfitMatch == null ? null : _percent(outfitMatch),
             'by': userName.length > 150 ? userName.substring(0, 150) : userName,
           });
         });
@@ -266,7 +329,8 @@ class FieldDayApi {
     if (self == null) return FieldDay.fromJson(const {'employee': null});
     final day = _dayBounds(DateTime.now());
     final events = await q('''
-      SELECT id, kind::text AS kind, "visitedAt", latitude::float8 AS latitude, longitude::float8 AS longitude, "distanceM", "outOfArea"
+      SELECT id, kind::text AS kind, "visitedAt", latitude::float8 AS latitude, longitude::float8 AS longitude, "distanceM", "outOfArea", "photoKey",
+             "faceMatchPercent"::float8 AS "faceMatch", "outfitMatchPercent"::float8 AS "outfitMatch"
         FROM rtm_visits
        WHERE "employeeId" = @id AND "visitedAt" >= @start AND "visitedAt" < @end
        ORDER BY "visitedAt"''', {'id': self['id'], 'start': day.start, 'end': day.end});
@@ -286,9 +350,13 @@ class FieldDayApi {
               'longitude': e['longitude'],
               'distanceM': e['distanceM'],
               'outOfArea': e['outOfArea'],
+              'photoKey': e['photoKey'],
+              'faceMatch': e['faceMatch'],
+              'outfitMatch': e['outfitMatch'],
             },
       ],
       'rules': await configFor(q, self),
+      'outlets': await outletsCovered(q, self['id'] as String, DateTime.now()),
     });
   }
 
@@ -310,6 +378,7 @@ class FieldDayApi {
              "minWorkHours"::float8 AS "minWorkHours", "checkInPlace"::text AS "checkInPlace",
              latitude::float8 AS latitude, longitude::float8 AS longitude, "radiusM",
              "outsideAction"::text AS "outsideAction", "maxAccuracyM", "selfieOnCheckIn", "selfieOnCheckOut",
+             "photoMatchMinPercent", "outfitWeightPercent", "minOutlets",
              "firstVisitWithinMin", "autoCheckOut"::text AS "autoCheckOut"
         FROM rtm_attendance_configs
        WHERE "businessUnitId" = @unit AND "isActive"''', {'unit': self['businessUnitId']});
@@ -321,6 +390,27 @@ class FieldDayApi {
       ..sort((a, b) => rank(a) - rank(b));
     return fits.firstOrNull;
   }
+
+  /// Outlets the employee covered on [at]'s day in Dhaka, as the ERP's outletsCovered: an order
+  /// (not cancelled) or a No Order with a photo of the outlet; an outlet counts once.
+  static Future<int> outletsCovered(Query q, String employeeId, DateTime at) async {
+    final rows = await q('''
+      SELECT count(*)::int AS n FROM (
+        SELECT "outletId" FROM rtm_orders WHERE "srId" = @employee AND "orderDate" = @day::date AND status::text <> 'CANCELLED'
+        UNION
+        SELECT "outletId" FROM rtm_no_orders WHERE "srId" = @employee AND "orderDate" = @day::date AND "imageKey" IS NOT NULL
+      ) covered''', {'employee': employeeId, 'day': _dhakaDay(at)});
+    return (rows.firstOrNull?['n'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Today's outlets covered by the signed-in employee (0 without an employee).
+  Future<int> outletsToday() => _guard(() async {
+        final self = await _self(db.query);
+        return self == null ? 0 : outletsCovered(db.query, self['id'] as String, DateTime.now());
+      });
+
+  /// A match percentage as rtm_visits keeps it: 0–100, 2 decimals.
+  static double _percent(double v) => (v.clamp(0, 100) * 100).round() / 100;
 
   /// Distance (m) from the check-in place: the config's fixed point, or the nearest located
   /// approved outlet of the employee's sales area. Null when that cannot be worked out.
@@ -367,3 +457,26 @@ class FieldDayApi {
   }
 }
 
+
+/// Whether [bytes] start like a JPEG, PNG or WebP picture.
+bool isPicture(Uint8List bytes) {
+  bool starts(List<int> sig, [int at = 0]) {
+    if (bytes.length < at + sig.length) return false;
+    for (var i = 0; i < sig.length; i++) {
+      if (bytes[at + i] != sig[i]) return false;
+    }
+    return true;
+  }
+
+  return starts([0xFF, 0xD8, 0xFF]) || starts([0x89, 0x50, 0x4E, 0x47]) || (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8));
+}
+
+/// A random version-4 UUID, as the ERP's randomUUID().
+String newUuid() {
+  final r = math.Random.secure();
+  final b = List<int>.generate(16, (_) => r.nextInt(256));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  final h = b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+  return '${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}';
+}

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,14 +10,20 @@ import 'package:latlong2/latlong.dart';
 
 import '../auth/auth_service.dart';
 import '../core/battery.dart';
+import '../core/cloudinary.dart';
 import '../core/device_rules.dart';
 import '../core/place.dart';
 import '../core/theme.dart';
 import '../hr/registration_screen.dart';
+import '../profile/profile_photo.dart';
 import '../settings/reminders.dart';
 import 'day_tracking.dart';
 import 'field_day.dart';
 import 'sales_area.dart';
+import 'selfie/photo_match.dart';
+import 'selfie/photo_match_lab.dart';
+import 'selfie/selfie_camera.dart';
+import 'selfie/selfie_matcher.dart';
 import '../widgets/animated_logo.dart';
 import '../widgets/logo_refresh.dart';
 import '../hr/hr_style.dart';
@@ -45,8 +52,17 @@ enum _Gps { waiting, ok, serviceOff, denied, deniedForever, noFix, unavailable }
 /// Punches are written to the ERP database with the rules of the ERP's My Field Day and its SR Attendance Config
 /// (GPS accuracy, check-in place and radius, selfie).
 class AttendanceView extends StatefulWidget {
-  const AttendanceView({super.key, required this.auth, this.header});
+  const AttendanceView({super.key, required this.auth, this.header, this.takeSelfie, this.matcher, this.store});
   final AuthService auth;
+
+  /// Takes the Day In / Day Out selfie; the front camera unless a test gives its own.
+  final TakeSelfie? takeSelfie;
+
+  /// Compares the Day Out selfie with this morning's; on the phone's own models unless a test gives one.
+  final SelfieMatcher? matcher;
+
+  /// Where selfies are kept; the ERP's Cloudinary store unless a test gives one.
+  final CloudinaryStore? store;
 
   /// Shown above everything (the tab's menu row); null on its own page.
   final Widget? header;
@@ -55,9 +71,23 @@ class AttendanceView extends StatefulWidget {
   State<AttendanceView> createState() => _AttendanceViewState();
 }
 
-class _AttendanceViewState extends State<AttendanceView> {
-  FieldDayApi _fieldDay([String? deviceId]) =>
-      FieldDayApi(widget.auth.db, userId: widget.auth.user!.id, userName: widget.auth.user!.name, deviceId: deviceId, places: () => BdPlaces.load(() => rootBundle.loadString(BdPlaces.asset)));
+class _AttendanceViewState extends State<AttendanceView> with WidgetsBindingObserver {
+  FieldDayApi _fieldDay([String? deviceId]) => FieldDayApi(widget.auth.db,
+      userId: widget.auth.user!.id, userName: widget.auth.user!.name, deviceId: deviceId, places: () => BdPlaces.load(() => rootBundle.loadString(BdPlaces.asset)), store: _store);
+
+  CloudinaryStore? get _store => widget.store ?? ProfilePhotos.store;
+  SelfieMatcher? _ownMatcher;
+  SelfieMatcher get _matcher => widget.matcher ?? (_ownMatcher ??= OnDeviceSelfieMatcher());
+
+  /// What the punch is doing while it waits (checking the photo, saving).
+  String? _step;
+
+  /// The selfie taken with the camera button for the next punch, and, for a Day Out, how far it
+  /// matches this morning's. Day In / Day Out stays off until it is taken.
+  ({Uint8List photo, PhotoScores scores, bool checkIn})? _shot;
+
+  /// [_shot] when it was taken for the punch that comes next.
+  ({Uint8List photo, PhotoScores scores, bool checkIn})? _shotFor(FieldDay? day) => day != null && _shot != null && _shot!.checkIn == day.canCheckIn ? _shot : null;
   final _map = MapController();
 
   FieldDay? _day;
@@ -97,17 +127,43 @@ class _AttendanceViewState extends State<AttendanceView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
     _startGps();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => setState(() => _now = DateTime.now()));
+    FieldDayApi.outletsChanged.addListener(_recountOutlets);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     _clock?.cancel();
+    FieldDayApi.outletsChanged.removeListener(_recountOutlets);
+    final own = _ownMatcher;
+    if (own is OnDeviceSelfieMatcher) own.close();
     super.dispose();
   }
+
+  /// Back in the app: today again from the database, not from what this page remembers. The day may
+  /// have changed meanwhile (Day Out in the ERP, or the day reset there by an admin).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && !_busy) unawaited(_load());
+  }
+
+  /// An order or a No Order was saved: today's outlets again.
+  Future<void> _recountOutlets() async {
+    try {
+      final n = await _fieldDay().outletsToday();
+      if (mounted && _day != null) setState(() => _outlets = n);
+    } catch (_) {
+      // Shown again on the next refresh.
+    }
+  }
+
+  /// Outlets covered today, recounted after an order or a No Order (null: as [FieldDay.outlets]).
+  int? _outlets;
 
   // ── Data ──
 
@@ -118,7 +174,11 @@ class _AttendanceViewState extends State<AttendanceView> {
       final day = await _fieldDay().today();
       if (!mounted) return;
       setState(() {
+        // A selfie kept for a punch that is no longer next (the day was reset or moved on), or
+        // matched against a Day In photo that is not today's anymore, is dropped: take it again.
+        if (_shotFor(day) == null || _day?.checkInPhotoKey != day.checkInPhotoKey) _shot = null;
         _day = day;
+        _outlets = null;
         _dayError = null;
       });
       _placesFor(day.punches);
@@ -279,12 +339,18 @@ class _AttendanceViewState extends State<AttendanceView> {
     final day = _day;
     if (day == null || _busy || !(day.canCheckIn || day.canCheckOut)) return;
     final checkIn = day.canCheckIn;
+    final rules = day.rules;
     if (!checkIn) {
+      final outlets = _outlets ?? day.outlets;
+      final few = rules?.minOutlets != null && outlets < rules!.minOutlets!;
       final yes = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
           title: const Text('Day Out for today?'),
-          content: const Text("After Day Out you can't give Day In again today."),
+          content: Text([
+            "After Day Out you can't give Day In again today.",
+            if (few) 'You covered $outlets of ${rules.minOutlets} outlets today, so this day will be marked Absent.',
+          ].join('\n\n')),
           actions: [
             TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
             FilledButton(style: FilledButton.styleFrom(minimumSize: const Size(110, 44)), onPressed: () => Navigator.pop(dialog, true), child: const Text('Day Out')),
@@ -294,27 +360,41 @@ class _AttendanceViewState extends State<AttendanceView> {
       if (yes != true) return;
     }
 
+    // The selfie comes first, with the camera button: no Day In / Day Out without it.
+    final shot = _shotFor(day);
+    if (shot == null) return _fail('Take a selfie first.');
+    final Uint8List selfie = shot.photo;
+    final scores = shot.scores;
+    setState(() => _punchError = null);
+
     setState(() {
       _busy = true;
-      _punchError = null;
+      _step = null;
     });
     try {
-      // Selfies live in the ERP's file storage, which the app cannot reach: say so before the camera opens.
-      if (day.needsSelfie) throw AttendanceException(FieldDayApi.selfieUnavailable);
       // A fresh, precise fix for the punch itself.
       final p = await Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)));
       if (p.isMocked) throw AttendanceException('Your phone is using a fake (mock) location. Turn it off and try again.');
-      final next = await _fieldDay((await widget.auth.thisDevice())?.id).punch(checkIn: checkIn, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy);
+      if (mounted) setState(() => _step = 'Saving your selfie…');
+      final next = await _fieldDay((await widget.auth.thisDevice())?.id)
+          .punch(checkIn: checkIn, latitude: p.latitude, longitude: p.longitude, accuracy: p.accuracy, selfie: selfie, faceMatch: scores.face, outfitMatch: scores.outfit);
       if (!mounted) return;
       HapticFeedback.mediumImpact();
-      setState(() => _day = next);
+      setState(() {
+        _day = next;
+        _outlets = null;
+        _shot = null;
+      });
       _onPosition(p);
       _placesFor(next.punches);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Day In' : 'Day Out'} at ${_time(DateTime.now())}.')));
+      final match = checkIn ? null : overallPhotoMatch(scores.face, scores.outfit, rules?.outfitWeightPercent ?? 60);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Day In' : 'Day Out'} at ${_time(DateTime.now())}.${match == null ? '' : ' Photo match ${_pct(match)}.'}')));
       final tracking = await DayTracking.sync(widget.auth.db, next);
       if (checkIn) unawaited(_afterDayIn(tracking));
     } on AttendanceException catch (e) {
       _fail(e.message);
+      // Refused by the database (for example the Day In was reset in the ERP): show today as it is.
+      unawaited(_load());
     } on TimeoutException {
       _fail('Could not get your location in time. Move to open sky and try again.');
     } on LocationServiceDisabledException {
@@ -326,8 +406,83 @@ class _AttendanceViewState extends State<AttendanceView> {
     } catch (_) {
       _fail('Could not record your attendance. Try again.');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _step = null;
+        });
+      }
     }
+  }
+
+  /// The selfie for [checkIn] (Day In) or Day Out, with, at Day Out, how far it matches this
+  /// morning's. When the config sets a minimum and the photo falls below it, the employee is told
+  /// and may retake (or give Day Out anyway, which the ERP marks Absent). Null when they cancel.
+  Future<(Uint8List, PhotoScores)?> _selfie(FieldDay day, bool checkIn) async {
+    final take = widget.takeSelfie ?? takeSelfieWithCamera;
+    final rules = day.rules;
+    while (true) {
+      if (!mounted) return null;
+      final shot = await take(context, checkIn: checkIn);
+      if (shot == null || !mounted) return null;
+      if (checkIn) return (shot, PhotoScores.none);
+      setState(() {
+        _busy = true;
+        _step = 'Checking your photo…';
+      });
+      final scores = await _compare(day.checkInPhotoKey, shot);
+      if (!mounted) return null;
+      setState(() {
+        _busy = false;
+        _step = null;
+      });
+      final min = rules?.photoMatchMinPercent;
+      final overall = overallPhotoMatch(scores.face, scores.outfit, rules?.outfitWeightPercent ?? 60);
+      if (min == null || (overall != null && overall >= min)) return (shot, scores);
+      final retake = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          key: const Key('photo-mismatch'),
+          icon: const Icon(Icons.no_photography_outlined, color: AppColors.danger, size: 32),
+          title: const Text('Photo does not match'),
+          content: Text(overall == null
+              ? "Your photo could not be compared with this morning's Day In photo. Show your face and your shirt and retake, or the day will be marked Absent."
+              : "Your photo does not match this morning's Day In photo (${_pct(overall)}, at least $min % is needed). Wear the same clothes and retake, or the day will be marked Absent."),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Day Out anyway')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Retake')),
+          ],
+        ),
+      );
+      if (retake == null) return null;
+      if (!retake) return (shot, scores);
+    }
+  }
+
+  /// How far [evening] matches this morning's Day In selfie [morningKey], downloaded again from the
+  /// ERP's storage (the phone may have restarted since). A part that cannot be measured is null.
+  Future<PhotoScores> _compare(String? morningKey, Uint8List evening) async {
+    final store = _store;
+    if (morningKey == null || store == null) return PhotoScores.none;
+    try {
+      final morning = await store.get(morningKey);
+      if (morning == null) return PhotoScores.none;
+      return await _matcher.compare(morning, evening);
+    } catch (e) {
+      debugPrint('Photo match: $e');
+      return PhotoScores.none;
+    }
+  }
+
+  /// The camera button: takes the selfie for the next punch (for a Day Out, checked against this
+  /// morning's) and keeps it until Day In / Day Out is given.
+  Future<void> _takeSelfie() async {
+    final day = _day;
+    if (day == null || _busy || !(day.canCheckIn || day.canCheckOut)) return;
+    setState(() => _punchError = null);
+    final picked = await _selfie(day, day.canCheckIn);
+    if (picked == null || !mounted) return;
+    setState(() => _shot = (photo: picked.$1, scores: picked.$2, checkIn: day.canCheckIn));
   }
 
   /// After Day In: what tracking needs from the phone. Without location it cannot run; the
@@ -419,8 +574,15 @@ class _AttendanceViewState extends State<AttendanceView> {
           FadeIn(
             delay: const Duration(milliseconds: 110),
             // Day In only from a registered phone: until then, the way to register it.
-            child: _needsPhone(day) ? const _WaitsForPhone() : _punchButton(day),
+            child: _needsPhone(day)
+                ? const _WaitsForPhone()
+                : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if (day != null && (day.canCheckIn || day.canCheckOut)) ...[_selfieStep(day), const SizedBox(height: 12)],
+                    _punchButton(day),
+                  ]),
           ),
+          if (_step != null) ...[const SizedBox(height: 10), Text(_step!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.inkMuted, fontSize: 13.5))],
+          if (day?.rules?.minOutlets case final min? when day!.linked) ...[const SizedBox(height: 14), _OutletProgress(done: _outlets ?? day.outlets, target: min)],
           if (day?.rules != null) ...[const SizedBox(height: 14), _rules(day!.rules!, day)],
           const SizedBox(height: 28),
           const Text("TODAY'S PUNCHES", style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.8, color: AppColors.inkMuted)),
@@ -430,7 +592,20 @@ class _AttendanceViewState extends State<AttendanceView> {
           else if (day == null || day.punches.isEmpty)
             const _EmptyPunches()
           else
-            for (final (i, p) in day.punches.indexed) FadeIn(delay: Duration(milliseconds: 40 * i), child: _PunchTile(punch: p, place: _places[p.id])),
+            for (final (i, p) in day.punches.indexed)
+              FadeIn(delay: Duration(milliseconds: 40 * i), child: _PunchTile(punch: p, place: _places[p.id], outfitWeight: day.rules?.outfitWeightPercent ?? 60)),
+          // Tuning the photo match in the field: debug builds and the master login only.
+          if (kDebugMode || widget.auth.user?.master == true) ...[
+            const SizedBox(height: 20),
+            Center(
+              child: TextButton.icon(
+                key: const Key('photo-lab'),
+                onPressed: () => PhotoMatchLab.open(context, outfitWeightPercent: day?.rules?.outfitWeightPercent ?? 60, minPercent: day?.rules?.photoMatchMinPercent),
+                icon: const Icon(Icons.science_outlined, size: 18),
+                label: const Text('Photo match test'),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -588,7 +763,7 @@ class _AttendanceViewState extends State<AttendanceView> {
   Widget _punchButton(FieldDay? day) {
     final done = day != null && day.linked && day.checkedOut;
     final checkOut = day != null && day.canCheckOut;
-    final enabled = day != null && (day.canCheckIn || day.canCheckOut) && _pos != null && !_busy;
+    final enabled = day != null && (day.canCheckIn || day.canCheckOut) && _pos != null && !_busy && _shotFor(day) != null;
     final color = checkOut ? AppColors.orange : AppColors.accent;
     final label = done ? 'Day complete' : (checkOut ? 'Day Out' : 'Day In');
     final icon = done ? Icons.task_alt_rounded : (checkOut ? Icons.logout_rounded : Icons.login_rounded);
@@ -624,13 +799,56 @@ class _AttendanceViewState extends State<AttendanceView> {
     );
   }
 
+  /// Step one: the selfie. A camera button until it is taken, then the photo with Retake.
+  Widget _selfieStep(FieldDay day) {
+    final shot = _shotFor(day);
+    final what = day.canCheckIn ? 'Day In' : 'Day Out';
+    if (shot == null) {
+      return OutlinedButton.icon(
+        key: const Key('take-selfie'),
+        onPressed: _busy ? null : _takeSelfie,
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(56),
+          foregroundColor: AppColors.accent,
+          side: const BorderSide(color: AppColors.accent, width: 1.5),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        icon: const Icon(Icons.photo_camera_front_rounded, size: 24),
+        label: Text('Take selfie for $what'),
+      );
+    }
+    final match = day.canCheckIn ? null : overallPhotoMatch(shot.scores.face, shot.scores.outfit, day.rules?.outfitWeightPercent ?? 60);
+    return Container(
+      key: const Key('selfie-taken'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: AppColors.success.withValues(alpha: 0.4))),
+      child: Row(children: [
+        ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(shot.photo, width: 56, height: 56, fit: BoxFit.cover, errorBuilder: (_, _, _) => Container(width: 56, height: 56, color: AppColors.control, child: const Icon(Icons.person_rounded, color: AppColors.inkMuted)))),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Row(children: [
+              Icon(Icons.check_circle_rounded, color: AppColors.success, size: 18),
+              SizedBox(width: 6),
+              Flexible(child: Text('Selfie taken', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink))),
+            ]),
+            const SizedBox(height: 2),
+            Text(match == null ? 'Now give $what.' : 'Photo match ${_pct(match)}. Now give $what.', style: const TextStyle(fontSize: 13, color: AppColors.inkMuted)),
+          ]),
+        ),
+        TextButton(key: const Key('retake-selfie'), onPressed: _busy ? null : _takeSelfie, child: const Text('Retake')),
+      ]),
+    );
+  }
+
   Widget _rules(CheckInRules r, FieldDay day) {
     final chips = <(IconData, String)>[
       if (r.inTime != null && r.outTime != null) (Icons.schedule_rounded, 'In ${_clock12(r.inTime!)} · Out ${_clock12(r.outTime!)}'),
       if (r.checkInPlace == 'FIXED_POINT' && r.radiusM != null) (Icons.radar_rounded, 'Within ${r.radiusM} m of the Day In point'),
       if (r.checkInPlace == 'NEAR_OUTLET' && r.radiusM != null) (Icons.storefront_outlined, 'Within ${r.radiusM} m of an outlet'),
       if (r.maxAccuracyM != null) (Icons.gps_fixed_rounded, 'GPS within ${r.maxAccuracyM} m'),
-      if (day.needsSelfie) (Icons.photo_camera_front_outlined, 'Selfie needed'),
+      if (day.canCheckIn || day.canCheckOut || day.needsSelfie) (Icons.photo_camera_front_outlined, 'Selfie needed'),
     ];
     return Wrap(
       spacing: 8,
@@ -666,10 +884,49 @@ class _YouDot extends StatelessWidget {
       );
 }
 
+/// "Outlets today: X / N": an order or a No Order with a photo counts; under N the day is Absent.
+class _OutletProgress extends StatelessWidget {
+  const _OutletProgress({required this.done, required this.target});
+  final int done;
+  final int target;
+
+  @override
+  Widget build(BuildContext context) {
+    final ok = done >= target;
+    final color = ok ? AppColors.success : AppColors.orange;
+    return Container(
+      key: const Key('outlet-progress'),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(16), border: Border.all(color: color.withValues(alpha: 0.35))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Icon(Icons.storefront_outlined, color: color, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Outlets today: $done / $target', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.ink))),
+            if (ok) const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 20),
+          ]),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(value: target == 0 ? 1 : (done / target).clamp(0, 1), minHeight: 6, backgroundColor: AppColors.control, color: color),
+          ),
+          const SizedBox(height: 6),
+          Text(ok ? 'Target reached.' : 'An order or a No Order with a photo counts. Under $target the day is marked Absent.', style: const TextStyle(fontSize: 12.5, color: AppColors.inkMuted)),
+        ],
+      ),
+    );
+  }
+}
+
 class _PunchTile extends StatelessWidget {
-  const _PunchTile({required this.punch, required this.place});
+  const _PunchTile({required this.punch, required this.place, this.outfitWeight = 60});
   final Punch punch;
   final String? place;
+
+  /// The clothes' share of the photo match, in percent.
+  final int outfitWeight;
 
   @override
   Widget build(BuildContext context) {
@@ -678,6 +935,7 @@ class _PunchTile extends StatelessWidget {
         : punch.latitude != null
             ? '${punch.latitude!.toStringAsFixed(5)}, ${punch.longitude!.toStringAsFixed(5)}'
             : 'No location';
+    final match = punch.checkIn || (punch.faceMatch == null && punch.outfitMatch == null) ? null : overallPhotoMatch(punch.faceMatch, punch.outfitMatch, outfitWeight);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
@@ -703,11 +961,12 @@ class _PunchTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(where, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, color: AppColors.inkMuted, height: 1.3)),
-                if (punch.outOfArea || punch.distanceM != null) ...[
+                if (punch.outOfArea || punch.distanceM != null || match != null) ...[
                   const SizedBox(height: 6),
                   Wrap(spacing: 6, runSpacing: 6, children: [
                     if (punch.outOfArea) const _Tag(text: 'Out of area', color: AppColors.danger),
                     if (punch.distanceM != null) _Tag(text: '${punch.distanceM} m from the place', color: AppColors.inkMuted),
+                    if (match != null) _Tag(text: 'Photo match ${_pct(match)}', color: AppColors.accent),
                   ]),
                 ],
               ],
@@ -1144,3 +1403,6 @@ String _clock12(String hhmm) {
   final m = int.tryParse(hhmm.split(':').last) ?? 0;
   return _time(DateTime(2000, 1, 1, h, m));
 }
+
+/// "82.5 %": a match percentage, without trailing zeros.
+String _pct(double v) => '${v.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '')} %';
