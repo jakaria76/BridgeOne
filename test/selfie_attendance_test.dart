@@ -170,8 +170,10 @@ void main() {
       expect(bhattacharyya(blue, blueDim), greaterThan(0.8));
       expect(bhattacharyya(blue, red), lessThan(0.1));
       expect(bhattacharyya(white, blue), lessThan(0.1));
-      expect(outfitPercent(histogram: 0.97, distance: 2, embedding: 0.88), 100);
-      expect(outfitPercent(histogram: bhattacharyya(blue, red), distance: 60, embedding: 0.55), 0);
+      expect(outfitPercent(histogram: 0.97, distance: 2, embedding: 0.88), 88.34);
+      expect(outfitPercent(histogram: 1, distance: 0, embedding: 1), 100);
+      expect(outfitPercent(histogram: 0.9, distance: 5, embedding: 0.7), greaterThan(60), reason: 'a small change lowers the match a little, never to 0');
+      expect(outfitPercent(histogram: bhattacharyya(blue, red), distance: 60, embedding: 0.55), lessThan(20), reason: 'other clothes: only the alike texture counts');
     });
 
     test('Lab: the colour distance quarters lightness and tells dark colours apart', () {
@@ -231,7 +233,7 @@ void main() {
       expect(facePercent(0.363), inInclusiveRange(40, 55), reason: "OpenCV's same-person threshold for SFace sits in the middle");
       expect(outfitPercent(histogram: 1, embedding: 1), 100);
       expect(outfitPercent(histogram: 0, embedding: 0), 0);
-      expect(outfitPercent(histogram: 0.97), 100, reason: 'colour alone without the texture model');
+      expect(outfitPercent(histogram: 0.97), 94, reason: 'colour alone without the texture model');
       expect(cosine([1, 0], [1, 0]), 1);
       expect(cosine([1, 0], [0, 1]), 0);
       expect(cosine([0, 0], [1, 1]), 0);
@@ -378,7 +380,7 @@ void main() {
       final white = labHistogram(cloth(245, 245, 245));
       expect(bhattacharyya(black, blackLit), greaterThan(0.9));
       expect(bhattacharyya(black, denim), lessThan(0.5));
-      expect(labDistance(medianLab(cloth(20, 20, 22))!, medianLab(cloth(170, 180, 195))!), greaterThan(outfitDistanceOther));
+      expect(labDistance(medianLab(cloth(20, 20, 22))!, medianLab(cloth(170, 180, 195))!), greaterThan(10));
       expect(bhattacharyya(denim, white), lessThan(0.9));
       expect(outfitPercent(histogram: bhattacharyya(black, denim)), 0);
     });
@@ -419,11 +421,11 @@ void main() {
     final none = scoresOf(const PhotoMeasure());
     expect((none.face, none.outfit), (null, null));
     final s = scoresOf(const PhotoMeasure(faceCosine: 0.70, histogram: 0.97, distance: 2, embedding: 0.85));
-    expect((s.face, s.outfit), (100.0, 100.0));
+    expect((s.face, s.outfit), (100.0, 86.63));
     final low = scoresOf(const PhotoMeasure(faceCosine: 0.20, histogram: 0.45));
     expect((low.face, low.outfit), (0.0, 0.0));
-    expect(scoresOf(const PhotoMeasure(histogram: 0.91)).outfit, 50, reason: 'colour alone without the texture model');
-    expect(scoresOf(const PhotoMeasure(histogram: 0.97, distance: 4.75)).outfit, 75, reason: 'histogram 100 %, distance 50 %');
+    expect(scoresOf(const PhotoMeasure(histogram: 0.91)).outfit, 82, reason: 'colour alone without the texture model');
+    expect(scoresOf(const PhotoMeasure(histogram: 0.97, distance: 4.75)).outfit, 85.13, reason: 'histogram 94 %, distance 76.25 %');
   });
 
   testWidgets('the photo match test screen measures two photos and shows the raw numbers with the percentages', (tester) async {
@@ -447,7 +449,7 @@ void main() {
     await tester.scrollUntilVisible(find.byKey(const Key('lab-overall')), 200);
     expect(find.text('0.700'), findsOneWidget);
     expect(find.text('0.970'), findsOneWidget);
-    expect(tester.widget<Text>(find.byKey(const Key('lab-overall'))).data, '100.00 %  ≥ 70 %');
+    expect(tester.widget<Text>(find.byKey(const Key('lab-overall'))).data, '94.65 %  ≥ 70 %');
   });
 
   group('the attendance screen', () {

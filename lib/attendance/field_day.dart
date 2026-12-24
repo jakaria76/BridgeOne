@@ -7,7 +7,7 @@ import '../core/database.dart';
 import '../hr/workspace_access.dart';
 import '../core/device_rules.dart';
 import 'sales_area.dart';
-import 'selfie/photo_match.dart' show maxSelfieBytes;
+import 'selfie/photo_match.dart' show defaultOutfitWeightPercent, maxSelfieBytes;
 
 /// The SR Attendance Config rules that apply to the signed-in employee (set in the ERP).
 class CheckInRules {
@@ -21,7 +21,7 @@ class CheckInRules {
         selfieOnCheckIn = j['selfieOnCheckIn'] == true,
         selfieOnCheckOut = j['selfieOnCheckOut'] == true,
         photoMatchMinPercent = (j['photoMatchMinPercent'] as num?)?.toInt(),
-        outfitWeightPercent = (j['outfitWeightPercent'] as num?)?.toInt() ?? 60,
+        outfitWeightPercent = (j['outfitWeightPercent'] as num?)?.toInt() ?? defaultOutfitWeightPercent,
         minOutlets = (j['minOutlets'] as num?)?.toInt();
 
   final String? inTime;

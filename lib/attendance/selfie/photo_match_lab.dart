@@ -17,7 +17,7 @@ typedef MeasurePhotos = Future<PhotoMeasure> Function(Uint8List first, Uint8List
 /// the same shirt should land well above the minimum (70 %), another shirt well below. The
 /// mappings and their constants live in photo_match.dart (facePercent, outfitPercent).
 class PhotoMatchLab extends StatefulWidget {
-  const PhotoMatchLab({super.key, this.take, this.measure, this.outfitWeightPercent = 60, this.minPercent});
+  const PhotoMatchLab({super.key, this.take, this.measure, this.outfitWeightPercent = defaultOutfitWeightPercent, this.minPercent});
 
   /// Takes a photo; the front camera unless a test gives its own.
   final TakeSelfie? take;
@@ -31,7 +31,7 @@ class PhotoMatchLab extends StatefulWidget {
   /// The config's photo match minimum, when there is one.
   final int? minPercent;
 
-  static Future<void> open(BuildContext context, {int outfitWeightPercent = 60, int? minPercent}) =>
+  static Future<void> open(BuildContext context, {int outfitWeightPercent = defaultOutfitWeightPercent, int? minPercent}) =>
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => PhotoMatchLab(outfitWeightPercent: outfitWeightPercent, minPercent: minPercent)));
 
   @override

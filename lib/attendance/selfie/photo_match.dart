@@ -181,6 +181,10 @@ class PhotoScores {
   static const none = PhotoScores();
 }
 
+/// The body (clothes) share of the overall photo match when the SR Attendance Config sets none:
+/// face 60 %, body 40 %.
+const defaultOutfitWeightPercent = 40;
+
 /// Rounds to 2 decimals, as rtm_visits keeps the percentages (DECIMAL(5,2)).
 double round2(double v) => (v * 100).round() / 100;
 
@@ -420,11 +424,16 @@ double _scale(double v, double low, double high) => ((v - low) / (high - low) * 
 ///    against brown 4.7–6.6; against denim 10–12. One colour lit half as bright moves about
 ///    3–4. So 7 maps to 0 % and 2.5 to 100 %.
 /// The colour part is the average of the two. The MobileNetV3 texture cosine (stripes,
-/// checks, prints): the same shirt around 0.8–0.9, another 0.4–0.65. Tune on real photos with
-/// the Photo match test screen.
-const outfitHistogramLow = 0.85, outfitHistogramHigh = 0.97;
-const outfitDistanceSame = 2.5, outfitDistanceOther = 7.0;
-const outfitEmbeddingLow = 0.55, outfitEmbeddingHigh = 0.85;
+/// checks, prints): the same shirt around 0.8–0.9, another 0.4–0.65.
+///
+/// The scales are wide and linear on purpose: the percentage says how much is alike, so a
+/// small change (other light, a fold, a button open) lowers it a little and never drops it to
+/// 0; only clearly different clothes come out low. Identical is 100 %: histogram 1.0, colour
+/// distance 0, texture cosine 1.0; histogram 0.5, distance 20 or cosine 0.3 is 0 %.
+/// Tune on real photos with the Photo match test screen.
+const outfitHistogramLow = 0.5, outfitHistogramHigh = 1.0;
+const outfitDistanceSame = 0.0, outfitDistanceOther = 20.0;
+const outfitEmbeddingLow = 0.3, outfitEmbeddingHigh = 1.0;
 
 /// Share of the colour histogram in the outfit match; the rest is the texture embedding.
 const outfitHistogramShare = 0.6;

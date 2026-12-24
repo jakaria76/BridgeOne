@@ -387,7 +387,7 @@ class _AttendanceViewState extends State<AttendanceView> with WidgetsBindingObse
       });
       _onPosition(p);
       _placesFor(next.punches);
-      final match = checkIn ? null : overallPhotoMatch(scores.face, scores.outfit, rules?.outfitWeightPercent ?? 60);
+      final match = checkIn ? null : overallPhotoMatch(scores.face, scores.outfit, rules?.outfitWeightPercent ?? defaultOutfitWeightPercent);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${checkIn ? 'Day In' : 'Day Out'} at ${_time(DateTime.now())}.${match == null ? '' : ' Photo match ${_pct(match)}.'}')));
       final tracking = await DayTracking.sync(widget.auth.db, next);
       if (checkIn) unawaited(_afterDayIn(tracking));
@@ -437,7 +437,7 @@ class _AttendanceViewState extends State<AttendanceView> with WidgetsBindingObse
         _step = null;
       });
       final min = rules?.photoMatchMinPercent;
-      final overall = overallPhotoMatch(scores.face, scores.outfit, rules?.outfitWeightPercent ?? 60);
+      final overall = overallPhotoMatch(scores.face, scores.outfit, rules?.outfitWeightPercent ?? defaultOutfitWeightPercent);
       if (min == null || (overall != null && overall >= min)) return (shot, scores);
       final retake = await showDialog<bool>(
         context: context,
@@ -593,14 +593,14 @@ class _AttendanceViewState extends State<AttendanceView> with WidgetsBindingObse
             const _EmptyPunches()
           else
             for (final (i, p) in day.punches.indexed)
-              FadeIn(delay: Duration(milliseconds: 40 * i), child: _PunchTile(punch: p, place: _places[p.id], outfitWeight: day.rules?.outfitWeightPercent ?? 60)),
+              FadeIn(delay: Duration(milliseconds: 40 * i), child: _PunchTile(punch: p, place: _places[p.id], outfitWeight: day.rules?.outfitWeightPercent ?? defaultOutfitWeightPercent)),
           // Tuning the photo match in the field: debug builds and the master login only.
           if (kDebugMode || widget.auth.user?.master == true) ...[
             const SizedBox(height: 20),
             Center(
               child: TextButton.icon(
                 key: const Key('photo-lab'),
-                onPressed: () => PhotoMatchLab.open(context, outfitWeightPercent: day?.rules?.outfitWeightPercent ?? 60, minPercent: day?.rules?.photoMatchMinPercent),
+                onPressed: () => PhotoMatchLab.open(context, outfitWeightPercent: day?.rules?.outfitWeightPercent ?? defaultOutfitWeightPercent, minPercent: day?.rules?.photoMatchMinPercent),
                 icon: const Icon(Icons.science_outlined, size: 18),
                 label: const Text('Photo match test'),
               ),
@@ -818,7 +818,7 @@ class _AttendanceViewState extends State<AttendanceView> with WidgetsBindingObse
         label: Text('Take selfie for $what'),
       );
     }
-    final match = day.canCheckIn ? null : overallPhotoMatch(shot.scores.face, shot.scores.outfit, day.rules?.outfitWeightPercent ?? 60);
+    final match = day.canCheckIn ? null : overallPhotoMatch(shot.scores.face, shot.scores.outfit, day.rules?.outfitWeightPercent ?? defaultOutfitWeightPercent);
     return Container(
       key: const Key('selfie-taken'),
       padding: const EdgeInsets.all(10),
@@ -921,7 +921,7 @@ class _OutletProgress extends StatelessWidget {
 }
 
 class _PunchTile extends StatelessWidget {
-  const _PunchTile({required this.punch, required this.place, this.outfitWeight = 60});
+  const _PunchTile({required this.punch, required this.place, this.outfitWeight = defaultOutfitWeightPercent});
   final Punch punch;
   final String? place;
 
