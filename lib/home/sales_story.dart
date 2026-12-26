@@ -178,8 +178,8 @@ const storyLooks = [
   ),
 ];
 
-/// How long the dissolve into the next grocer takes, at the end of each telling.
-const storyBlendSeconds = 1.2;
+/// How long the cut into the next grocer takes, at the end of each telling ([StoryTransition]).
+const storyBlendSeconds = 1.4;
 
 /// All the tellings, one after another.
 double get storyLoopSeconds => storySeconds * storyLooks.length;
@@ -279,6 +279,43 @@ class _SalesStorySceneState extends State<SalesStoryScene> with SingleTickerProv
   }
 }
 
+/// How one telling hands over to the next: each telling has its own, so no two cuts in a row
+/// look alike.
+enum StoryTransition {
+  /// The camera eases in toward the shop as it melts away; the next grocer comes into focus.
+  zoom,
+
+  /// The next street slides in from the right and pushes this one out.
+  push,
+
+  /// A circle opens from the shop onto the next grocer.
+  iris,
+
+  /// A soft-edged curtain sweeps across from the left.
+  wipe,
+
+  /// A flash of daylight: to white and out again.
+  flash,
+
+  /// Horizontal blinds open onto the next street.
+  blinds,
+
+  /// A slanted edge sweeps across, top left to bottom right.
+  diagonal,
+
+  /// The next street rises from below while this one sinks into shade.
+  rise,
+
+  /// The camera pans on to the right as one street dissolves into the next.
+  pan,
+
+  /// Down to dark and up again, like the end of a day.
+  dip,
+}
+
+/// The cut at the end of telling [look].
+StoryTransition storyTransitionOf(int look) => StoryTransition.values[look % StoryTransition.values.length];
+
 /// Paints the story at [progress] (0–1 of all the tellings).
 class StoryPainter extends CustomPainter {
   StoryPainter(this.progress, {this.top = 0, this.floor = 0}) : super(repaint: progress);
@@ -294,16 +331,21 @@ class StoryPainter extends CustomPainter {
     final seconds = progress.value * storyLoopSeconds;
     final look = (seconds ~/ storySeconds).clamp(0, storyLooks.length - 1);
     final t = seconds - look * storySeconds;
-    // One telling, zoomed by [scale] about the shop and softened by [blur].
-    void scene(int i, double at, {double scale = 1, double blur = 0, double opacity = 1}) {
+    final full = Offset.zero & size;
+    // One telling, zoomed by [scale] about the shop, moved by [shift], softened by [blur] and
+    // cut to [clip].
+    void scene(int i, double at, {double scale = 1, double blur = 0, double opacity = 1, Offset shift = Offset.zero, Path? clip}) {
+      canvas.save();
+      // Only the telling's own frame: what lies off it (the bike before it rides in) stays hidden.
+      canvas.clipRect(full.shift(shift));
+      if (clip != null) canvas.clipPath(clip);
       final layer = opacity < 1 || blur > 0.05;
       if (layer) {
-        final paint = Paint()..color = Colors.black.withValues(alpha: opacity);
+        final paint = Paint()..color = Colors.black.withValues(alpha: opacity.clamp(0.0, 1.0));
         if (blur > 0.05) paint.imageFilter = ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur, tileMode: TileMode.clamp);
-        canvas.saveLayer(Offset.zero & size, paint);
-      } else {
-        canvas.save();
+        canvas.saveLayer(full, paint);
       }
+      if (shift != Offset.zero) canvas.translate(shift.dx, shift.dy);
       if (scale != 1) {
         final focus = Offset(size.width * 0.62, size.height * 0.62);
         canvas.translate(focus.dx, focus.dy);
@@ -311,20 +353,115 @@ class StoryPainter extends CustomPainter {
         canvas.translate(-focus.dx, -focus.dy);
       }
       _Scene(canvas, size, at, storyLooks[i % storyLooks.length], top: top, floor: floor).paint();
+      if (layer) canvas.restore();
       canvas.restore();
+    }
+
+    // A colour laid over everything, [alpha] strong.
+    void wash(Color colour, double alpha) {
+      if (alpha > 0.001) canvas.drawRect(full, Paint()..color = colour.withValues(alpha: alpha.clamp(0.0, 1.0)));
+    }
+
+    // A soft shadow [width] wide along the vertical edge at [x], falling to the [left] or right.
+    void seam(double x, double width, {bool left = true, double alpha = 0.28}) {
+      final r = left ? Rect.fromLTWH(x - width, 0, width, size.height) : Rect.fromLTWH(x, 0, width, size.height);
+      canvas.drawRect(
+        r,
+        Paint()
+          ..shader = LinearGradient(
+            begin: left ? Alignment.centerRight : Alignment.centerLeft,
+            end: left ? Alignment.centerLeft : Alignment.centerRight,
+            colors: [Colors.black.withValues(alpha: alpha), Colors.black.withValues(alpha: 0)],
+          ).createShader(r),
+      );
     }
 
     final blend = t - (storySeconds - storyBlendSeconds);
     if (blend <= 0) {
       scene(look, t);
-    } else {
-      // A soft zoom dissolve: the camera eases in toward this shop as it melts away, and the next
-      // grocer settles into place from a little closer, coming into focus.
-      final p = (blend / storyBlendSeconds).clamp(0.0, 1.0);
-      final settle = Curves.easeOutCubic.transform(p);
-      scene(look + 1, 0, scale: 1.08 - 0.08 * settle, blur: 5 * (1 - settle));
-      final out = Curves.easeInOutCubic.transform(((p - 0.05) / 0.7).clamp(0.0, 1.0));
-      if (out < 1) scene(look, t, scale: 1 + 0.10 * Curves.easeInCubic.transform(p), blur: 5 * out, opacity: 1 - out);
+      canvas.restore();
+      return;
+    }
+    final p = (blend / storyBlendSeconds).clamp(0.0, 1.0);
+    final e = Curves.easeInOutCubic.transform(p);
+    final next = look + 1;
+    final w = size.width, h = size.height;
+    switch (storyTransitionOf(look)) {
+      case StoryTransition.zoom:
+        final settle = Curves.easeOutCubic.transform(p);
+        scene(next, 0, scale: 1.08 - 0.08 * settle, blur: 5 * (1 - settle));
+        final out = Curves.easeInOutCubic.transform(((p - 0.05) / 0.7).clamp(0.0, 1.0));
+        if (out < 1) scene(look, t, scale: 1 + 0.10 * Curves.easeInCubic.transform(p), blur: 5 * out, opacity: 1 - out);
+      case StoryTransition.push:
+        scene(look, t, shift: Offset(-w * e, 0));
+        scene(next, 0, shift: Offset(w * (1 - e), 0));
+        seam(w * (1 - e), 14);
+      case StoryTransition.iris:
+        scene(look, t, scale: 1 + 0.05 * e);
+        final centre = Offset(w * 0.62, h * 0.58);
+        final reach = math.sqrt(w * w + h * h);
+        final r = reach * Curves.easeInCubic.transform(p);
+        scene(next, 0, scale: 1.06 - 0.06 * e, clip: Path()..addOval(Rect.fromCircle(center: centre, radius: r)));
+        canvas.drawCircle(centre, r, Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..color = Colors.white.withValues(alpha: 0.7 * (1 - p)));
+      case StoryTransition.wipe:
+        scene(look, t);
+        final edge = (w + 24) * e;
+        scene(next, 0, clip: Path()..addRect(Rect.fromLTWH(0, 0, edge, h)));
+        final band = Rect.fromLTWH(edge - 18, 0, 18, h);
+        canvas.drawRect(band, Paint()
+          ..shader = LinearGradient(colors: [Colors.white.withValues(alpha: 0), Colors.white.withValues(alpha: 0.55 * math.sin(math.pi * p))]).createShader(band));
+      case StoryTransition.flash:
+        if (p < 0.5) {
+          final k = Curves.easeInCubic.transform(p / 0.5);
+          scene(look, t, scale: 1 + 0.04 * k);
+          wash(const Color(0xFFFFFBEB), 0.96 * k);
+        } else {
+          final k = Curves.easeOutCubic.transform((p - 0.5) / 0.5);
+          scene(next, 0, scale: 1.04 - 0.04 * k);
+          wash(const Color(0xFFFFFBEB), 0.96 * (1 - k));
+        }
+      case StoryTransition.blinds:
+        scene(look, t);
+        const slats = 7;
+        final band = h / slats;
+        final open = Path();
+        for (var i = 0; i < slats; i++) {
+          final k = Curves.easeInOutCubic.transform(((p * 1.45) - i * 0.07).clamp(0.0, 1.0));
+          if (k > 0) open.addRect(Rect.fromLTWH(0, i * band + band * (1 - k) / 2, w, band * k + 0.5));
+        }
+        scene(next, 0, clip: open);
+      case StoryTransition.diagonal:
+        scene(look, t);
+        final slant = h * 0.55;
+        final k = -2 + (w + slant + 4) * e;
+        scene(next, 0, clip: Path()
+          ..moveTo(-1, -1)
+          ..lineTo(k + slant, -1)
+          ..lineTo(k, h + 1)
+          ..lineTo(-1, h + 1)
+          ..close());
+      case StoryTransition.rise:
+        scene(look, t, shift: Offset(0, -h * 0.18 * e));
+        wash(Colors.black, 0.4 * e);
+        final y = h * (1 - e);
+        scene(next, 0, shift: Offset(0, y));
+        final shade = Rect.fromLTWH(0, y - 12, w, 12);
+        canvas.drawRect(shade, Paint()
+          ..shader = LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Colors.black.withValues(alpha: 0.3), Colors.black.withValues(alpha: 0)]).createShader(shade));
+      case StoryTransition.pan:
+        scene(next, 0, scale: 1.05 - 0.05 * e, shift: Offset(w * 0.04 * (1 - e), 0));
+        scene(look, t, scale: 1 + 0.03 * e, shift: Offset(-w * 0.06 * e, 0), opacity: 1 - e);
+      case StoryTransition.dip:
+        if (p < 0.5) {
+          scene(look, t);
+          wash(const Color(0xFF0B1020), Curves.easeInCubic.transform(p / 0.5));
+        } else {
+          scene(next, 0);
+          wash(const Color(0xFF0B1020), 1 - Curves.easeOutCubic.transform((p - 0.5) / 0.5));
+        }
     }
     canvas.restore();
   }
@@ -371,8 +508,8 @@ class _Scene {
   /// Whether the lights are on: windows, street lamps, the shop's lamp.
   bool get lit => night || look.weather == StoryWeather.dusk;
 
-  /// How hard the trees move.
-  double get gust => windy ? 3.5 : 1.0;
+  /// How hard the trees move: the weather's wind, coming and going in gusts.
+  double get gust => (windy ? 3.5 : 1.25) * _breeze;
 
   /// The lit windows of the town, kept from [_city] for [_lights].
   final _windows = <Rect>[];
@@ -415,6 +552,7 @@ class _Scene {
     _sun();
     if (look.weather == StoryWeather.rainbow) _rainbow();
     _clouds();
+    _birds();
     look.village ? _countryside() : _city();
     _street();
     look.village ? _hamlet() : _neighbours();
@@ -424,12 +562,16 @@ class _Scene {
     _mood();
     _lights();
     _shop();
+    _passers();
+    _shoppers();
     _cartons(_stack);
     _salesRep();
+    _traffic();
     _bikeNow();
     _vanNow();
     _deliveryMan();
     _front();
+    _fallingLeaves();
     _bubbles();
   }
 
@@ -736,11 +878,12 @@ class _Scene {
 
   void _tree(double x, double s) {
     final base = Offset(x, ySide + 2 * u);
-    final lean = windy ? math.sin(t * 2.2 + x) * 1.2 * u * s : 0.0;
+    final lean = math.sin(t * (windy ? 2.2 : 1.5) + x) * (windy ? 1.2 : 0.5) * u * s * _breeze;
+    final flutter = math.sin(t * 4.3 + x * 0.7) * 0.25 * u * s * _breeze;
     c.drawRect(Rect.fromLTWH(base.dx - 0.9 * u * s, base.dy - 10 * u * s, 1.8 * u * s, 10 * u * s), fill(const Color(0xFF8B5E3C)));
     c.drawCircle(base.translate(lean, -15 * u * s), 7 * u * s, fill(const Color(0xFF3FA34D)));
-    c.drawCircle(base.translate(-4 * u * s + lean * 0.7, -12 * u * s), 5 * u * s, fill(const Color(0xFF37913F)));
-    c.drawCircle(base.translate(4 * u * s + lean * 0.7, -12.5 * u * s), 5 * u * s, fill(const Color(0xFF4CB35A)));
+    c.drawCircle(base.translate(-4 * u * s + lean * 0.7 - flutter, -12 * u * s), 5 * u * s, fill(const Color(0xFF37913F)));
+    c.drawCircle(base.translate(4 * u * s + lean * 0.7 + flutter, -12.5 * u * s), 5 * u * s, fill(const Color(0xFF4CB35A)));
   }
 
   // ── The village ──
@@ -1495,6 +1638,333 @@ class _Scene {
     );
   }
 
+  // ── Street life: passers-by, traffic, customers, birds ──
+
+  /// This telling's place in [storyLooks]: it seeds who passes by and when.
+  int get _index => math.max(0, storyLooks.indexOf(look));
+
+  /// A steady pseudo-random number in 0–1 for [a] and [b]: the same every frame.
+  static double _rnd(int a, int b) {
+    final v = math.sin(a * 12.9898 + b * 78.233) * 43758.5453;
+    return v - v.floorToDouble();
+  }
+
+  /// Wind that comes and goes in gusts, on top of the weather's own strength.
+  double get _breeze => 0.75 + 0.3 * math.sin(t * 0.37 + _index) + 0.18 * math.sin(t * 1.13 + 1.0);
+
+  static const _shirts = [
+    Color(0xFFF97316), Color(0xFF0EA5E9), Color(0xFFF8FAFC), Color(0xFF84CC16), Color(0xFFA855F7),
+    Color(0xFFFACC15), Color(0xFF14B8A6), Color(0xFFF43F5E), Color(0xFF94A3B8), Color(0xFF65A30D),
+  ];
+  static const _saris = [Color(0xFFDB2777), Color(0xFFDC2626), Color(0xFF7C3AED), Color(0xFF059669), Color(0xFFEA580C), Color(0xFF0284C7)];
+  static const _lungis = [Color(0xFF1E40AF), Color(0xFF166534), Color(0xFF7F1D1D), Color(0xFF334155), Color(0xFF4338CA)];
+
+  /// People walking along the pavement (or the village bank), both ways, behind the story's
+  /// own people. Fewer at night; in the rain they carry umbrellas.
+  void _passers() {
+    final i = _index;
+    final count = night ? 3 : (look.weather == StoryWeather.fog ? 4 : 6);
+    final span = w + 24 * u;
+    for (var k = 0; k < count; k++) {
+      final r = _rnd(i, k);
+      final speed = (9 + 4 * _rnd(i, k + 40)) * u; // a stroll
+      final crossing = span / speed;
+      final rightward = _rnd(i, k + 80) > 0.5;
+      // Spread over the telling; some are already on their way when it starts.
+      final start = -crossing * 0.6 + k * (storySeconds + crossing * 0.6) / count + 3 * r;
+      final walked = (t - start) * speed;
+      if (walked < 0 || walked > span) continue;
+      final x = rightward ? -12 * u + walked : w + 12 * u - walked;
+      final ph = (k % 5 == 3 ? 17 : 22 + 3 * _rnd(i, k + 120)) * u; // now and then a child
+      final style = (i * 3 + k) % 4;
+      final woman = style == 1 || style == 3 && look.village;
+      _person(
+        Offset(x, ySide + 2.2 * u),
+        ph,
+        shirt: woman ? _saris[(i + k) % _saris.length] : _shirts[(i * 7 + k * 3) % _shirts.length],
+        pants: look.village ? _lungis[(i + k) % _lungis.length] : const Color(0xFF334155),
+        right: rightward,
+        walking: true,
+        phase: walked / (2.9 * u * ph / (26 * u)),
+        long: woman ? _saris[(i + k + 2) % _saris.length] : (look.village && !woman ? _lungis[(i + k) % _lungis.length] : null),
+        scarf: woman ? _saris[(i + k + 3) % _saris.length] : null,
+        sack: !woman && look.village && style == 2 && ph > 20 * u ? const Color(0xFFD6C08E) : null,
+        bag: !woman && !look.village && style == 2,
+        umbrella: rain ? _saris[(i + k) % _saris.length] : null,
+        tupi: !woman && look.village && style == 0,
+      );
+    }
+  }
+
+  /// When a customer stands at the counter: (arrive, leave). They come along the pavement from
+  /// the right and go back that way.
+  static const _visits = [(-1.0, 3.6), (19.6, 25.2), (38.4, 46.0)];
+
+  /// Customers who walk up to the right end of the counter, buy, and go off with a bag, out of
+  /// the way of the SR and the delivery man.
+  void _shoppers() {
+    final i = _index;
+    final spot = Offset(shopX + 15 * u, ySide + 3 * u);
+    final edge = Offset(w + 12 * u, spot.dy);
+    final walk = (edge - spot).distance / (11 * u);
+    for (final (k, (arrive, leave)) in _visits.indexed) {
+      if (t < arrive - walk || t > leave + walk) continue;
+      final woman = (i + k).isOdd;
+      final from = edge, away = edge;
+      Offset at;
+      var walking = false;
+      var right = false;
+      double walked = 0;
+      var bought = false;
+      if (t < arrive) {
+        final x = seg(arrive - walk, arrive);
+        at = Offset.lerp(from, spot, x)!;
+        walking = true;
+        walked = (spot - from).distance * x;
+      } else if (t < leave) {
+        at = spot;
+        right = false; // facing the shopkeeper
+        bought = t > (arrive + leave) / 2;
+      } else {
+        final x = seg(leave, leave + walk);
+        at = Offset.lerp(spot, away, x)!;
+        walking = true;
+        walked = (away - spot).distance * x;
+        right = true;
+        bought = true;
+      }
+      // At the counter: pointing at the shelf, then paying, then the bag.
+      final standing = !walking;
+      final reach = standing && !bought && ((t - arrive) % 2.4) < 1.4;
+      _person(
+        at,
+        24 * u,
+        shirt: woman ? _saris[(i + k + 1) % _saris.length] : _shirts[(i + k * 5 + 2) % _shirts.length],
+        pants: look.village ? _lungis[(i + k + 1) % _lungis.length] : const Color(0xFF475569),
+        right: right,
+        walking: walking,
+        phase: walked / (2.9 * u),
+        long: woman ? _saris[(i + k + 3) % _saris.length] : (look.village ? _lungis[(i + k + 1) % _lungis.length] : null),
+        scarf: woman ? _saris[(i + k) % _saris.length] : null,
+        front: reach ? (1.5, 1.7) : null,
+        shopBag: bought ? (woman ? const Color(0xFFF8FAFC) : const Color(0xFFFDE68A)) : null,
+        smile: bought,
+      );
+    }
+  }
+
+  /// Traffic now and then in the far lane, coming the other way: rickshaws, CNGs, cars and
+  /// buses in town; rickshaws, bicycles and van-rickshaws in the village. Timed to pass the shop
+  /// between the story's own moments.
+  void _traffic() {
+    final i = _index;
+    const starts = [0.4, 17.8, 34.2];
+    final kinds = look.village ? const ['rickshaw', 'cycle', 'van', 'rickshaw'] : const ['rickshaw', 'cng', 'car', 'bus', 'car', 'cng'];
+    final y = yRoad + 6.4 * u;
+    for (final (k, start) in starts.indexed) {
+      if (night && k == 1) continue;
+      final kind = kinds[(i * 2 + k) % kinds.length];
+      final seconds = switch (kind) { 'bus' => 6.0, 'car' => 3.8, 'cng' => 4.6, 'cycle' => 6.4, _ => 7.0 };
+      final x = lerp(w + 40 * u, -40 * u, seg(start, start + seconds));
+      if (t < start || t > start + seconds) continue;
+      final colour = _shirts[(i * 3 + k * 7) % _shirts.length];
+      c.save();
+      // Drawn facing right, then turned round: the far lane comes the other way.
+      c.translate(x, y);
+      c.scale(-0.72, 0.72);
+      _vehicle(kind, colour, x / (4 * u), rider: _shirts[(i * 5 + k * 3 + 1) % _shirts.length]);
+      c.restore();
+    }
+  }
+
+  /// A vehicle facing right, standing on the origin.
+  void _vehicle(String kind, Color colour, double spin, {required Color rider}) {
+    final dark = Color.lerp(colour, Colors.black, 0.3)!;
+    c.drawOval(Rect.fromCenter(center: Offset.zero, width: 34 * u, height: 2.4 * u), fill(const Color(0x30000000)));
+    switch (kind) {
+      case 'rickshaw' || 'van':
+        // A rear axle, a pedalling puller up front; a hood and passenger, or a flat bed of sacks.
+        _wheel(Offset(-6 * u, -4.4 * u), 4.4 * u, spin);
+        _wheel(Offset(11 * u, -3.2 * u), 3.2 * u, spin);
+        c.drawLine(Offset(-6 * u, -4.4 * u), Offset(11 * u, -3.2 * u), stroke(const Color(0xFF475569), 0.8 * u));
+        if (kind == 'van') {
+          c.drawRect(Rect.fromLTWH(-13 * u, -10 * u, 15 * u, 1.6 * u), fill(const Color(0xFF8B5E3C)));
+          for (var s = 0; s < 3; s++) {
+            c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-12.5 * u + s * 4.6 * u, -15 * u, 4.4 * u, 5 * u), Radius.circular(1.4 * u)), fill(const Color(0xFFD6C08E)));
+          }
+        } else {
+          c.drawLine(Offset(-6 * u, -4.4 * u), Offset(-6 * u, -9 * u), stroke(const Color(0xFF475569), 0.8 * u));
+          c.drawLine(Offset(-1 * u, -10 * u), Offset(8 * u, -10.5 * u), stroke(const Color(0xFF475569), 0.8 * u));
+          c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-12 * u, -14 * u, 12 * u, 5 * u), Radius.circular(1 * u)), fill(dark));
+          c.drawRect(Rect.fromLTWH(-11 * u, -12 * u, 10 * u, 2 * u), fill(const Color(0xFF7C2D12)));
+          // The passenger under the hood.
+          c.drawLine(Offset(-6 * u, -12 * u), Offset(-5 * u, -19 * u), stroke(rider, 3.4 * u));
+          c.drawCircle(Offset(-5 * u, -21.4 * u), 1.8 * u, fill(_skin));
+          final hood = Path()
+            ..moveTo(-12 * u, -12 * u)
+            ..quadraticBezierTo(-12 * u, -26 * u, -2 * u, -25 * u)
+            ..lineTo(-1 * u, -23.6 * u)
+            ..quadraticBezierTo(-10 * u, -23 * u, -10 * u, -12 * u)
+            ..close();
+          c.drawPath(hood, fill(colour));
+          c.drawPath(hood, stroke(dark, 0.4 * u));
+        }
+        _cyclist(Offset(8 * u, -11 * u), spin, const Color(0xFFF8FAFC));
+      case 'cycle':
+        _wheel(Offset(-6 * u, -3.6 * u), 3.6 * u, spin);
+        _wheel(Offset(6 * u, -3.6 * u), 3.6 * u, spin);
+        c.drawPath(
+          Path()
+            ..moveTo(-6 * u, -3.6 * u)
+            ..lineTo(-1 * u, -9 * u)
+            ..lineTo(5 * u, -9 * u)
+            ..lineTo(6 * u, -3.6 * u)
+            ..moveTo(-1 * u, -9 * u)
+            ..lineTo(0, -3.6 * u),
+          stroke(colour, 0.7 * u),
+        );
+        _cyclist(Offset(-0.5 * u, -9.5 * u), spin, colour);
+      case 'cng':
+        final body = Path()
+          ..moveTo(-12 * u, -3 * u)
+          ..lineTo(-12 * u, -15 * u)
+          ..quadraticBezierTo(-12 * u, -19 * u, -6 * u, -19 * u)
+          ..lineTo(6 * u, -19 * u)
+          ..quadraticBezierTo(12 * u, -19 * u, 13 * u, -9 * u)
+          ..lineTo(13 * u, -3 * u)
+          ..close();
+        c.drawPath(body, fill(const Color(0xFF15803D)));
+        c.drawRect(Rect.fromLTWH(-12 * u, -19.6 * u, 22 * u, 2 * u), fill(const Color(0xFF14532D)));
+        c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-9 * u, -16 * u, 7 * u, 6 * u), Radius.circular(1 * u)), fill(const Color(0xFF1F2937)));
+        c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(1 * u, -16 * u, 8 * u, 6 * u), Radius.circular(1 * u)), fill(const Color(0xFFBFE3FF)));
+        c.drawCircle(Offset(5 * u, -12.6 * u), 1.3 * u, fill(_skin));
+        c.drawCircle(Offset(12.4 * u, -7 * u), 0.8 * u, fill(const Color(0xFFFDE68A)));
+        _headlight(Offset(12.4 * u, -7 * u));
+        _wheel(Offset(-8 * u, -3 * u), 3 * u, spin);
+        _wheel(Offset(9 * u, -3 * u), 3 * u, spin);
+      case 'car':
+        final body = Path()
+          ..moveTo(-16 * u, -3.4 * u)
+          ..lineTo(-16 * u, -8 * u)
+          ..quadraticBezierTo(-15 * u, -10 * u, -10 * u, -10 * u)
+          ..lineTo(-7 * u, -15 * u)
+          ..lineTo(5 * u, -15 * u)
+          ..lineTo(10 * u, -10 * u)
+          ..quadraticBezierTo(16 * u, -9.6 * u, 16 * u, -6 * u)
+          ..lineTo(16 * u, -3.4 * u)
+          ..close();
+        c.drawPath(body, fill(colour));
+        c.drawPath(Path()
+          ..moveTo(-6 * u, -10.4 * u)
+          ..lineTo(-4.4 * u, -14 * u)
+          ..lineTo(4.4 * u, -14 * u)
+          ..lineTo(8 * u, -10.4 * u)
+          ..close(), fill(const Color(0xFFBFE3FF)));
+        c.drawLine(Offset(0, -14 * u), Offset(0, -10.4 * u), stroke(dark, 0.5 * u));
+        c.drawCircle(Offset(15.2 * u, -7 * u), 0.8 * u, fill(const Color(0xFFFDE68A)));
+        _headlight(Offset(15.2 * u, -7 * u));
+        c.drawCircle(Offset(-15.4 * u, -6.6 * u), 0.7 * u, fill(const Color(0xFFEF4444)));
+        _wheel(Offset(-9.5 * u, -3.2 * u), 3.2 * u, spin);
+        _wheel(Offset(9.5 * u, -3.2 * u), 3.2 * u, spin);
+      case 'bus':
+        final paint = _index.isEven ? const Color(0xFFDC2626) : const Color(0xFF15803D);
+        c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-30 * u, -24 * u, 58 * u, 21 * u), Radius.circular(2.4 * u)), fill(paint));
+        c.drawRect(Rect.fromLTWH(-30 * u, -9 * u, 58 * u, 2 * u), fill(const Color(0xFFFACC15)));
+        for (var k = 0; k < 7; k++) {
+          c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(-27 * u + k * 7 * u, -21 * u, 5.6 * u, 6 * u), Radius.circular(0.8 * u)), fill(const Color(0xFFBFE3FF)));
+          if (k.isOdd) c.drawCircle(Offset(-24.2 * u + k * 7 * u, -16.6 * u), 1.1 * u, fill(_skin));
+        }
+        c.drawRect(Rect.fromLTWH(22.6 * u, -21 * u, 4.6 * u, 12 * u), fill(const Color(0xFFBFE3FF)));
+        c.drawCircle(Offset(27.2 * u, -6 * u), 0.9 * u, fill(const Color(0xFFFDE68A)));
+        _headlight(Offset(27.2 * u, -6 * u));
+        _wheel(Offset(-19 * u, -3.8 * u), 3.8 * u, spin);
+        _wheel(Offset(17 * u, -3.8 * u), 3.8 * u, spin);
+    }
+  }
+
+  /// A lamp's glow and beam ahead of [at] once the lights are on.
+  void _headlight(Offset at) {
+    if (!lit) return;
+    _glow(at, 4 * u, const Color(0xFFFFF3C4), 0.8);
+    final beam = Path()
+      ..moveTo(at.dx, at.dy - 0.8 * u)
+      ..lineTo(at.dx + 18 * u, at.dy - 3 * u)
+      ..lineTo(at.dx + 18 * u, at.dy + 6 * u)
+      ..lineTo(at.dx, at.dy + 0.8 * u)
+      ..close();
+    c.drawPath(beam, Paint()..shader = LinearGradient(colors: [const Color(0x66FFF3C4), const Color(0x00FFF3C4)]).createShader(beam.getBounds()));
+  }
+
+  /// Someone pedalling, sitting on [seat], facing right.
+  void _cyclist(Offset seat, double spin, Color shirtColour) {
+    final crank = Offset(seat.dx + 1.5 * u, seat.dy + 6.4 * u);
+    for (final (k, colour) in [(math.pi, const Color(0xFF1E293B)), (0.0, const Color(0xFF334155))]) {
+      final foot = crank + Offset(math.cos(spin + k), math.sin(spin + k)) * 2.2 * u;
+      final knee = Offset((seat.dx + foot.dx) / 2 + 2.6 * u, (seat.dy + foot.dy) / 2 - 1.2 * u);
+      c.drawLine(seat, knee, stroke(colour, 1.8 * u));
+      c.drawLine(knee, foot, stroke(colour, 1.5 * u));
+    }
+    final shoulder = seat.translate(1.6 * u, -8 * u);
+    c.drawLine(seat.translate(0, -0.5 * u), shoulder, stroke(shirtColour, 3.8 * u));
+    c.drawLine(shoulder, shoulder.translate(4.4 * u, 3.6 * u), stroke(_skin, 1.2 * u));
+    final head = shoulder.translate(0.6 * u, -3 * u);
+    c.drawCircle(head, 1.9 * u, fill(_skin));
+    c.drawArc(Rect.fromCircle(center: head.translate(-0.2 * u, -0.2 * u), radius: 2 * u), math.pi, math.pi, true, fill(_hair));
+  }
+
+  /// Flocks crossing the sky, wings beating; none at night.
+  void _birds() {
+    if (night) return;
+    final i = _index;
+    final flocks = rain ? 1 : 2;
+    for (var f = 0; f < flocks; f++) {
+      final seconds = 9 + 4 * _rnd(i, f + 200);
+      final start = 2 + f * 17 + 8 * _rnd(i, f + 210);
+      if (t < start || t > start + seconds) continue;
+      final rightward = _rnd(i, f + 220) > 0.4;
+      final k = seg(start, start + seconds);
+      final baseX = rightward ? lerp(-20 * u, w + 20 * u, k) : lerp(w + 20 * u, -20 * u, k);
+      final baseY = math.max(10 * u, ySide - (42 + 14 * _rnd(i, f + 230)) * u) + math.sin(t * 0.9 + f) * 2 * u;
+      final n = 3 + (_rnd(i, f + 240) * 3).floor();
+      final colour = look.weather == StoryWeather.sunset || look.weather == StoryWeather.dusk ? const Color(0xFF3B2A4A) : const Color(0xFF334155);
+      for (var b = 0; b < n; b++) {
+        // A loose V: the leader in front, the rest behind and to the sides.
+        final back = ((b + 1) ~/ 2) * 4.2 * u;
+        final side = (b.isOdd ? -1 : 1) * ((b + 1) ~/ 2) * 2.6 * u;
+        final at = Offset(baseX - (rightward ? back : -back), baseY + side + math.sin(t * 2 + b) * 0.6 * u);
+        final flap = math.sin(t * 11 + b * 1.7);
+        final span = 1.8 * u;
+        c.drawPath(
+          Path()
+            ..moveTo(at.dx - span, at.dy - flap * 1.1 * u)
+            ..quadraticBezierTo(at.dx - span * 0.4, at.dy - 0.4 * u - flap * 0.5 * u, at.dx, at.dy)
+            ..quadraticBezierTo(at.dx + span * 0.4, at.dy - 0.4 * u - flap * 0.5 * u, at.dx + span, at.dy - flap * 1.1 * u),
+          stroke(colour, 0.45 * u),
+        );
+      }
+    }
+  }
+
+  /// A few leaves letting go of the trees and drifting down, on calm dry days.
+  void _fallingLeaves() {
+    if (rain || night || windy || look.weather == StoryWeather.fog) return;
+    final i = _index;
+    for (var k = 0; k < 4; k++) {
+      final period = 7 + 3 * _rnd(i, k + 300);
+      final phase = ((t + period * _rnd(i, k + 310)) % period) / period;
+      final fromX = [shopX - 42 * u, shopX + 34 * u, w * 0.05][k % 3] + (_rnd(i, k + 320) - 0.5) * 8 * u;
+      final fromY = ySide - 16 * u;
+      final x = fromX + phase * 10 * u * _breeze + math.sin(phase * math.pi * 4 + k) * 2.5 * u;
+      final y = fromY + phase * 20 * u;
+      final alpha = (1 - phase) * 0.9;
+      c.save();
+      c.translate(x, y);
+      c.rotate(phase * math.pi * 3 + k);
+      c.drawOval(Rect.fromCenter(center: Offset.zero, width: 1.6 * u, height: 0.8 * u), fill((k.isEven ? const Color(0xFF65A30D) : const Color(0xFFCA8A04)).withValues(alpha: alpha)));
+      c.restore();
+    }
+  }
+
   // ── People ──
 
   /// A person standing on [feet], [ph] tall, facing right when [right].
@@ -1515,6 +1985,11 @@ class _Scene {
     bool beard = false,
     bool smile = false,
     int carry = 0,
+    Color? long,
+    Color? scarf,
+    Color? sack,
+    Color? umbrella,
+    Color? shopBag,
   }) {
     final dir = right ? 1.0 : -1.0;
     final swing = walking ? math.sin(phase) * 0.45 : 0.0;
@@ -1537,6 +2012,9 @@ class _Scene {
     Offset along(Offset from, double angle, double len) => from + Offset(dir * math.sin(angle), math.cos(angle)) * len;
     final shade = Color.lerp(shirt, Colors.black, 0.22)!;
     final pantsShade = Color.lerp(pants, Colors.black, 0.25)!;
+    // A load on the head is held up with one hand; so is an umbrella.
+    if (sack != null) front ??= (2.75, 3.1);
+    if (umbrella != null) front ??= (2.2, 2.95);
     front ??= walking ? (-swing * 0.9, -swing * 0.5 + 0.2) : (0.12, 0.05);
     back ??= walking ? (swing * 0.9, swing * 0.5 + 0.2) : (-0.1, 0.0);
 
@@ -1548,9 +2026,11 @@ class _Scene {
     c.drawLine(shoulder.translate(-dir * 0.05 * ph, 0), backElbow, stroke(shade, 0.085 * ph));
     c.drawLine(backElbow, backHand, stroke(_skinDark, 0.075 * ph));
     // Legs.
+    final ankles = <Offset>[];
     for (final (leg, colour) in [(legs[0], pantsShade), (legs[1], pants)]) {
       final knee = along(hip, leg.$1, 0.22 * ph);
       final ankle = along(knee, leg.$2, 0.21 * ph);
+      ankles.add(ankle);
       c.drawLine(hip, knee, stroke(colour, 0.12 * ph));
       c.drawLine(knee, ankle, stroke(colour, 0.11 * ph));
       // The shoe tips toe-down as the heel lifts.
@@ -1560,6 +2040,19 @@ class _Scene {
       c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(dir * 0.04 * ph, 0.01 * ph), width: 0.16 * ph, height: 0.06 * ph), Radius.circular(0.03 * ph)), fill(const Color(0xFF1F2937)));
       c.restore();
     }
+    // A lungi or a sari over the legs, swinging with the stride.
+    if (long != null) {
+      final lo = math.min(ankles[0].dx, ankles[1].dx) - 0.05 * ph, hi = math.max(ankles[0].dx, ankles[1].dx) + 0.05 * ph;
+      final hem = feet.dy - 0.05 * ph;
+      final skirt = Path()
+        ..moveTo(feet.dx - 0.15 * ph, hipY - 0.02 * ph)
+        ..lineTo(feet.dx + 0.15 * ph, hipY - 0.02 * ph)
+        ..lineTo(math.max(hi, feet.dx + 0.12 * ph), hem)
+        ..lineTo(math.min(lo, feet.dx - 0.12 * ph), hem)
+        ..close();
+      c.drawPath(skirt, fill(long));
+      c.drawLine(Offset(math.min(lo, feet.dx - 0.12 * ph), hem), Offset(math.max(hi, feet.dx + 0.12 * ph), hem), stroke(Color.lerp(long, Colors.black, 0.3)!, 0.03 * ph));
+    }
     // Bag on the back.
     if (bag) {
       c.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(feet.dx - dir * 0.18 * ph, shoulderY + 0.16 * ph), width: 0.15 * ph, height: 0.26 * ph), Radius.circular(0.04 * ph)), fill(_navy));
@@ -1567,6 +2060,11 @@ class _Scene {
     // Body.
     final body = RRect.fromRectAndRadius(Rect.fromLTRB(feet.dx - 0.15 * ph, shoulderY, feet.dx + 0.15 * ph, hipY + 0.04 * ph), Radius.circular(0.08 * ph));
     c.drawRRect(body, fill(shirt));
+    // An orna over the shoulder, its end falling behind.
+    if (scarf != null) {
+      c.drawLine(Offset(feet.dx + dir * 0.12 * ph, shoulderY + 0.02 * ph), Offset(feet.dx - dir * 0.13 * ph, hipY - 0.02 * ph), stroke(scarf, 0.07 * ph));
+      c.drawLine(Offset(feet.dx - dir * 0.11 * ph, shoulderY + 0.01 * ph), Offset(feet.dx - dir * (0.2 + 0.03 * swing) * ph, shoulderY + 0.26 * ph), stroke(scarf, 0.06 * ph));
+    }
     if (bag) c.drawLine(Offset(feet.dx - dir * 0.08 * ph, shoulderY + 0.01 * ph), Offset(feet.dx - dir * 0.02 * ph, hipY - 0.04 * ph), stroke(_navy, 0.03 * ph));
     // Head.
     final head = Offset(feet.dx + dir * 0.01 * ph, feet.dy - 0.89 * ph - bob);
@@ -1585,6 +2083,12 @@ class _Scene {
     if (beard) {
       c.drawArc(Rect.fromCircle(center: head.translate(dir * 0.1 * hr, 0.25 * hr), radius: hr * 0.82), 0.1 * math.pi, 0.8 * math.pi, false, stroke(const Color(0xFF475569), 0.32 * hr));
     }
+    if (scarf != null) c.drawCircle(head.translate(-dir * 0.95 * hr, 0.05 * hr), 0.42 * hr, fill(_hair)); // a bun
+    if (sack != null) {
+      final load = RRect.fromRectAndRadius(Rect.fromCenter(center: head.translate(0, -1.35 * hr), width: 2.8 * hr, height: 1.5 * hr), Radius.circular(0.6 * hr));
+      c.drawRRect(load, fill(sack));
+      c.drawRRect(load, stroke(Color.lerp(sack, Colors.black, 0.3)!, 0.12 * hr));
+    }
     c.drawCircle(head.translate(dir * 0.45 * hr, -0.05 * hr), 0.12 * hr, fill(_hair));
     if (smile) c.drawArc(Rect.fromCircle(center: head.translate(dir * 0.42 * hr, 0.3 * hr), radius: 0.28 * hr), 0.15 * math.pi, 0.7 * math.pi, false, stroke(const Color(0xFF7C2D12), 0.1 * hr));
     // Near arm, and what the hands hold.
@@ -1599,6 +2103,22 @@ class _Scene {
     c.drawLine(frontShoulder, elbow, stroke(shirt, 0.09 * ph));
     c.drawLine(elbow, hand, stroke(_skin, 0.08 * ph));
     c.drawCircle(hand, 0.045 * ph, fill(_skin));
+    if (shopBag != null && carry == 0) {
+      final bagRect = Rect.fromLTWH(hand.dx - 0.07 * ph, hand.dy + 0.03 * ph, 0.14 * ph, 0.16 * ph);
+      c.drawArc(Rect.fromCenter(center: Offset(hand.dx, hand.dy + 0.03 * ph), width: 0.08 * ph, height: 0.08 * ph), math.pi, math.pi, false, stroke(Color.lerp(shopBag, Colors.black, 0.35)!, 0.015 * ph));
+      c.drawRRect(RRect.fromRectAndRadius(bagRect, Radius.circular(0.02 * ph)), fill(shopBag));
+      c.drawRRect(RRect.fromRectAndRadius(bagRect, Radius.circular(0.02 * ph)), stroke(Color.lerp(shopBag, Colors.black, 0.25)!, 0.01 * ph));
+    }
+    if (umbrella != null) {
+      final top = Offset(hand.dx, head.dy - 2.5 * hr);
+      c.drawLine(hand, top, stroke(const Color(0xFF1F2937), 0.025 * ph));
+      final canopy = Rect.fromCircle(center: top.translate(0, 1.3 * hr), radius: 2.8 * hr);
+      c.drawArc(canopy, math.pi, math.pi, true, fill(umbrella));
+      for (var k = 1; k < 4; k++) {
+        final a2 = math.pi + k * math.pi / 4;
+        c.drawLine(canopy.center, canopy.center + Offset(math.cos(a2), math.sin(a2)) * 2.8 * hr, stroke(Color.lerp(umbrella, Colors.black, 0.25)!, 0.08 * hr));
+      }
+    }
     if (phone) {
       final screen = RRect.fromRectAndRadius(Rect.fromCenter(center: hand.translate(dir * 0.02 * ph, -0.06 * ph), width: 0.08 * ph, height: 0.13 * ph), Radius.circular(0.015 * ph));
       c.drawRRect(screen, fill(const Color(0xFF0F172A)));

@@ -1,6 +1,8 @@
 import 'package:bridge_one/core/app_icons.dart';
 import 'package:bridge_one/home/sales_story.dart';
 import 'package:bridge_one/home/story_header.dart';
+import 'dart:ui' show PictureRecorder;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -37,6 +39,35 @@ void main() {
       for (var at = 0.0; at < storySeconds; at += 0.5) {
         await tester.pumpWidget(MaterialApp(home: Scaffold(body: SalesStoryScene(look: look, at: at))));
         expect(tester.takeException(), isNull, reason: 'look $look at $at s');
+      }
+    }
+  });
+
+  test('each telling hands over with its own cut, never the same twice in a row', () {
+    final cuts = [for (var i = 0; i < storyLooks.length; i++) storyTransitionOf(i)];
+    expect(cuts.toSet().length, storyLooks.length, reason: 'ten tellings, ten cuts');
+    for (var i = 0; i < cuts.length; i++) {
+      expect(cuts[i], isNot(cuts[(i + 1) % cuts.length]));
+    }
+  });
+
+  testWidgets('every cut draws without errors from start to end', (tester) async {
+    for (var look = 0; look < storyLooks.length; look++) {
+      for (var k = 0; k <= 8; k++) {
+        final at = storySeconds - storyBlendSeconds + storyBlendSeconds * k / 8 - 0.001;
+        await tester.pumpWidget(MaterialApp(home: Scaffold(body: SalesStoryScene(look: look, at: at))));
+        expect(tester.takeException(), isNull, reason: '${storyTransitionOf(look).name} at $at s');
+      }
+    }
+  });
+
+  test('the painter draws any moment of any telling straight onto a canvas', () {
+    // People, traffic, customers and birds come and go: many moments, none may throw.
+    for (var look = 0; look < storyLooks.length; look++) {
+      for (var at = 0.0; at < storySeconds; at += 1.3) {
+        final recorder = PictureRecorder();
+        StoryPainter(AlwaysStoppedAnimation((look * storySeconds + at) / storyLoopSeconds)).paint(Canvas(recorder), const Size(412, 220));
+        recorder.endRecording().dispose();
       }
     }
   });
