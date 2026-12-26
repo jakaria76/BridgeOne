@@ -197,10 +197,20 @@ void main() {
     expect(form.approvalRequired, isTrue);
   });
 
-  test('an SR placed on the Territory gets every Base Point under it; a manager is not limited', () async {
+  test('an SR placed on the Territory gets every Base Point under it; an SR placed nowhere sees none', () async {
     expect((await api(OutletDb(assigned: ['t1'])).form()).basePoints.map((b) => b.id), ['bp1', 'bp2']);
-    expect((await api(OutletDb(designation: 'TSM', assigned: ['t1'])).form()).basePoints.map((b) => b.id), ['bp1', 'bp2']);
     expect((await api(OutletDb(assigned: [])).form()).basePoints, isEmpty);
+  });
+
+  test('a TSM, RSM or DSM sees only the Base Points under their place in Sales Setup, not the whole business unit', () async {
+    Future<List<String>> bases(String designation, List<String> assigned) async =>
+        [for (final b in (await api(TwoTerritoryDb(designation: designation, assigned: assigned)).form()).basePoints) b.id];
+    expect(await bases('TSM', ['t1']), ['bp1', 'bp2'], reason: 'not bp3 of the other Territory');
+    expect(await bases('RSM', ['t2']), ['bp3']);
+    expect(await bases('DSM', ['d1']), ['bp1', 'bp2', 'bp3']);
+    expect(await bases('TSM', ['r1']), ['bp1'], reason: 'placed under a Base Point: that Base Point');
+    // Not placed in Sales Setup (office staff, management): not limited.
+    expect(await bases('Manager', []), ['bp1', 'bp2', 'bp3']);
   });
 
   test('the form is checked as the ERP checks it', () {
@@ -444,4 +454,27 @@ Future<void> scrollTo(WidgetTester tester, Finder finder) async {
   }
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
+}
+
+/// Division d1 › Territories t1 (Base Points bp1, bp2) and t2 (Base Point bp3).
+class TwoTerritoryDb extends OutletDb {
+  TwoTerritoryDb({super.designation, super.assigned});
+
+  @override
+  Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    if (sql.contains('FROM sales_territory_nodes n JOIN sales_territory_layers')) {
+      queries.add(sql);
+      Map<String, dynamic> div(String id, String name) => {...node(id, name, 'TER', null), 'layerCode': 'DIV', 'layerName': 'Division'};
+      return [
+        div('d1', 'Rajshahi Division'),
+        node('t1', 'Bogura Territory', 'TER', 'd1'),
+        node('t2', 'Joypurhat Territory', 'TER', 'd1'),
+        node('bp1', 'Bogura Sadar', 'BP', 't1'),
+        node('bp2', 'Sherpur', 'BP', 't1'),
+        node('bp3', 'Joypurhat Sadar', 'BP', 't2'),
+        node('r1', 'Colony', 'RTE', 'bp1'),
+      ];
+    }
+    return super.query(sql, params);
+  }
 }

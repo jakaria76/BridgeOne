@@ -11,15 +11,16 @@ import 'fake_db.dart';
 
 final now = DateTime.utc(2026, 12, 21, 6);
 
-/// A login with View on the dashboard; [sr] makes it an SR placed on Base Point bp1.
-FakeDb dashDb({bool view = true, bool sr = true, int visits = 0, List<String> off = const [], Map<String, Object?>? seen}) => FakeDb((sql, p) {
+/// A login with View on the dashboard; [sr] makes it an SR placed on Base Point bp1, [tsm] a
+/// TSM placed on the Region above both Base Points.
+FakeDb dashDb({bool view = true, bool sr = true, bool tsm = false, int visits = 0, List<String> off = const [], Map<String, Object?>? seen}) => FakeDb((sql, p) {
       if (sql.contains('SELECT "isMaster" FROM users')) return [{'isMaster': false}];
       if (sql.contains('FROM user_permission_groups')) {
         return view ? [{'fullAccess': false, 'activityKey': RtmDashboardApi.page, 'canView': true, 'canCreate': false, 'canEdit': false}] : const [];
       }
       if (sql.contains('FROM user_permission_overrides')) return const [];
       if (sql.contains('FROM employees e JOIN offices')) {
-        return [{'id': 'e1', 'name': 'Rahim Uddin', 'designation': sr ? 'SR' : 'Area Manager', 'isActive': true, 'officeId': 'of', 'businessUnitId': 'bu', 'unit': 'Mariners Group', 'off': off, 'route': 'r1|Route One'}];
+        return [{'id': 'e1', 'name': 'Rahim Uddin', 'designation': tsm ? 'TSM' : sr ? 'SR' : 'Area Manager', 'isActive': true, 'officeId': 'of', 'businessUnitId': 'bu', 'unit': 'Mariners Group', 'off': off, 'route': 'r1|Route One'}];
       }
       if (sql.contains('FROM sales_territory_nodes n JOIN sales_territory_layers')) {
         return [
@@ -29,7 +30,7 @@ FakeDb dashDb({bool view = true, bool sr = true, int visits = 0, List<String> of
           {'id': 'top', 'name': 'Region', 'code': 'T', 'parentId': null, 'officeId': null, 'layerCode': 'RG', 'layerName': 'Region'},
         ];
       }
-      if (sql.contains('FROM sales_territory_employees')) return sr ? [{'nodeId': 'bp1'}] : const [];
+      if (sql.contains('SELECT "nodeId" FROM sales_territory_employees')) return tsm ? [{'nodeId': 'top'}] : sr ? [{'nodeId': 'bp1'}] : const [];
       if (sql.contains('-- outlets')) {
         seen?.addAll(p);
         return [{'id': 'o1', 'name': 'Karim Store', 'code': 'OUT-1', 'phone': '01711000000', 'place': 'Market One', 'onRoute': true}, {'id': 'o2', 'name': 'Bhai Bhai', 'onRoute': false}, {'id': 'o3', 'name': 'Alif Shop', 'code': 'OUT-3', 'onRoute': true}];
@@ -172,6 +173,19 @@ void main() {
     expect(d.month.strikeRate, 50);
     expect(d.month.nonBill, 4);
     expect(d.territory, 'All Territories');
+  });
+
+  test('a TSM sees only the area under their place, with the team''s figures and targets, not their own', () async {
+    final seen = <String, Object?>{};
+    final db = dashDb(sr: false, tsm: true, seen: seen);
+    final d = await api(db).load(from: from, to: to);
+    expect(d.limited, isTrue);
+    expect({...seen['nodes'] as List}, {'bp1', 'bp2', 'r1'});
+    expect(seen['personal'], isFalse);
+    expect(d.target.personal, isFalse);
+    expect(d.territory, 'BP One, BP Two');
+    final figures = db.queries.firstWhere((q) => q.contains('-- figures'));
+    expect(figures, contains('(NOT @limited OR @personal OR "employeeId" IN (SELECT te."employeeId" FROM sales_territory_employees te'), reason: 'the targets of the people placed in the area');
   });
 
   test('target math never goes negative', () {

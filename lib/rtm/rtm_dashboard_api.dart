@@ -285,7 +285,10 @@ class RtmDashboardApi {
         final month = '${to.year}-${to.month.toString().padLeft(2, '0')}';
         final first = DateTime(to.year, to.month), last = DateTime(to.year, to.month + 1, 0);
         final weekStart = DateTime(day.year, day.month, day.day - (day.weekday - DateTime.saturday) % 7);
-        final personal = limited && self != null;
+        // An SR's own figures; a manager (TSM, DSM …) sees those of the area under them.
+        final personal = limited && self != null && OutletApi.isSrDesignation(self['designation'] as String?);
+        // A manager's targets: those of the people placed in their area.
+        String teamTarget([String who = '"employeeId"']) => '(NOT @limited OR @personal OR $who IN (SELECT te."employeeId" FROM sales_territory_employees te WHERE te."nodeId"::text = ANY(@nodes::text[])))';
         final p = <String, Object?>{
           'unit': unit,
           'limited': limited,
@@ -326,7 +329,7 @@ class RtmDashboardApi {
                          - coalesce((SELECT sum(total) FROM rtm_returns WHERE "outletId" = o.id AND status::text = 'COMPLETED'), 0) AS due
                       FROM rtm_outlets o WHERE o."businessUnitId" = @unit AND o."isActive" AND ${inAreaOf('o.id')}) b) AS outstanding,
                  (SELECT coalesce(sum("targetValue"), 0)::float8 FROM rtm_targets WHERE "businessUnitId" = @unit AND month = @month AND "routeNodeId" IS NULL AND "itemId" IS NULL AND "distributorId" IS NULL
-                     AND "employeeId" IS NOT NULL AND (NOT @personal OR "employeeId"::text = @me)) AS target,
+                     AND "employeeId" IS NOT NULL AND (NOT @personal OR "employeeId"::text = @me) AND ${teamTarget()}) AS target,
                  (SELECT coalesce(sum(d.total), 0)::float8 FROM rtm_deliveries d WHERE d."businessUnitId" = @unit AND d.status::text <> 'CANCELLED' AND d."deliveryDate" BETWEEN @first::date AND @last::date
                      AND (CASE WHEN @personal THEN d."srId"::text = @me ELSE ${inArea('d')} END))
                - (SELECT coalesce(sum(r.total), 0)::float8 FROM rtm_returns r LEFT JOIN rtm_deliveries d ON d.id = r."deliveryId" WHERE r."businessUnitId" = @unit AND r.status::text = 'COMPLETED' AND r."returnDate" BETWEEN @first::date AND @last::date
@@ -390,7 +393,7 @@ class RtmDashboardApi {
           UNION ALL
           SELECT NULL, 'catTarget', sum(t."targetValue")::float8, NULL, coalesce(ic.name, 'No category'), 0, NULL
             FROM rtm_targets t JOIN items i ON i.id = t."itemId" LEFT JOIN item_categories ic ON ic.id = i."categoryId"
-           WHERE t."businessUnitId" = @unit AND t.month = @month AND t."targetValue" IS NOT NULL AND (NOT @personal OR t."employeeId"::text = @me)
+           WHERE t."businessUnitId" = @unit AND t.month = @month AND t."targetValue" IS NOT NULL AND (NOT @personal OR t."employeeId"::text = @me) AND ${teamTarget('t."employeeId"')}
            GROUP BY ic.name
           UNION ALL
           SELECT NULL, 'week', 1, n.name, c."dayType"::text, 0, c.day FROM rtm_sr_calendar_days c LEFT JOIN sales_territory_nodes n ON n.id = c."routeNodeId"

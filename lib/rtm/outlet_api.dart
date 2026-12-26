@@ -375,10 +375,19 @@ class OutletApi {
     return self;
   }
 
+  /// Whether [designation] is an SR's (SR, Sr., Senior SR, Sales Representative …), as the ERP.
+  static bool isSrDesignation(String? designation) => _srDesignation.hasMatch(designation?.trim() ?? '');
+
   static final _srDesignation = RegExp(r'^(?:(?:senior|junior|sr\.|jr\.)\s+)?(?:s\.?r\.?|sales rep(?:resentative)?)$', caseSensitive: false);
 
-  /// The business unit's Sales Setup and the nodes the employee may use (null = not limited),
-  /// as the ERP's srAreaScope.
+  /// The business unit's Sales Setup and the nodes the employee may use (null = not limited).
+  ///
+  /// Everyone placed in Sales Setup (Employee List) sees only what is under their places, not
+  /// only SRs: a place on or under a Base Point gives that Base Point and everything under it,
+  /// a place above it (a TSM on a Territory, a DSM on a Division, the National head) every Base
+  /// Point under that place. Not placed: an SR sees nothing, anyone else (office staff,
+  /// management) is not limited. The ERP's srAreaScope left managers above the Base Point
+  /// unlimited, so a TSM saw every Base Point of the business unit.
   Future<({List<Map<String, dynamic>> nodes, Set<String>? allowed, Set<String> bases})> areaScope(Query q, Map<String, dynamic> self) async {
     final unit = self['businessUnitId'];
     final nodes = await q('''
@@ -396,28 +405,30 @@ class OutletApi {
     }
 
     final allBases = {for (final n in nodes) if (isBase(n)) n['id'] as String};
-    final assigned = [for (final a in await q('SELECT "nodeId" FROM sales_territory_employees WHERE "employeeId" = @id', {'id': self['id']})) a['nodeId'] as String];
+    // Places in this business unit's active Sales Setup.
+    final assigned = [
+      for (final a in await q('SELECT "nodeId" FROM sales_territory_employees WHERE "employeeId" = @id', {'id': self['id']}))
+        if (byId.containsKey(a['nodeId'])) a['nodeId'] as String,
+    ];
     final isSr = _srDesignation.hasMatch((self['designation'] as String?)?.trim() ?? '');
+    if (assigned.isEmpty && !isSr) return (nodes: nodes, allowed: null, bases: allBases);
     final bases = {for (final id in assigned) ?baseOf(id)?['id'] as String?};
-    if (bases.isEmpty && !isSr) return (nodes: nodes, allowed: null, bases: allBases);
-    if (isSr) {
-      // An SR placed above the Base Point layer: every Base Point under it.
-      final children = <String, List<String>>{};
-      for (final n in nodes) {
-        if (n['parentId'] != null) (children[n['parentId'] as String] ??= []).add(n['id'] as String);
-      }
-      final stack = [for (final id in assigned) if (baseOf(id) == null) id];
-      final seen = <String>{};
-      while (stack.isNotEmpty) {
-        final id = stack.removeLast();
-        if (!seen.add(id)) continue;
-        final n = byId[id];
-        if (n == null) continue;
-        if (isBase(n)) {
-          bases.add(id);
-        } else {
-          stack.addAll(children[id] ?? const []);
-        }
+    // Placed above the Base Point layer: every Base Point under the place.
+    final children = <String, List<String>>{};
+    for (final n in nodes) {
+      if (n['parentId'] != null) (children[n['parentId'] as String] ??= []).add(n['id'] as String);
+    }
+    final stack = [for (final id in assigned) if (baseOf(id) == null) id];
+    final seen = <String>{};
+    while (stack.isNotEmpty) {
+      final id = stack.removeLast();
+      if (!seen.add(id)) continue;
+      final n = byId[id];
+      if (n == null) continue;
+      if (isBase(n)) {
+        bases.add(id);
+      } else {
+        stack.addAll(children[id] ?? const []);
       }
     }
     if (self['isActive'] != true) return (nodes: nodes, allowed: <String>{}, bases: <String>{});
