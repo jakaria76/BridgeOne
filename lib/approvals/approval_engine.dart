@@ -455,10 +455,31 @@ class ApprovalEngine {
       {'approved': approved, 'status': done ? 'APPROVED' : 'PENDING', 'by': actor.id, 'comment': _comment(t.comment), 'id': current.id, 'before': current.approvedUserIds},
     );
     if (updated.isEmpty) throw ApprovalException('Someone else acted on this approval at the same time. Reload and try again.');
-    final later = stages.where((s) => s.stageNo > current.stageNo && s.status == 'PENDING').firstOrNull;
+    var cleared = current;
+    var later = stages.where((s) => s.stageNo > current.stageNo && s.status == 'PENDING').firstOrNull;
+    // Nobody is asked twice: the next stages that wait on this same person alone, and that their
+    // one approval completes, are approved with this one.
+    while (done && later != null && _alsoTheirs(actor, later)) {
+      await q(
+        '''
+        UPDATE document_approvals SET "approvedUserIds" = @approved::varchar[], status = @status, "actedBy" = @by, comment = @comment, "actedAt" = now(), "updatedAt" = now()
+         WHERE id::text = @id AND status = 'PENDING' ''',
+        {'approved': [...later.approvedUserIds, actor.id], 'status': 'APPROVED', 'by': actor.id, 'comment': _comment(t.comment), 'id': later.id},
+      );
+      cleared = later;
+      final after = cleared.stageNo;
+      later = stages.where((s) => s.stageNo > after && s.status == 'PENDING').firstOrNull;
+    }
     final isFinal = done && later == null;
     final next = isFinal ? null : (done ? later : current);
-    return ApprovalResult(isFinal: isFinal, stageNo: current.stageNo, stageName: current.stageName, stageDone: done, nextNo: next?.stageNo, nextName: next?.stageName, stages: stages.length);
+    return ApprovalResult(isFinal: isFinal, stageNo: cleared.stageNo, stageName: cleared.stageName, stageDone: done, nextNo: next?.stageNo, nextName: next?.stageName, stages: stages.length);
+  }
+
+  /// Whether [stage] waits on the actor and their approval alone completes it.
+  static bool _alsoTheirs(ApprovalActor actor, StageRow stage) {
+    if (stage.approverUserIds.isEmpty || stage.approvedUserIds.contains(actor.id)) return false;
+    final turn = waitingOn(approvalOrder: stage.approvalOrder, approverUserIds: stage.approverUserIds, approvedUserIds: stage.approvedUserIds);
+    return turn.contains(actor.id) && stage.approvedUserIds.length + 1 >= stage.requiredCount;
   }
 
   /// Records a rejection at the current stage; later stages are skipped (the ERP's recordRejection).

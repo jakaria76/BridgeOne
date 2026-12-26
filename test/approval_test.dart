@@ -33,6 +33,9 @@ class ApprovalDb extends Database {
   bool master = false;
   bool othersApproveOutlets = false;
   bool ceoStage = true;
+
+  /// Who holds the voucher's second stage.
+  String ceoStageUser = ceo;
   String leaveApplicant = applicant;
   String? leaveSuper;
   final events = <String>[];
@@ -118,7 +121,7 @@ class ApprovalDb extends Database {
         {'stageId': 's2', 'userType': 'USER', 'userId': second, 'unit': null},
         {'stageId': 's3', 'userType': 'USER', 'userId': second, 'unit': null},
         {'stageId': 'j1', 'userType': 'USER', 'userId': first, 'unit': null},
-        {'stageId': 'j2', 'userType': 'USER', 'userId': ceo, 'unit': null},
+        {'stageId': 'j2', 'userType': 'USER', 'userId': ceoStageUser, 'unit': null},
       ];
     }
     if (sql.contains('FROM users WHERE id::text = ANY')) {
@@ -399,6 +402,16 @@ void main() {
     expect(await api(db, ceo).decide(voucher, approve: true), 'BR-MG261200005 approved.');
     expect(db.writes.sublist(db.writes.length - 2), ['voucher POSTED', 'ledger']);
     await expectLater(api(db, ceo).decide(voucher, approve: false, comment: 'x'), throwsA(isA<ApprovalException>().having((e) => e.message, 'message', 'BR-MG261200005 has already been decided.')));
+  });
+
+  test('Whoever holds the next stage too is not asked twice: one approval clears both', () async {
+    final db = ApprovalDb()
+      ..voucherStatus = 'PENDING'
+      ..ceoStageUser = first;
+    final voucher = (await api(db, first).list(ApprovalView.private)).firstWhere((i) => i.id == 'jv1');
+    expect(await api(db, first).decide(voucher, approve: true), 'BR-MG261200005 approved.');
+    expect(db.stages.map((s) => (s['stageNo'], s['status'])), [(1, 'APPROVED'), (2, 'APPROVED')]);
+    expect(db.writes.sublist(db.writes.length - 2), ['voucher POSTED', 'ledger']);
   });
 
   test('The master account and the super approver cannot act before their stage, even from Public', () async {
