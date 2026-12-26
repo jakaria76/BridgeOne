@@ -17,7 +17,7 @@ class CloudinaryException implements Exception {
 class CloudinaryStore {
   CloudinaryStore({required this.cloudName, required this.uploadPreset, this.folder = 'bridgeone', http.Client? client}) : _client = client ?? http.Client();
 
-  /// From env/db.env.json: CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET and CLOUDINARY_FOLDER
+  /// From .env: CLOUDINARY_CLOUD_NAME, CLOUDINARY_UPLOAD_PRESET and CLOUDINARY_FOLDER
   /// (the ERP's folder, "bridgeone" unless the ERP sets another). Null when not set up.
   static CloudinaryStore? fromJson(Map<String, dynamic> json, {http.Client? client}) {
     String text(String k) => (json[k] as String?)?.trim() ?? '';

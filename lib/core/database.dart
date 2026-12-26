@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
 import 'package:postgres/postgres.dart';
 
 import 'config.dart';
+import 'wire.dart';
 
 export 'package:postgres/postgres.dart' show Sql, Result, ResultRow, TxSession, Session;
 
@@ -16,40 +19,65 @@ Query txQuery(TxSession tx) => (sql, [params = const {}]) async => [for (final r
 
 /// A database answer that is not a success, with the message to show.
 class DbException implements Exception {
-  DbException(this.message, [this.cause]);
+  DbException(this.message, [this.cause, this.signedOut = false]);
   final String message;
   final Object? cause;
+
+  /// The gateway refused the login's token (expired, or the account can no longer sign in).
+  final bool signedOut;
   @override
   String toString() => message;
 }
 
-/// The app's one connection to the Bridge One ERP database (PostgreSQL on Neon).
+/// The app's way to the Bridge One ERP database (PostgreSQL on Neon).
 ///
-/// Opened on first use and opened again after it drops (a phone loses the network
-/// often). Calls wait for each other, so there is never more than one connection.
+/// Through the database gateway when the build has one (GATEWAY_URL): the app then holds no
+/// database password, only the login's token from [openSession]. Otherwise straight to the
+/// database with the build's link (DATABASE_URL): one connection, opened on first use and opened
+/// again after it drops (a phone loses the network often); calls wait for each other.
 class Database {
-  Database({String? url}) : _url = url ?? AppConfig.databaseUrl;
+  Database({String? url, String? gateway, this.token})
+    : _url = url ?? AppConfig.databaseUrl,
+      _gateway = (gateway ?? AppConfig.gatewayUrl).replaceAll(RegExp(r'/+$'), '');
+
+  /// The same way to the database, in a background isolate ([handoff]).
+  factory Database.fromHandoff(Map<String, dynamic> h) => Database(url: h['url'] as String? ?? '', gateway: h['gateway'] as String? ?? '', token: h['token'] as String?);
 
   final String _url;
+  final String _gateway;
   Connection? _conn;
   Future<Connection>? _opening;
+  http.Client? _client;
+
+  /// The login's token for the gateway (from [openSession]; kept by the sign-in).
+  String? token;
+
+  /// Called when the gateway refuses the token: the sign-in ends the session.
+  void Function()? onSignedOut;
 
   static const _connectTimeout = Duration(seconds: 20);
   static const _queryTimeout = Duration(seconds: 30);
 
-  /// The database link, for a background isolate that opens its own connection.
-  String get url => _url;
+  /// The database link (empty through the gateway).
+  String get url => viaGateway ? '' : _url;
 
-  /// Whether the app was built with a database link.
-  bool get configured => _url.isNotEmpty;
+  /// Whether queries go through the database gateway.
+  bool get viaGateway => _gateway.isNotEmpty;
 
-  /// The database server's address without the password, for display.
-  String get host => configured ? Uri.parse(_url).host : '';
+  /// What [Database.fromHandoff] needs.
+  Map<String, String?> get handoff => {'url': url, 'gateway': _gateway, 'token': token};
+
+  /// Whether the app was built with a way to the database.
+  bool get configured => viaGateway || _url.isNotEmpty;
+
+  /// The database server's (or gateway's) address without the password, for display.
+  String get host => viaGateway ? Uri.parse(_gateway).host : (configured ? Uri.parse(_url).host : '');
 
   /// Runs [sql] with named parameters (`@name`) and returns the rows as maps.
   ///
   ///   await db.query('SELECT id, name FROM rtm_outlets WHERE code = @code', {'code': 'OUT-1'});
   Future<List<Map<String, dynamic>>> query(String sql, [Map<String, Object?> params = const {}]) async {
+    if (viaGateway) return _gatewayQuery(sql, params);
     final result = await _run((c) => c.execute(Sql.named(sql), parameters: params));
     return [for (final row in result) row.toColumnMap()];
   }
@@ -60,14 +88,48 @@ class Database {
     return rows.isEmpty ? null : rows.first;
   }
 
-  /// Runs [fn] in one transaction: everything is saved, or nothing.
-  Future<T> transaction<T>(Future<T> Function(TxSession tx) fn) => _run((c) => c.runTx(fn));
+  /// Runs [fn] in one transaction: everything is saved, or nothing. Straight to the database only.
+  Future<T> transaction<T>(Future<T> Function(TxSession tx) fn) {
+    if (viaGateway) throw UnsupportedError('Use inTransaction through the gateway.');
+    return _run((c) => c.runTx(fn));
+  }
 
-  /// [transaction] for code that only runs queries: [fn] gets a [Query] on the open transaction.
-  Future<T> inTransaction<T>(Future<T> Function(Query q) fn) => transaction((tx) => fn(txQuery(tx)));
+  /// One transaction for code that only runs queries: [fn] gets a [Query] on the open transaction.
+  Future<T> inTransaction<T>(Future<T> Function(Query q) fn) async {
+    if (!viaGateway) return transaction((tx) => fn(txQuery(tx)));
+    final tx = (await _post('/v1/tx', {'op': 'begin'}))['tx'] as String;
+    final T result;
+    try {
+      result = await fn((sql, [params = const {}]) => _gatewayQuery(sql, params, tx: tx));
+    } catch (_) {
+      try {
+        await _post('/v1/tx', {'op': 'rollback', 'tx': tx});
+      } catch (_) {
+        // The gateway rolls it back by itself after a short wait.
+      }
+      rethrow;
+    }
+    await _post('/v1/tx', {'op': 'commit', 'tx': tx});
+    return result;
+  }
 
-  /// Whether the database answers (opens the connection if needed).
+  /// Signs [login] in at the gateway, which checks the password (and the lock after wrong ones)
+  /// and gives the token every later call carries. Throws [DbException] with the message to show.
+  Future<void> openSession(String login, String password, {required String agent}) async {
+    token = null;
+    token = (await _post('/v1/session', {'login': login, 'password': password, 'agent': agent}))['token'] as String;
+  }
+
+  /// Whether the database (or the gateway) answers.
   Future<bool> reachable() async {
+    if (viaGateway) {
+      try {
+        final r = await _http.get(Uri.parse('$_gateway/v1/health')).timeout(_connectTimeout);
+        return r.statusCode == 200;
+      } catch (_) {
+        return false;
+      }
+    }
     try {
       await query('SELECT 1');
       return true;
@@ -80,10 +142,48 @@ class Database {
     final c = _conn;
     _conn = null;
     await c?.close();
+    _client?.close();
+    _client = null;
+  }
+
+  http.Client get _http => _client ??= http.Client();
+
+  Future<List<Map<String, dynamic>>> _gatewayQuery(String sql, Map<String, Object?> params, {String? tx}) async =>
+      rowsFromWire(await _post('/v1/q', {'sql': sql, 'params': paramsToWire(params), 'tx': ?tx}));
+
+  /// One call to the gateway: its JSON answer, or [DbException] with the message to show.
+  Future<Map<String, dynamic>> _post(String path, Map<String, Object?> body) async {
+    final http.Response r;
+    try {
+      r = await _http
+          .post(
+            Uri.parse('$_gateway$path'),
+            headers: {'content-type': 'application/json', if (token != null) 'authorization': 'Bearer $token'},
+            body: jsonEncode(body),
+          )
+          .timeout(_queryTimeout);
+    } on TimeoutException catch (e) {
+      throw DbException('The server did not answer in time. Check the internet and try again.', e);
+    } catch (e) {
+      throw DbException('Cannot reach the server. Check the internet and try again.', e);
+    }
+    final Map<String, dynamic> answer;
+    try {
+      answer = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    } catch (e) {
+      throw DbException('The server gave an unexpected answer (${r.statusCode}). Try again.', e);
+    }
+    if (r.statusCode == 200) return answer;
+    final message = answer['error'] as String? ?? 'The server refused (${r.statusCode}).';
+    if (r.statusCode == 401 && path != '/v1/session') {
+      onSignedOut?.call();
+      throw DbException(message, null, true);
+    }
+    throw DbException(message);
   }
 
   Future<T> _run<T>(Future<T> Function(Connection c) fn) async {
-    if (!configured) throw DbException('The app was built without the database link (env/db.env.json).');
+    if (!configured) throw DbException('The app was built without the database link (.env).');
     for (var attempt = 0; ; attempt++) {
       final conn = await _connection();
       try {
@@ -112,30 +212,8 @@ class Database {
   }
 
   Future<Connection> _open() async {
-    final uri = Uri.parse(_url);
-    final user = uri.userInfo.split(':');
-    final sslMode = switch (uri.queryParameters['sslmode']) {
-      'disable' => SslMode.disable,
-      'require' || 'prefer' || 'allow' => SslMode.require,
-      _ => SslMode.verifyFull,
-    };
     try {
-      return _conn = await Connection.open(
-        Endpoint(
-          host: uri.host,
-          port: uri.hasPort ? uri.port : 5432,
-          database: uri.pathSegments.isEmpty ? 'postgres' : uri.pathSegments.first,
-          username: Uri.decodeComponent(user.first),
-          password: user.length > 1 ? Uri.decodeComponent(user.sublist(1).join(':')) : null,
-        ),
-        settings: ConnectionSettings(
-          sslMode: sslMode,
-          applicationName: 'bridge-one-app',
-          timeZone: 'UTC',
-          connectTimeout: _connectTimeout,
-          queryTimeout: _queryTimeout,
-        ),
-      );
+      return _conn = await Connection.open(endpointOf(_url), settings: connectionSettings(_url, applicationName: 'bridge-one-app', connectTimeout: _connectTimeout, queryTimeout: _queryTimeout));
     } on SocketException catch (e) {
       throw DbException('Cannot reach the database. Check the internet and try again.', e);
     } on TimeoutException catch (e) {
@@ -147,3 +225,27 @@ class Database {
 
   static String _messageOf(PgException e) => 'Database error: ${e.message}';
 }
+
+/// The database server in a postgresql:// link.
+Endpoint endpointOf(String url) {
+  final uri = Uri.parse(url);
+  final user = uri.userInfo.split(':');
+  return Endpoint(
+    host: uri.host,
+    port: uri.hasPort ? uri.port : 5432,
+    database: uri.pathSegments.isEmpty ? 'postgres' : uri.pathSegments.first,
+    username: Uri.decodeComponent(user.first),
+    password: user.length > 1 ? Uri.decodeComponent(user.sublist(1).join(':')) : null,
+  );
+}
+
+/// The connection settings for a postgresql:// link (its sslmode), in UTC.
+ConnectionSettings connectionSettings(String url, {required String applicationName, required Duration connectTimeout, required Duration queryTimeout}) =>
+    ConnectionSettings(sslMode: sslModeOf(url), applicationName: applicationName, timeZone: 'UTC', connectTimeout: connectTimeout, queryTimeout: queryTimeout);
+
+/// The link's sslmode: verify the server unless the link asks for less.
+SslMode sslModeOf(String url) => switch (Uri.parse(url).queryParameters['sslmode']) {
+  'disable' => SslMode.disable,
+  'require' || 'prefer' || 'allow' => SslMode.require,
+  _ => SslMode.verifyFull,
+};

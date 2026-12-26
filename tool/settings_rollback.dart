@@ -12,10 +12,12 @@ import 'package:bridge_one/settings/company_api.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'env.dart';
+
 class _Rollback implements Exception {}
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   Future<String> state() async => jsonEncode(await db.query('''
       SELECT (SELECT md5(string_agg(c::text, '' ORDER BY id)) FROM companies c) AS c, (SELECT md5(string_agg(b::text, '' ORDER BY id)) FROM business_units b) AS b,

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -32,10 +31,12 @@ Future<void> main() async {
   // (gesture bar or 3-button bar), so nothing hides behind them.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(appOverlayStyle);
-  final (env, _) = await (_env(), AppSettings.instance.load()).wait;
+  await AppSettings.instance.load();
+  final env = AppConfig.env;
   SalesAccess.chosenUnit = AppSettings.instance.unitOf;
   ProfilePhotos.store = CloudinaryStore.fromJson(env);
-  ItemImages.base = env['ERP_PUBLIC_URL'] as String?;
+  final erpPublic = env['ERP_PUBLIC_URL']!;
+  ItemImages.base = erpPublic.isEmpty ? null : erpPublic;
   final settings = AppSettings.instance;
   void applySettings() {
     unawaited(SecureScreen.setAlways(settings.blockScreenshots));
@@ -47,28 +48,10 @@ Future<void> main() async {
   // Push notifications (Firebase), when the build has the project's google-services.json.
   unawaited(PushService.init());
   AuthService.beforeSignOut = PushService.unregister;
-  final auth = AuthService(Database(url: _databaseUrl(env)), ApiClient());
+  final auth = AuthService(Database(url: AppConfig.databaseUrl), ApiClient());
   AppLock.instance.attach(auth);
   unawaited(auth.restore());
   runApp(BridgeOneApp(auth: auth));
-}
-
-/// env/db.env.json, bundled as an asset (so Android Studio, VS Code and `flutter run` all
-/// work without extra arguments): the database link and the ERP's Cloudinary upload preset.
-Future<Map<String, dynamic>> _env() async {
-  try {
-    return jsonDecode(await rootBundle.loadString('env/db.env.json')) as Map<String, dynamic>;
-  } catch (e) {
-    debugPrint('Could not read env/db.env.json: $e');
-    return const {};
-  }
-}
-
-/// The database link: a --dart-define DATABASE_URL if the build has one, otherwise the
-/// env file's. Empty when neither is there.
-String _databaseUrl(Map<String, dynamic> env) {
-  if (AppConfig.databaseUrl.isNotEmpty) return AppConfig.databaseUrl;
-  return (env['DATABASE_URL'] as String?)?.trim() ?? '';
 }
 
 class BridgeOneApp extends StatefulWidget {

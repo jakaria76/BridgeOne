@@ -20,7 +20,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: LoginScreen(auth: AuthService(FakeDb(), fakeErp()))));
     await tester.tap(find.byType(FilledButton));
     await tester.pump();
-    expect(find.text('Enter your phone number.'), findsOneWidget);
+    expect(find.text('Enter your phone number or ID.'), findsOneWidget);
     expect(find.text('Enter your password.'), findsOneWidget);
   });
 
@@ -53,7 +53,7 @@ void main() {
     expect(tester.widget<TextFormField>(find.byType(TextFormField).at(1)).controller!.text, 'wrong');
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
-    expect(find.text('Invalid phone number or password.'), findsOneWidget);
+    expect(find.text('Invalid phone number, ID or password.'), findsOneWidget);
     // A refused password is cleared, as in banking apps.
     expect(tester.widget<TextFormField>(find.byType(TextFormField).at(1)).controller!.text, isEmpty);
   });

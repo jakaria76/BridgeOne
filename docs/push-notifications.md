@@ -61,7 +61,7 @@ Sender (`bin/push_sender.dart`) proti minute, jeshob login er app kono phone e s
 ```bash
 git clone <Bridge One repo> ~/bridge-one && cd ~/bridge-one
 sudo bash deploy/push-sender/setup.sh      # prothombar: settings file banay
-sudo nano /etc/bridge-one-push/env         # DATABASE_URL= (app er env/db.env.json er link)
+sudo nano /etc/bridge-one-push/env         # DATABASE_URL= (app er .env er link, quote chara)
 sudo cp service-account.json /etc/bridge-one-push/service-account.json
 sudo bash deploy/push-sender/setup.sh      # build, ekbar test run, service chalu
 journalctl -u bridge-one-push -f           # log

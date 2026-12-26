@@ -3,16 +3,17 @@
 // Approves a sample order, gives a sample warehouse some stock, saves a direct delivery
 // (paid in full) and a delivery against the order, reads them back, then throws so
 // nothing is kept.
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/sales/delivery_api.dart';
 
+import 'env.dart';
+
 class _Rollback implements Exception {}
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = await db.one('SELECT id::text AS id FROM users WHERE phone = @p', {'p': args.first});

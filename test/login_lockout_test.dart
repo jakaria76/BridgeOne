@@ -21,7 +21,7 @@ void main() {
     var call = 0;
     return (
       FakeDb((sql, p) {
-        if (sql.contains('FROM users WHERE phone')) {
+        if (sql.contains('FROM users WHERE phone = @login')) {
           return [{'id': 'u1', 'name': 'Sakil', 'passwordHash': hash, 'isActive': true, 'isMaster': false, 'erpAccess': true, 'status': 'ACTIVE'}];
         }
         if (sql.contains('FROM audit_logs') && sql.contains('count(*)')) {
@@ -53,7 +53,7 @@ void main() {
 
   test('under the limit a wrong password gets the usual answer', () async {
     final (d, audits) = db([(3, 800)]);
-    expect(await refusal(d, 'wrong'), 'Invalid phone number or password.');
+    expect(await refusal(d, 'wrong'), 'Invalid phone number, ID or password.');
     expect(audits.single['status'], 401);
   });
 
@@ -72,5 +72,14 @@ void main() {
   test('the wait is shown in whole minutes', () {
     expect(AuthService.lockMessage(const Duration(seconds: 20)), contains('locked for 1 minute.'));
     expect(AuthService.lockMessage(const Duration(seconds: 61)), contains('locked for 2 minutes.'));
+  });
+
+  test('the employee ID signs in too: the phone wins when both match, an active account over an inactive one', () async {
+    final (d, _) = db([(0, 0)]);
+    await refusal(d, 'wrong');
+    final sql = d.queries.firstWhere((q) => q.contains('FROM users WHERE phone = @login'));
+    expect(sql, contains('lower(trim(e."employeeCode")) = lower(@login)'));
+    expect(sql, contains('e."userId" IS NOT NULL'), reason: 'only an employee linked to an account');
+    expect(sql, contains('ORDER BY u."isActive" DESC, m.via'));
   });
 }

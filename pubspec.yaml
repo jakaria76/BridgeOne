@@ -87,9 +87,8 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # env/db.env.json: the database link (git ignores it; copy db.env.example.json to make one).
+  # No secrets here: the database link comes from .env at build time (--dart-define-from-file=.env).
   assets:
-    - env/
     - assets/brand/
     - assets/icons/
     - assets/app_icons/

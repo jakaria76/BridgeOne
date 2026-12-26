@@ -1,13 +1,14 @@
 // Lists Multi Layer Approval's category counts on the live database; it only reads:
 //   dart run tool/approval_check.dart <phone>
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/approvals/approval_api.dart';
 import 'package:bridge_one/core/database.dart';
 
+import 'env.dart';
+
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = (await db.one('SELECT id::text AS id, name FROM users WHERE phone = @p', {'p': args.first}))!;

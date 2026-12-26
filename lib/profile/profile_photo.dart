@@ -25,7 +25,7 @@ class PhotoException implements Exception {
 class ProfilePhotos {
   static const maxBytes = 1024 * 1024;
 
-  /// The ERP's Cloudinary (set in main from env/db.env.json); null when not set up.
+  /// The ERP's Cloudinary (set in main from .env); null when not set up.
   static CloudinaryStore? store;
 
   /// Bumped whenever a photo is saved or removed, so every avatar shows the new one.

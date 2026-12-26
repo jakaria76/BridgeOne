@@ -1,11 +1,12 @@
 // Approves an attendance phone and rejects a place through Multi Layer Approval inside a
 // transaction that is always rolled back:
 //   dart run tool/registration_approval_rollback.dart <phone>
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/approvals/approval_api.dart';
 import 'package:bridge_one/core/database.dart';
+
+import 'env.dart';
 
 class _Rollback implements Exception {}
 
@@ -23,7 +24,7 @@ const _count = '''SELECT (SELECT count(*) FROM employee_devices)::int AS phones,
   (SELECT count(*) FROM document_approvals)::int AS stages, (SELECT count(*) FROM user_notifications)::int AS notes''';
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     stdout.writeln('before: ${await db.one(_count)}');

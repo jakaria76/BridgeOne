@@ -1,13 +1,14 @@
 // Runs every Inventory Report (read only) and compares the Inventory Report with the raw stock
 // entries, added up one by one as the ERP does: dart run tool/inventory_report_check.dart [from] [to]
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/inventory/inventory_report_api.dart';
 
+import 'env.dart';
+
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = await db.one('SELECT id::text AS id FROM users WHERE "isMaster" AND "isActive" LIMIT 1');

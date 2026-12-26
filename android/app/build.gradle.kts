@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -61,4 +63,20 @@ dependencies {
 
 flutter {
     source = "../.."
+}
+
+// An app bundle (AAB) goes to Google Play, where anyone can unpack it: it must never carry the
+// database link or the mail account. Flutter hands the build's --dart-define values to Gradle,
+// base64 each, in "dart-defines"; a bundle with one of these names is refused.
+gradle.taskGraph.whenReady {
+    val bundling = allTasks.any { it.project == project && it.name.startsWith("bundle") }
+    if (!bundling) return@whenReady
+    val names = (project.findProperty("dart-defines") as String?).orEmpty()
+        .split(",")
+        .filter { it.isNotBlank() }
+        .map { String(Base64.getDecoder().decode(it)).substringBefore("=") }
+    val secret = names.filter { it == "DATABASE_URL" || it.startsWith("SMTP_") }
+    if (secret.isNotEmpty()) {
+        throw GradleException("This app bundle would carry ${secret.joinToString()}. Build the AAB without --dart-define-from-file=.env.")
+    }
 }

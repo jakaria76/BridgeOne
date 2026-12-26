@@ -1,12 +1,13 @@
 // Opens, reviews, approves and rejects pending documents through Multi Layer Approval inside a
 // transaction that is always rolled back:
 //   dart run tool/approval_decide_rollback.dart <phone> [category id ...]
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/approvals/approval_api.dart';
 import 'package:bridge_one/approvals/approval_engine.dart' show ApprovalException;
 import 'package:bridge_one/core/database.dart';
+
+import 'env.dart';
 
 class _Rollback implements Exception {}
 
@@ -34,7 +35,7 @@ const _count = '''SELECT (SELECT count(*) FROM journal_vouchers WHERE status = '
   (SELECT count(*) FROM inventory_documents)::int AS inventory, (SELECT count(*) FROM sales_collections)::int AS advances, (SELECT count(*) FROM document_approvals)::int AS stages, (SELECT count(*) FROM user_notifications)::int AS notes, (SELECT count(*) FROM sales_order_events)::int AS events, (SELECT sum("currentBalance") FROM accounts)::float8 AS balances''';
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     stdout.writeln('before: ${await db.one(_count)}');

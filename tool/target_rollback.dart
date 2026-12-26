@@ -1,6 +1,5 @@
 // Checks the Sales Target Report and Notifications inside a transaction that is always rolled back:
 //   dart run tool/target_rollback.dart <phone>
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
@@ -8,10 +7,12 @@ import 'package:bridge_one/notifications/notification_api.dart';
 import 'package:bridge_one/sales/delivery_api.dart';
 import 'package:bridge_one/sales/target_report_api.dart';
 
+import 'env.dart';
+
 class _Rollback implements Exception {}
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = await db.one('SELECT id::text AS id, name FROM users WHERE phone = @p', {'p': args.first});

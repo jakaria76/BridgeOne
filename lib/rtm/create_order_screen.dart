@@ -19,7 +19,7 @@ import 'retail_order_screen.dart' show NoOrderSheet, takePhoto;
 import '../widgets/animated_logo.dart';
 
 /// Where item pictures saved as paths ("/menu-images/x.jpg") are served: the ERP's site,
-/// from ERP_PUBLIC_URL in env/db.env.json. Without it such items show an icon.
+/// from ERP_PUBLIC_URL in .env. Without it such items show an icon.
 class ItemImages {
   static String? base;
 

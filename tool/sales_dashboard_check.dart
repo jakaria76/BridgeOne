@@ -1,12 +1,13 @@
 // Prints the Sales Dashboard for a login, read-only:  dart run tool/sales_dashboard_check.dart <phone> [from] [to]
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/sales/sales_dashboard_api.dart';
 
+import 'env.dart';
+
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = await db.one('SELECT id::text AS id, name FROM users WHERE phone = @p', {'p': args.first});

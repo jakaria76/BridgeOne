@@ -77,7 +77,7 @@ class DayTracking {
     // The service runs with "while using the app" location, so it must start while the app is open.
     final permission = await Geolocator.checkPermission();
     if (permission != LocationPermission.whileInUse && permission != LocationPermission.always) return TrackingState.noPermission;
-    await _storage.write(key: _key, value: jsonEncode({'url': db.url, 'employeeId': employeeId, 'day': _dhakaDay(DateTime.now())}));
+    await _storage.write(key: _key, value: jsonEncode({...db.handoff, 'employeeId': employeeId, 'day': _dhakaDay(DateTime.now())}));
     await _configure();
     final service = FlutterBackgroundService();
     if (!await service.isRunning()) await service.startService();
@@ -215,7 +215,7 @@ Future<void> _onStart(ServiceInstance service) async {
   final raw = await DayTracking._storage.read(key: DayTracking._key);
   if (raw == null) return finish();
   final config = jsonDecode(raw) as Map<String, dynamic>;
-  final database = db = Database(url: config['url'] as String);
+  final database = db = Database.fromHandoff(config);
   final employeeId = config['employeeId'] as String;
   final day = config['day'] as String;
 

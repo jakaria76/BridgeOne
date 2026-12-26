@@ -1,16 +1,17 @@
 // Checks the Sales Dashboard SQL on sample rows inside a transaction that is always rolled back:
 //   dart run tool/sales_dashboard_rollback.dart <phone>
 // Nothing is saved: the transaction throws at the end.
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/sales/sales_dashboard_api.dart';
 
+import 'env.dart';
+
 class _Rollback implements Exception {}
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = await db.one('SELECT id::text AS id FROM users WHERE phone = @p', {'p': args.first});

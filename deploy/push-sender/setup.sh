@@ -48,7 +48,7 @@ id -u "$RUN_USER" >/dev/null 2>&1 || useradd --system --no-create-home --shell /
 mkdir -p "$CONF_DIR"
 if [[ ! -f "$CONF_DIR/env" ]]; then
   cat > "$CONF_DIR/env" <<'EOF'
-# The ERP database (the same link as the app's env/db.env.json DATABASE_URL).
+# The ERP database (the same link as DATABASE_URL in the app's .env, without quotes).
 DATABASE_URL=
 # The Firebase project's service account key (Firebase Console › Project settings ›
 # Service accounts › Generate new private key), copied to this folder.

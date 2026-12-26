@@ -12,6 +12,7 @@ import '../core/database.dart';
 import '../core/device.dart';
 import '../core/device_rules.dart';
 import '../core/password.dart';
+import 'sign_in_rules.dart' as rules;
 import '../sales/sales_access.dart';
 import '../screens/erp_menu.dart' show approvalsPage, menuAccess;
 
@@ -104,6 +105,8 @@ class AppUser {
 class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   AuthService(this.db, this.api, {DeviceReader? readDevice}) : _readDevice = readDevice ?? readThisDevice {
     WidgetsBinding.instance.addObserver(this);
+    // The gateway no longer takes this login's token: back to the login page.
+    db.onSignedOut = () => unawaited(_end('Your login has ended. Please sign in again.'));
   }
 
   final Database db;
@@ -130,12 +133,15 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   static const sessionHours = 12;
 
   /// Wrong passwords in a row (on the website or this app) that lock an account for [lockMinutes].
-  static const maxFailedSignIns = 5;
-  static const lockMinutes = 15;
+  static const maxFailedSignIns = rules.maxFailedSignIns;
+  static const lockMinutes = rules.lockMinutes;
   static const _storage = FlutterSecureStorage();
   static const _expiresKey = 'db_session_expires';
   static const _userKey = 'db_user';
   static const _stampKey = 'db_password_stamp';
+
+  /// The database gateway's token for this login.
+  static const _tokenKey = 'db_gateway_token';
 
   /// The fingerprint of the password this phone signed in with; a different one in the
   /// database means the password was changed elsewhere, which signs this phone out.
@@ -172,6 +178,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
         expiresAt = ends.toLocal();
         user = AppUser.fromJson(jsonDecode(saved) as Map<String, dynamic>);
         _passwordStamp = await _storage.read(key: _stampKey);
+        db.token = await _storage.read(key: _tokenKey);
         _scheduleEnd();
         unawaited(_refreshUser());
       }
@@ -184,14 +191,18 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  /// Checks [phone] and [password] in the database; throws [AuthException] with the message to show.
-  Future<void> signIn(String phone, String password) async {
-    phone = phone.trim();
+  /// Checks [login] (the ERP phone number, or the employee ID of the employee linked to the
+  /// account) and [password] in the database; throws [AuthException] with the message to show.
+  ///
+  /// The phone number wins when both match; an active account wins over an inactive one (old
+  /// inactive accounts carry employee IDs as their phone number).
+  Future<void> signIn(String login, String password) async {
+    login = login.trim();
     try {
-      final row = await db.one(
-        'SELECT id, name, "passwordHash", "isActive", "isMaster", "erpAccess", status::text AS status FROM users WHERE phone = @phone',
-        {'phone': phone},
-      );
+      // Through the gateway, the password and the lock are checked there first (no database
+      // password on this phone); its token then carries every query below.
+      if (db.viaGateway) await db.openSession(login, password, agent: _agent);
+      final row = await db.one(rules.accountSql, {'login': login});
       final id = row?['id'] as String?;
       final name = row?['name'] as String?;
 
@@ -204,12 +215,12 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
 
-      // Same answer for an unknown phone and a wrong password, as the ERP.
-      if (row == null || row['isActive'] != true || !await verifyPassword(row['passwordHash'] as String, password)) {
+      // Same answer for an unknown phone or ID and a wrong password, as the ERP.
+      if (row == null || row['isActive'] != true || (!db.viaGateway && !await verifyPassword(row['passwordHash'] as String, password))) {
         await _audit('LOGIN_FAILED', 401, id, name);
         // The try that reaches the limit says so at once.
         final wait = id == null ? null : await _lockedFor(id);
-        throw AuthException(wait == null ? 'Invalid phone number or password.' : lockMessage(wait));
+        throw AuthException(wait == null ? rules.invalidSignIn : lockMessage(wait));
       }
       // Checked after the password, so it does not reveal which accounts exist. The master account is never locked out.
       final blocked = row['isMaster'] == true ? null : _blockOf(row);
@@ -231,7 +242,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
 
       freshSignIn = true;
       user = await _loadUser(id);
-      if (user == null) throw AuthException('Invalid phone number or password.');
+      if (user == null) throw AuthException('Invalid phone number, ID or password.');
       _passwordStamp = passwordStamp(row['passwordHash'] as String);
     } on DbException catch (e) {
       throw AuthException(e.message);
@@ -244,6 +255,7 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
       await _storage.write(key: _expiresKey, value: expiresAt!.toUtc().toIso8601String());
       await _storage.write(key: _userKey, value: jsonEncode(user!.toJson()));
       await _storage.write(key: _stampKey, value: _passwordStamp);
+      await _storage.write(key: _tokenKey, value: db.token);
     } catch (e) {
       debugPrint('Could not save the login on this phone: $e');
     }
@@ -345,45 +357,16 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
   /// Counts the account's wrong passwords (status 401, from the website or this app) in the last
   /// [lockMinutes], since its last successful sign-in; the lock ends [lockMinutes] after the
   /// latest one. Database time, so a phone's wrong clock changes nothing.
-  Future<Duration?> _lockedFor(String userId) async {
-    try {
-      final r = await db.one('''
-        SELECT count(*)::int AS n, ceil(extract(epoch FROM max("createdAt") + make_interval(mins => @mins) - now()))::int AS wait
-          FROM audit_logs
-         WHERE "userId" = @id AND feature = 'Authentication' AND "actionType" = 'LOGIN_FAILED' AND status = 401
-           AND "createdAt" > now() - make_interval(mins => @mins)
-           AND "createdAt" > coalesce((SELECT max("createdAt") FROM audit_logs WHERE "userId" = @id AND feature = 'Authentication' AND "actionType" = 'LOGIN'), '-infinity')''',
-          {'id': userId, 'mins': lockMinutes});
-      final n = r?['n'] as int? ?? 0;
-      final wait = r?['wait'] as int? ?? 0;
-      return n >= maxFailedSignIns && wait > 0 ? Duration(seconds: wait) : null;
-    } on DbException {
-      return null; // the log cannot be read: the password check still runs
-    }
-  }
+  Future<Duration?> _lockedFor(String userId) => rules.lockedFor(db.query, userId);
 
   /// The lock's message, in whole minutes.
-  static String lockMessage(Duration wait) {
-    final m = (wait.inSeconds / 60).ceil().clamp(1, lockMinutes);
-    return 'Too many wrong passwords. For your safety this account is locked for $m minute${m == 1 ? '' : 's'}. Try again later.';
-  }
+  static String lockMessage(Duration wait) => rules.lockMessage(wait);
 
-  Future<void> _audit(String action, int status, String? userId, String? userName) async {
-    try {
-      await db.query('''
-        INSERT INTO audit_logs (id, feature, "actionType", "userId", "userName", method, path, status, "userAgent")
-        VALUES (gen_random_uuid(), 'Authentication', @action, @userId, @userName, 'POST', '/mobile-app/login', @status, @agent)''', {
-        'action': action,
-        'userId': userId,
-        'userName': userName ?? 'Unknown user',
-        'status': status,
-        // The phone's name tells the owner which sign-in was whose (Settings › Sign-in activity).
-        'agent': 'Bridge One Mobile ${AppConfig.version}${device == null ? '' : ' (${device!.name})'}',
-      });
-    } catch (e) {
-      debugPrint('Could not write the audit log: $e');
-    }
-  }
+  /// The phone's name tells the owner which sign-in was whose (Settings › Sign-in activity).
+  String get _agent => 'Bridge One Mobile ${AppConfig.version}${device == null ? '' : ' (${device!.name})'}';
+
+  Future<void> _audit(String action, int status, String? userId, String? userName) =>
+      rules.auditSignIn(db.query, action: action, status: status, userId: userId, userName: userName, agent: _agent);
 
   /// Reads the user again (after their profile was edited).
   Future<void> refreshUser() => _refreshUser();
@@ -470,7 +453,9 @@ class AuthService extends ChangeNotifier with WidgetsBindingObserver {
     user = null;
     _passwordStamp = null;
     expiresAt = null;
+    db.token = null;
     try {
+      await _storage.delete(key: _tokenKey);
       await _storage.delete(key: _expiresKey);
       await _storage.delete(key: _userKey);
       await _storage.delete(key: _stampKey);

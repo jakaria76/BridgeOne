@@ -188,7 +188,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppColors.ink, letterSpacing: -0.3),
                                               ),
                                               SizedBox(height: 4),
-                                              Text('Use your ERP phone number and password.', style: TextStyle(fontSize: 14, color: AppColors.inkMuted, height: 1.35)),
+                                              Text('Use your ERP phone number or employee ID, and your password.', style: TextStyle(fontSize: 14, color: AppColors.inkMuted, height: 1.35)),
                                               SizedBox(height: 20),
                                             ],
                                             _fields(),
@@ -275,7 +275,7 @@ class _LoginScreenState extends State<LoginScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // Labels go while a keyboard is up: the icons and hints say what each field is.
-            if (!_keyboardOpen) const _Label('Phone number'),
+            if (!_keyboardOpen) const _Label('Phone number or ID'),
             // Read-only to the phone, like the password: typing comes from SecureNumberPad.
             TextFormField(
               key: _phoneKey,
@@ -291,8 +291,8 @@ class _LoginScreenState extends State<LoginScreen> {
                 if (!_phoneFocus.hasFocus) _phoneFocus.requestFocus();
               },
               style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w600, color: AppColors.ink, letterSpacing: 0.3),
-              decoration: _input(hint: '01XXXXXXXXX', icon: Icons.phone_rounded, color: _LoginColors.sky, focused: _phoneFocus.hasFocus),
-              validator: (v) => (v ?? '').trim().isEmpty ? 'Enter your phone number.' : null,
+              decoration: _input(hint: '01XXXXXXXXX or employee ID', icon: Icons.phone_rounded, color: _LoginColors.sky, focused: _phoneFocus.hasFocus),
+              validator: (v) => (v ?? '').trim().isEmpty ? 'Enter your phone number or ID.' : null,
             ),
             SizedBox(height: _keyboardOpen ? 10 : 16),
             if (!_keyboardOpen) const _Label('Password'),
@@ -658,7 +658,7 @@ class _ServerStatus extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, color) = switch (online) {
-      _ when !configured => ('No database link in this build (env/db.env.json)', const Color(0xFFFF8FA3)),
+      _ when !configured => ('No database link in this build (.env)', const Color(0xFFFF8FA3)),
       null => ('Checking the database…', Colors.white70),
       true => ('Database connected', const Color(0xFF5EEAB4)),
       false => ('Database not reachable · tap to retry', const Color(0xFFFF8FA3)),

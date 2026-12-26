@@ -1,14 +1,15 @@
 // Runs every Sales Analytics report on the live data inside a read-only transaction:
 //   dart run tool/sales_analytics_check.dart <phone> [from] [to]
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/sales/customer_sales_api.dart';
 import 'package:bridge_one/sales/report_api.dart';
 
+import 'env.dart';
+
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     await db.inTransaction((q) async {

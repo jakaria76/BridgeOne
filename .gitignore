@@ -47,8 +47,11 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Database link, bundled into the app as an asset (secret: never commit)
-env/*.json
+# Secrets: the database link and the rest (never commit). .env.example has the names only.
+.env
+.env.*
+!.env.example
+env/
 
 # Firebase: the project config (android/app) and never a service account key
 android/app/google-services.json

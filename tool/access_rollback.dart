@@ -6,10 +6,12 @@ import 'dart:io';
 import 'package:bridge_one/access/access_api.dart';
 import 'package:bridge_one/core/database.dart';
 
+import 'env.dart';
+
 class _Rollback implements Exception {}
 
 Future<void> main(List<String> args) async {
-  final db = Database(url: (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String);
+  final db = Database(url: databaseUrl());
   const tables = ['users', 'roles', 'permission_groups', 'permission_group_entries', 'user_permission_groups', 'user_permission_overrides', 'permission_audit_logs', 'user_business_unit_access', 'user_office_access', 'user_warehouse_access', 'employees', 'employee_salaries', 'attendance_device_commands', 'business_units'];
   // "lastLoginAt" and sessions move while people work.
   Future<String> state() async => jsonEncode(await db.query('SELECT ${tables.map((t) => '(SELECT md5(coalesce(string_agg(x, \'\' ORDER BY x), \'\')) FROM (SELECT (to_jsonb(t) - \'lastLoginAt\' - \'updatedAt\')::text AS x FROM $t t) s) AS $t').join(', ')}'));

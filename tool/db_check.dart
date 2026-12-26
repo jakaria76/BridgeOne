@@ -1,16 +1,12 @@
-// Checks the database link in env/db.env.json from this PC:  dart run tool/db_check.dart
-import 'dart:convert';
+// Checks the database link in .env from this PC:  dart run tool/db_check.dart
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 
+import 'env.dart';
+
 Future<void> main() async {
-  final file = File('env/db.env.json');
-  if (!file.existsSync()) {
-    stderr.writeln('env/db.env.json is missing: copy db.env.example.json and fill in DATABASE_URL.');
-    exit(1);
-  }
-  final url = (jsonDecode(file.readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   final watch = Stopwatch()..start();
   try {

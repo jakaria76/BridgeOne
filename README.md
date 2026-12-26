@@ -137,10 +137,10 @@ flutter pub get
 ```
 
 ### 2. Add the settings file
-Copy the example to `env/db.env.json` and fill it in:
+Copy the example to `.env` in the project folder and fill it in:
 
 ```bash
-cp db.env.example.json env/db.env.json
+cp .env.example .env
 ```
 
 | Name | What it is | Needed |
@@ -151,28 +151,30 @@ cp db.env.example.json env/db.env.json
 | `CLOUDINARY_FOLDER` | The ERP's folder, normally `bridgeone` | For photos and files |
 | `ERP_PUBLIC_URL` | The ERP website's address | For item pictures |
 
-> **Secret.** Never commit `env/db.env.json` or send it to anyone; git already ignores it. It is
-> built into the app, so share the APK only with people who should have it. Never put the
-> Cloudinary API secret in this file.
+> **Secret.** Never commit `.env` or send it to anyone; git already ignores it. Builds read it
+> with `--dart-define-from-file=.env`, which compiles the values into that APK, so share the APK
+> only with people who should have it. An app bundle (AAB) for Google Play refuses to build with
+> the database link in it. Never put the Cloudinary API secret in this file.
 
 ### 3. Check the link and run
 ```bash
 dart run tool/db_check.dart   # does the database answer?
-flutter run
+flutter run --dart-define-from-file=.env
 ```
+(VS Code's "Bridge One" launch passes the file for you.)
 
 Sign in with the mobile number and password of an ERP login.
 
-The database link can also be given at build time; it then wins over the file:
+A single value can also be given on its own; it then wins over the file:
 ```bash
-flutter run --dart-define=DATABASE_URL=postgresql://...
+flutter run --dart-define-from-file=.env --dart-define=DATABASE_URL=postgresql://...
 ```
 
 ## Building the app
 
 ```bash
-flutter build apk --release        # build/app/outputs/flutter-apk/app-release.apk
-flutter build appbundle --release  # for the Play Store
+flutter build apk --release --dart-define-from-file=.env   # build/app/outputs/flutter-apk/app-release.apk
+flutter build appbundle --release  # for the Play Store: never with .env (the build refuses the database link)
 flutter build ipa --release        # iOS, on a Mac
 ```
 
@@ -215,7 +217,7 @@ lib/
   settings/         Settings, company profile, reminders, sign-in activity
 test/               automatic tests; they need no database
 tool/               checks against the real database
-env/                db.env.json goes here (ignored by git)
+.env                the database link and the rest (ignored by git; .env.example has the names)
 assets/brand/       logo
 ```
 
@@ -327,9 +329,9 @@ customer data goes with it.
 
 | Problem | Fix |
 |---|---|
-| "The app was built without the database link" | Add `env/db.env.json`, then stop the app and run it again; hot reload is not enough |
+| "The app was built without the database link" | Add `.env` and run with `--dart-define-from-file=.env`; stop the app and run it again, hot reload is not enough |
 | "Cannot reach the database" | Check the internet, then run `dart run tool/db_check.dart` |
-| Item pictures do not show | Set `ERP_PUBLIC_URL` in `env/db.env.json` |
+| Item pictures do not show | Set `ERP_PUBLIC_URL` in `.env` |
 | Photos do not upload | Check the Cloudinary names, and that the preset is unsigned |
 | Cannot sign in on a new phone | The login is registered to another phone: ask the approver to revoke that one first |
 | Cannot give Day In | Register the phone in HR › Location & Device and have it approved |

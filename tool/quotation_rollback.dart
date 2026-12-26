@@ -2,16 +2,17 @@
 //   dart run tool/quotation_rollback.dart <phone>
 // Adds two sample offers, prices and saves a quotation, reads it back, then throws so
 // nothing is kept.
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/sales/quotation_api.dart';
 
+import 'env.dart';
+
 class _Rollback implements Exception {}
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final user = await db.one('SELECT id::text AS id FROM users WHERE phone = @p', {'p': args.first});

@@ -1,10 +1,11 @@
 // Purchases (Inventory › Purchase Receive) inside a transaction that is always rolled back:
 //   dart run tool/purchases_rollback.dart <phone>
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:bridge_one/core/database.dart';
 import 'package:bridge_one/inventory/purchases_api.dart';
+
+import 'env.dart';
 
 class _Rollback implements Exception {}
 
@@ -13,7 +14,7 @@ const _counts = '''SELECT (SELECT count(*)::int FROM goods_receipts) AS receipts
   (SELECT SUM("lastNumber")::int FROM document_sequences) AS numbers, (SELECT SUM(balance)::float8 FROM suppliers) AS owed, (SELECT SUM(mrp)::float8 FROM items) AS mrp, (SELECT SUM("purchasePrice")::float8 FROM items) AS cost''';
 
 Future<void> main(List<String> args) async {
-  final url = (jsonDecode(File('env/db.env.json').readAsStringSync()) as Map)['DATABASE_URL'] as String;
+  final url = databaseUrl();
   final db = Database(url: url);
   try {
     final before = '${await db.one(_counts)}';
